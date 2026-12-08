@@ -37,7 +37,10 @@ data class Snapshot(
     val balance: Int get() = ledger.sumOf { if (it.kind == "earn") it.minutes else -it.minutes }
     fun current(now: Long): RBlock? = blocks.firstOrNull { it.status == "active" }
         ?: blocks.firstOrNull { it.kind != "routine" && it.status == "planned" && ms(it.start_at) <= now && ms(it.end_at) > now }
-    fun upcoming(now: Long): List<RBlock> = blocks.filter { it.kind != "routine" && it.status == "planned" && ms(it.start_at) > now }
+    /** Lessons you're working on inside a goal (e.g. a song for piano): subtasks of every slot of that goal. */
+    fun practiceFor(b: RBlock): List<RTask> = if (b.goal_slug == null) emptyList()
+        else tasks.values.filter { it.practice && it.goal_slug == b.goal_slug && it.status !in setOf("done", "dropped") }
+        fun upcoming(now: Long): List<RBlock> = blocks.filter { it.kind != "routine" && it.status == "planned" && ms(it.start_at) > now }
 }
 
 fun ms(iso: String): Long = OffsetDateTime.parse(iso).toInstant().toEpochMilli()

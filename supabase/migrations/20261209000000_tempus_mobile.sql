@@ -52,3 +52,7 @@ do $$ begin
   alter publication supabase_realtime add table public.tempus_free_time, public.tempus_reward_ledger;
 exception when undefined_object or duplicate_object then null;
 end $$;
+
+-- Lessons inside a goal (e.g. one song for piano) ride that goal's slots; the phone shows them as subtasks.
+alter table public.tempus_tasks add column if not exists practice boolean not null default false;
+alter table public.tempus_blocks add column if not exists goal_slug text;

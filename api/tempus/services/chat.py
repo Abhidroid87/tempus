@@ -57,52 +57,39 @@ def _say(s: Session, content: str, card: dict | None = None) -> ChatMessage:
 
 
 def handle(s: Session, text: str, run_strategy) -> list[ChatMessage]:
-    """run_strategy(strategy) -> dict starts the negotiation graph (injected by the router)."""
-    s.add(ChatMessage(role="user", content=text))
+    """One turn of a conversation. The model asks one question at a time, decides itself whether this
+    is a long-term goal, a lesson inside a goal, a task or a plan, and only then proposes something
+    concrete for you to confirm (services/converse.py). run_strategy(strategy, answers) runs a plan."""
+    from tempus.services import converse
+
     now = now_local()
-    goals = list(s.scalars(select(Goal).where(Goal.status == "active")))
-    context = "\n".join(f"- {g.slug}: {g.title}" for g in goals) or "- none yet"
-    about = profile_context(s)
     try:
-        r = llm.complete_json("chat_route", ROUTE_SYSTEM, f"Now: {now:%A %Y-%m-%d %H:%M}\n{about}\nGoals:\n{context}\n\nMessage: {text}",
-                              ROUTE_SCHEMA)
+        r = converse.turn(s, text)
     except llm.LlmUnavailable:
+        s.add(ChatMessage(role="user", content=text))
         return [_say(s, "The local model isn't running, so I can't read that right now. You can still add the "
                         "task with the form; the solver checks work without the model.")]
+    s.add(ChatMessage(role="user", content=text))
+    if r.get("kind") in ("drop", "defer") and r.get("target"):
+        return [_change_card(s, r["kind"], r["target"], r.get("until") or "", now)]
+    proposal = converse.proposal_from(s, r) if r.get("ready") else None
+    if proposal is None:
+        return [_say(s, r.get("reply") or "Tell me a bit more?")]
+    return [_say(s, r.get("reply") or "Here's what I'd set up:", {"kind": "proposal", "proposal": proposal})]
 
-    if r["intent"] == "plan":
-        st = Strategy(title=r["title"] or "Plan from chat", raw_input=text, source="chat", thread_id=f"chat-{uuid.uuid4()}")
-        s.add(st)
-        s.flush()
-        state = run_strategy(st)
-        return [_say(s, "Here's my draft. A few questions before I price the options:",
-                     {"kind": "strategy", "strategy_id": st.id, "waiting_for": state.get("waiting_for")})]
 
-    if r["intent"] == "task":
-        deadline = None
-        if r.get("deadline"):
-            try:
-                deadline = datetime.fromisoformat(r["deadline"])
-                deadline = deadline if deadline.tzinfo else deadline.replace(tzinfo=now.tzinfo)
-            except ValueError:
-                deadline = None
-        draft = {
-            "title": r["title"] or text[:80], "estimate_min": max(5, min(600, int(r.get("estimate_min") or 30))),
-            "tier": 1 if (deadline and r.get("hard_deadline")) else 2, "deadline": deadline.isoformat() if deadline else None,
-            "cognitive_demand": r.get("cognitive_demand") or "free_time",
-            # What you said wins; otherwise your usual hours from the profile; otherwise any time.
-            "time_windows": r.get("time_windows") or profile_availability(s),
-            "goal_slug": r["goal"] if r.get("goal") in {g.slug for g in goals} else None,
-        }
-        draft["why"] = r.get("why") or ""
-        return [_say(s, f"Before I place “{draft['title']}”, a few quick questions. I've filled in my guesses; "
-                        "change anything that's off.", {"kind": "task_questions", "draft": draft,
-                                                        "goals": [g.slug for g in goals]})]
+def apply_proposal(s: Session, proposal: dict, accept: bool, run_strategy) -> ChatMessage:
+    """Your answer to a proposal card. Either way the conversation thread ends here."""
+    from tempus.services import converse
 
-    if r["intent"] in ("drop", "defer"):
-        return [_change_card(s, r["intent"], r.get("target") or text, r.get("until") or "", now)]
-
-    return [_say(s, r.get("answer") or "I don't have enough context to answer that.")]
+    if not accept:
+        return _say(s, "Okay, nothing set up. Tell me what you'd change.", {"kind": "thread_end"})
+    summary = converse.apply(s, proposal, run_strategy)
+    card: dict = {"kind": "thread_end"}
+    if proposal["kind"] == "plan":
+        st = s.scalar(select(Strategy).order_by(Strategy.id.desc()).limit(1))
+        card = {"kind": "strategy", "strategy_id": st.id, "waiting_for": None, "thread_end": True}
+    return _say(s, summary, card)
 
 
 DROP_REASONS = ["No longer relevant", "Not worth the time", "Too hard right now", "Doing it another way", "Someone else is doing it"]

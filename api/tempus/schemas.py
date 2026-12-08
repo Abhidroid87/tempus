@@ -129,6 +129,7 @@ class TaskOut(Orm):
     checklist: list = []
     time_windows: list | None = None
     time_windows_text: str = "any"
+    practice: bool = False
 
     @model_validator(mode="after")
     def windows_text(self) -> TaskOut:

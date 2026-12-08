@@ -1,6 +1,6 @@
 import { BookOpen, ChevronDown, ChevronRight, Coffee, Play } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { Block, Journal, Task } from "../api";
+import type { Block, Journal, PracticeItem, Task } from "../api";
 import { api, hm, mins, today } from "../api";
 import { Badge, Button, Card, Textarea, TierBadge, cn } from "./ui";
 
@@ -73,6 +73,9 @@ export function GoalSlot({ block, slug, onChanged }: { block: Block; slug?: stri
   useEffect(() => {
     if (open && slug && !j) api<Journal>(`/goals/${slug}/journal/${today()}`).then(setJ);
   }, [open, slug, j]);
+  const [practice, setPractice] = useState<PracticeItem[] | null>(null);
+  const loadPractice = () => slug && api<PracticeItem[]>(`/goals/${slug}/practice`).then(setPractice).catch(() => setPractice([]));
+  useEffect(() => { void loadPractice(); }, [slug]); // eslint-disable-line react-hooks/exhaustive-deps
   const save = () => j && slug && api<Journal>(`/goals/${slug}/journal/${today()}`, { method: "PUT", json: { did_today: j.did_today, next_ideas: j.next_ideas } })
     .then((r) => { setJ(r); setSaved("Saved to your Obsidian journal"); onChanged(); });
   return (
@@ -83,8 +86,13 @@ export function GoalSlot({ block, slug, onChanged }: { block: Block; slug?: stri
           <p className="truncate text-sm font-medium">{block.title}</p>
           <p className="text-xs text-muted">{hm(block.start_at)}–{hm(block.end_at)} · goal slot · {block.status}</p>
         </div>
-        <Badge className="bg-goal/15 text-goal">journal</Badge>
+        <Badge className="bg-goal/15 text-goal">{practice?.length ? `${practice.length} lesson${practice.length > 1 ? "s" : ""}` : "journal"}</Badge>
       </button>
+      {!!practice?.length && (
+        <ul className="mt-2 space-y-1.5">
+          {practice.map((p) => <PracticeRow key={p.id} item={p} onChanged={() => { void loadPractice(); onChanged(); }} />)}
+        </ul>
+      )}
       {open && (
         <div className="mt-2 space-y-2 border-t border-line pt-2">
           {!slug && <p className="text-xs text-muted">This anchor isn't linked to a goal.</p>}
@@ -101,5 +109,32 @@ export function GoalSlot({ block, slug, onChanged }: { block: Block; slug?: stri
         </div>
       )}
     </Card>
+  );
+}
+
+// A lesson inside a goal (e.g. one song for piano): tell it how it went after each slot; "Learned it" closes it.
+function PracticeRow({ item, onChanged }: { item: PracticeItem; onChanged: () => void }) {
+  const [note, setNote] = useState("");
+  const [open, setOpen] = useState(false);
+  const send = (done: boolean) => api(`/practice/${item.id}/note`, { json: { note, done } }).then(() => { setNote(""); setOpen(false); onChanged(); });
+  const last = item.notes?.trim().split("\n").pop();
+  return (
+    <li className="rounded-aw border border-line px-2 py-1.5 text-sm">
+      <button className="flex w-full items-center gap-2 text-left" onClick={() => setOpen(!open)}>
+        <span className="h-3.5 w-3.5 shrink-0 rounded-full border-2 border-goal" />
+        <span className="flex-1 truncate">{item.title}</span>
+        {item.deadline && <span className="text-xs text-muted">by {new Date(item.deadline).toLocaleDateString([], { day: "numeric", month: "short" })}</span>}
+      </button>
+      {last && !open && <p className="ml-5 truncate text-xs text-muted">{last}</p>}
+      {open && (
+        <div className="ml-5 mt-1.5 space-y-1.5">
+          <Textarea placeholder="How did it go? e.g. bars 1-8 fine, left hand still shaky" value={note} onChange={(e) => setNote(e.target.value)} />
+          <div className="flex gap-2">
+            <Button disabled={!note.trim()} onClick={() => send(false)}>Save note</Button>
+            <Button variant="primary" onClick={() => send(true)}>Learned it ✓</Button>
+          </div>
+        </div>
+      )}
+    </li>
   );
 }

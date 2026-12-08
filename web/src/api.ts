@@ -103,11 +103,18 @@ export interface WaitingFor {
   draft?: { summary: string; tasks: { title: string; estimate_min: number; cognitive_demand: string }[] };
   questions?: Question[]; options?: Option[];
 }
+export interface Proposal {
+  kind: "goal" | "goal_item" | "task" | "plan"; title: string; why?: string; schedule_text?: string; goal_title?: string;
+  minutes?: number; deadline?: string | null; time_windows?: string;
+}
+export interface PracticeItem { id: number; title: string; deadline: string | null; notes: string }
 export interface ChatMsg {
   id: number; role: "user" | "assistant"; content: string; created_at: string;
   card: null | { kind: "strategy"; strategy_id: number; waiting_for: WaitingFor | null }
        | { kind: "task_verification"; draft: Record<string, unknown>; verification: Verification }
        | { kind: "task_questions"; draft: TaskDraft; goals: string[] }
+       | { kind: "proposal"; proposal: Proposal }
+       | { kind: "thread_end" }
        | { kind: "change_confirm"; action: "drop" | "defer"; until: string; reasons: string[];
            candidates: { kind: "task" | "plan"; id: number; title: string; detail: string; check?: PatternCheck }[] };
 }

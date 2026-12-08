@@ -15,11 +15,12 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
     val estimate_min: Int = 0, val remaining_min: Int = 0, val cognitive_demand: String = "free_time",
     val deadline: String? = null, val goal_slug: String? = null, val why: String = "", val notes: String = "",
     val checklist: List<ChecklistItem> = emptyList(), val time_windows_text: String = "any",
+    val practice: Boolean = false,
 )
 
 @Serializable data class RBlock(
     val id: Long, val task_id: Long? = null, val title: String, val kind: String, val start_at: String,
-    val end_at: String, val status: String, val tier: Int? = null, val why: String = "",
+    val end_at: String, val status: String, val tier: Int? = null, val why: String = "", val goal_slug: String? = null,
 )
 
 @Serializable data class RGoal(

@@ -1,13 +1,14 @@
 import { CalendarDays, Loader2, Send, UserRound, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { ChatMsg, Option, PatternCheck, Profile, Question, TaskDraft, Verification, WaitingFor } from "../api";
+import type { ChatMsg, Option, PatternCheck, Profile, Proposal, Question, TaskDraft, Verification, WaitingFor } from "../api";
 import { api, hm } from "../api";
 import { DayFill, type DayFillProposal } from "./DayFill";
 import { VerificationPanel } from "./TaskForm";
 import { Button, ErrorText, Input, cn } from "./ui";
 
-// Chat: the local model routes your message; plans go through Draft -> Confirm -> Lock,
-// single tasks come back as a verified draft. Nothing is scheduled until you press a button.
+// Chat: a conversation. The local model asks one thing at a time, works out whether you mean a
+// long-term goal, a lesson inside one, a task or a plan, then proposes it. Nothing is scheduled
+// until you press a button.
 export function ChatDrawer({ open, onClose, onChanged, onGhost, interviewRequest = 0, prefill }: {
   open: boolean; onClose: () => void; onChanged: () => void; onGhost: (g: Verification["ghost"] | null) => void;
   interviewRequest?: number; prefill?: string;
@@ -70,7 +71,7 @@ export function ChatDrawer({ open, onClose, onChanged, onGhost, interviewRequest
       )}
       <div className={cn("flex-1 space-y-3 overflow-y-auto p-4", interview && "hidden")}>
         {msgs.length === 0 && (
-          <p className="text-sm text-muted">Try: “Ship my portfolio site by Friday, evenings only” or “Call the bank tomorrow, 15 min”.</p>
+          <p className="text-sm text-muted">Just talk: “I want to learn piano”, “I want to learn Clair de Lune”, “Ship my portfolio by Friday”.</p>
         )}
         {msgs.map((m) => (
           <div key={m.id} className={cn("max-w-[92%] rounded-lg px-3 py-2 text-sm", m.role === "user" ? "ml-auto bg-ink text-paper" : "bg-wash")}>
@@ -81,6 +82,9 @@ export function ChatDrawer({ open, onClose, onChanged, onGhost, interviewRequest
             {m.card?.kind === "strategy" && <StrategyCard strategyId={m.card.strategy_id} initial={m.card.waiting_for} onChanged={onChanged} onGhost={onGhost} />}
             {m.card?.kind === "change_confirm" && (
               <ChangeCard card={m.card} onDone={(r) => { setMsgs((x) => [...x, ...r]); onChanged(); }} />
+            )}
+            {m.card?.kind === "proposal" && (
+              <ProposalCard proposal={m.card.proposal} onDone={(r) => { setMsgs((x) => [...x, ...r]); onChanged(); }} />
             )}
             {m.card?.kind === "task_questions" && (
               <TaskQuestions draft={m.card.draft} goals={m.card.goals} onVerified={(r) => setMsgs((x) => [...x, ...r])} />
@@ -285,25 +289,65 @@ function TaskQuestions({ draft, goals, onVerified }: { draft: TaskDraft; goals: 
 }
 
 // Onboarding interview: one question at a time, like a conversation; answers stay in your words.
+type Turn = { q: string; a: string };
+
+// Adaptive interview: the model picks each next question from what you just said, one at a time,
+// and stops when it knows enough. "Start over" wipes the old profile first.
 function Interview({ profile, onDone, onSkip }: { profile: Profile; onDone: (p: Profile) => void; onSkip: () => void }) {
-  const qs = profile.questions;
-  const [i, setI] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, string>>(profile.answers ?? {});
-  const [text, setText] = useState(profile.answers?.[qs[0].key] ?? "");
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [q, setQ] = useState<string | null>(null);
+  const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<Profile | null>(null);
-  const next = async () => {
-    const a = { ...answers, [qs[i].key]: text };
-    setAnswers(a);
-    if (i + 1 < qs.length) { setI(i + 1); setText(a[qs[i + 1].key] ?? ""); return; }
-    setBusy(true);
-    try { setDone(await api<Profile>("/profile", { method: "PUT", json: { answers: a } })); } finally { setBusy(false); }
+  const [started, setStarted] = useState(!profile.complete);
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => { void end.current?.scrollIntoView({ behavior: "smooth" }); }, [turns, q, busy]);
+
+  const step = async (t: Turn[], finish = false) => {
+    setBusy(true); setError(null);
+    try {
+      const r = await api<{ question: string; done: boolean; summary?: Profile["summary"] }>("/profile/interview", { json: { transcript: t, finish } });
+      if (r.done) {
+        if (!t.length) { onSkip(); return; }
+        setDone(await api<Profile>("/profile"));
+      } else setQ(r.question);
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
+  const begin = async (reset: boolean) => {
+    if (reset) await api("/profile/reset", { method: "POST" });
+    setStarted(true); setTurns([]); void step([]);
+  };
+  useEffect(() => { if (started && q === null && !turns.length) void step([]); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const answer = () => {
+    if (!q || !text.trim()) return;
+    const t = [...turns, { q, a: text.trim() }];
+    setTurns(t); setText(""); setQ(null); void step(t);
+  };
+
+  if (!started) {
+    const sm = profile.summary;
+    return (
+      <div className="flex-1 space-y-3 overflow-y-auto p-4 text-sm">
+        <p className="rounded-lg bg-wash px-3 py-2">This is what I currently plan around:</p>
+        <div className="space-y-1 rounded-aw border border-line p-3">
+          <p>{sm.identity}</p>
+          {sm.aspirations?.map((a) => <p key={a.title}>• <b>{a.title}</b>: {a.why}</p>)}
+          <p className="text-muted">available {sm.availability_text || "?"} · sharpest {sm.peak_hours || "?"}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="primary" onClick={() => begin(true)}>Start over (forget this)</Button>
+          <Button onClick={() => begin(false)}>Tell you more</Button>
+          <Button variant="ghost" onClick={onSkip}>Close</Button>
+        </div>
+      </div>
+    );
+  }
   if (done) {
     const sm = done.summary;
     return (
       <div className="flex-1 space-y-3 overflow-y-auto p-4 text-sm">
-        <p className="rounded-lg bg-wash px-3 py-2">{sm.pending ? "Saved. I'll summarise it once the local model is running." : "Here's what I'll keep in mind when planning for you:"}</p>
+        <p className="rounded-lg bg-wash px-3 py-2">{sm.pending ? "Saved. I'll summarise it once the local model is running." : "Got it. Here's what I'll plan around:"}</p>
         {!sm.pending && (
           <div className="space-y-1 rounded-aw border border-line p-3">
             <p>{sm.identity}</p>
@@ -312,7 +356,6 @@ function Interview({ profile, onDone, onSkip }: { profile: Profile; onDone: (p: 
             {sm.pitfalls?.length ? <p className="text-muted">Watch out for: {sm.pitfalls.join(", ")}</p> : null}
           </div>
         )}
-        <p className="text-xs text-muted">It's also in your vault as Profile.md. Redo it any time from the Profile button.</p>
         <Button variant="primary" onClick={() => onDone(done)}>Start planning</Button>
       </div>
     );
@@ -320,27 +363,58 @@ function Interview({ profile, onDone, onSkip }: { profile: Profile; onDone: (p: 
   return (
     <div className="flex flex-1 flex-col overflow-y-auto p-4">
       <div className="flex-1 space-y-3">
-        <p className="max-w-[92%] rounded-lg bg-wash px-3 py-2 text-sm">Before I plan anything, let me get to know you. ({i + 1}/{qs.length})</p>
-        {qs.slice(0, i).map((q) => (
-          <div key={q.key} className="space-y-1.5">
-            <p className="max-w-[92%] rounded-lg bg-wash px-3 py-2 text-sm">{q.question}</p>
-            <p className="ml-auto max-w-[92%] whitespace-pre-wrap rounded-lg bg-ink px-3 py-2 text-sm text-paper">{answers[q.key] || "(skipped)"}</p>
+        <p className="max-w-[92%] rounded-lg bg-wash px-3 py-2 text-sm text-muted">Let's get to know each other. Answer in your own words; I'll ask about whatever matters next.</p>
+        {turns.map((t, i) => (
+          <div key={i} className="space-y-1.5">
+            <p className="max-w-[92%] rounded-lg bg-wash px-3 py-2 text-sm">{t.q}</p>
+            <p className="ml-auto max-w-[92%] whitespace-pre-wrap rounded-lg bg-ink px-3 py-2 text-sm text-paper">{t.a}</p>
           </div>
         ))}
-        <p className="max-w-[92%] rounded-lg bg-wash px-3 py-2 text-sm font-medium">{qs[i].question}</p>
+        {q && <p className="max-w-[92%] rounded-lg bg-wash px-3 py-2 text-sm font-medium">{q}</p>}
+        {busy && <p className="flex items-center gap-2 text-sm text-muted"><Loader2 size={14} className="animate-spin" /> Thinking about what to ask…</p>}
+        <ErrorText error={error} />
+        <div ref={end} />
       </div>
-      <form className="mt-3 space-y-2" onSubmit={(e) => { e.preventDefault(); next(); }}>
+      <form className="mt-3 space-y-2" onSubmit={(e) => { e.preventDefault(); answer(); }}>
         <textarea autoFocus className="min-h-20 w-full rounded-aw border border-line bg-paper px-2.5 py-1.5 text-sm outline-none focus:border-accent"
-          value={text} onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); next(); } }} />
+          value={text} onChange={(e) => setText(e.target.value)} disabled={busy || !q}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); answer(); } }} />
         <div className="flex justify-between">
-          <Button type="button" variant="ghost" onClick={onSkip}>Skip for now</Button>
+          <Button type="button" variant="ghost" onClick={onSkip}>Later</Button>
           <div className="flex gap-2">
-            {i > 0 && <Button type="button" onClick={() => { setI(i - 1); setText(answers[qs[i - 1].key] ?? ""); }}>Back</Button>}
-            <Button variant="primary" disabled={busy}>{busy ? "Summarising…" : i + 1 < qs.length ? "Next" : "Finish"}</Button>
+            {turns.length >= 2 && <Button type="button" disabled={busy} onClick={() => step(turns, true)}>That's enough, summarise</Button>}
+            <Button variant="primary" disabled={busy || !q || !text.trim()}>Answer</Button>
           </div>
         </div>
       </form>
+    </div>
+  );
+}
+
+// What the conversation settled on, in one line; nothing exists until you confirm.
+function ProposalCard({ proposal, onDone }: { proposal: Proposal; onDone: (r: ChatMsg[]) => void }) {
+  const [state, setState] = useState<"open" | "busy" | "done">("open");
+  const label = { goal: "Long-term goal", goal_item: "Lesson inside a goal", task: "Task", plan: "Plan" }[proposal.kind];
+  const detail = proposal.kind === "goal" ? proposal.schedule_text
+    : proposal.kind === "goal_item" ? `in every ${proposal.goal_title} slot${proposal.deadline ? ` · by ${proposal.deadline}` : ""}`
+    : proposal.kind === "task" ? `${proposal.minutes} min · ${proposal.time_windows}${proposal.deadline ? ` · by ${proposal.deadline}` : ""}`
+    : `${proposal.time_windows}${proposal.deadline ? ` · by ${proposal.deadline}` : ""}`;
+  const go = (accept: boolean) => {
+    setState("busy");
+    api<ChatMsg[]>("/chat/proposal", { json: { proposal, accept } }).then((r) => { setState("done"); onDone(r); }).catch(() => setState("open"));
+  };
+  return (
+    <div className="mt-2 rounded-aw border border-line bg-paper p-2.5 text-ink">
+      <p className="text-[11px] uppercase tracking-wide text-muted">{label}</p>
+      <p className="font-medium">{proposal.title}</p>
+      <p className="text-xs text-muted">{detail}</p>
+      {proposal.why && <p className="mt-1 text-xs">Why: {proposal.why}</p>}
+      {state !== "done" && (
+        <div className="mt-2 flex gap-2">
+          <Button variant="primary" disabled={state === "busy"} onClick={() => go(true)}>{state === "busy" ? "Setting up…" : "Yes, set it up"}</Button>
+          <Button variant="ghost" disabled={state === "busy"} onClick={() => go(false)}>Not like this</Button>
+        </div>
+      )}
     </div>
   );
 }

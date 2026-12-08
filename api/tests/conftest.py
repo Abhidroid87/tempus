@@ -44,6 +44,14 @@ def migrated(tmp_path_factory):
 
     cfg = Config(os.path.join(os.path.dirname(__file__), "..", "alembic.ini"))
     cfg.set_main_option("script_location", os.path.join(os.path.dirname(__file__), "..", "alembic"))
+    # A previous run leaves rows behind; data-dependent downgrades (CHECK changes) need an empty schema.
+    from sqlalchemy import create_engine, text
+
+    eng = create_engine(TEST_DB)
+    with eng.begin() as c:
+        c.execute(text("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public; CREATE EXTENSION IF NOT EXISTS vector;"
+                       "DROP SCHEMA IF EXISTS langgraph CASCADE;"))
+    eng.dispose()
     command.downgrade(cfg, "base")
     command.upgrade(cfg, "head")
     yield

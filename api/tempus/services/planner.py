@@ -105,7 +105,8 @@ def replan(
     now = now or now_local()
     horizon_end = now + timedelta(days=prefs.horizon_days)
 
-    tasks = {t.id: t for t in s.scalars(select(Task).where(Task.status.in_(OPEN), Task.remaining_min > 0))}
+    tasks = {t.id: t for t in s.scalars(select(Task).where(Task.status.in_(OPEN), Task.remaining_min > 0,
+                                                       Task.practice.is_(False)))}  # practice rides goal slots
     goals = {g.id: g for g in s.scalars(select(Goal))}
     anchors = list(s.scalars(select(Anchor).where(Anchor.active)))
     active = s.scalar(select(Block).where(Block.status == "active"))
@@ -140,7 +141,7 @@ def replan(
                 rt.remaining_min = max(0, rt.remaining_min - done)
                 rt.status = "scheduled"
                 s.add(PauseLog(block_id=active.id, task_id=rt.id, resume_mode="later", reason="urgent_work",
-                               minutes_done=done, note=f"auto-preempted by task {new_task_id}"))
+                               minutes_done=done, paused_at=now, note=f"auto-preempted by task {new_task_id}"))
         else:
             fixed.append(FixedBlock(f"active{active.id}", now, active.end_at))
             if active.task_id is not None:

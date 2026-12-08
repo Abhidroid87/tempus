@@ -71,29 +71,85 @@ def test_comments_and_task_detail(client, tmp_path):
     assert p["plan"] is None and p["task"]["checklist"][0]["done"] is True  # checklist edits never replan
 
 
-def test_chat_routes_task_and_plan(client, tmp_path, fake_llm):
+def test_chat_asks_one_question_at_a_time_then_proposes_and_locks_on_confirm(client, tmp_path, fake_llm):
     seed(tmp_path)
-    base = {"title": "", "estimate_min": 0, "deadline": "", "hard_deadline": False, "cognitive_demand": "free_time",
-            "time_windows": "", "goal": "", "why": "", "answer": ""}
-    fake_llm["chat_route"] = {**base, "intent": "task", "title": "Call bank", "estimate_min": 15}
-    fake_llm["verify_alignment"] = {"goal": "", "fit": "none", "reason": "errand"}
-    r = client.post("/v1/chat", json={"message": "remind me to call the bank, 15 min"}).json()
-    card = r[0]["card"]
-    assert card["kind"] == "task_questions" and card["draft"]["title"] == "Call bank"  # asks before drafting
-    draft = {**card["draft"], "time_windows": "Mon-Fri 10:00-17:00", "why": "Fix the card limit"}
-    v = client.post("/v1/chat/task", json={"draft": draft}).json()[0]["card"]
-    assert v["kind"] == "task_verification" and v["verification"]["lockable"]
-    assert client.get("/v1/tasks").json() == []  # still only a draft
+    base = {"reply": "", "ready": False, "kind": "task", "title": "", "why": "", "goal_slug": "", "days": [], "start": "",
+            "minutes": 0, "deadline": "", "time_windows": "", "target": "", "until": ""}
+    fake_llm["converse"] = {**base, "reply": "Sure. Roughly how long will the call take?", "title": "Call bank"}
+    r = client.post("/v1/chat", json={"message": "remind me to call the bank"}).json()
+    assert r[0]["card"] is None and r[0]["content"].endswith("?")  # one question, no form
+    fake_llm["converse"] = {**base, "ready": True, "reply": "I'll put a 15 min call in your weekday hours. OK?",
+                            "title": "Call bank", "minutes": 15, "time_windows": "Mon-Fri 10:00-17:00", "why": "Card limit"}
+    card = client.post("/v1/chat", json={"message": "15 min, during work hours"}).json()[0]["card"]
+    assert card["kind"] == "proposal" and card["proposal"]["minutes"] == 15
+    assert client.get("/v1/tasks").json() == []  # nothing until you confirm
+    done = client.post("/v1/chat/proposal", json={"proposal": card["proposal"]}).json()[0]
+    assert done["content"].startswith("Scheduled “Call bank”") and done["card"]["kind"] == "thread_end"
+    assert [t["title"] for t in client.get("/v1/tasks").json()] == ["Call bank"]
 
-    fake_llm["chat_route"] = {**base, "intent": "plan", "title": "Learn Rust"}
-    fake_llm["strategy_extract"] = {"title": "Learn Rust", "summary": "s", "why": "w", "questions": [],
+    fake_llm["converse"] = {**base, "ready": True, "kind": "plan", "title": "Learn Rust", "deadline": "2026-12-31",
+                            "time_windows": "Mon-Fri 19:00-21:00", "reply": "I'll break it down and price two ways. OK?"}
+    fake_llm["strategy_extract"] = {"title": "Learn Rust", "summary": "s", "why": "w", "questions": ["Prior experience?"],
                                     "tasks": [{"title": "Read the book", "estimate_min": 60,
                                                "cognitive_demand": "fresh_mind", "depends_on": [], "why": ""}],
                                     "time_windows": []}
-    r = client.post("/v1/chat", json={"message": "I want to learn Rust this month"}).json()
-    assert r[0]["card"]["kind"] == "strategy" and r[0]["card"]["waiting_for"]["kind"] == "questions"
+    card = client.post("/v1/chat", json={"message": "I want to learn Rust this month"}).json()[0]["card"]
+    out = client.post("/v1/chat/proposal", json={"proposal": card["proposal"]}).json()[0]["card"]
+    st = client.get(f"/v1/strategies/{out['strategy_id']}").json()["strategy"]
+    assert st["status"] == "awaiting_confirmation"  # what you said in chat answered the form for you
     history = client.get("/v1/chat").json()
-    assert [m["role"] for m in history] == ["user", "assistant", "assistant", "user", "assistant"]
+    assert [m["role"] for m in history] == ["user", "assistant", "user", "assistant", "assistant", "user", "assistant", "assistant"]
+
+
+def test_piano_goal_then_a_song_becomes_a_subtask_in_every_piano_slot(client, tmp_path, fake_llm):
+    base = {"reply": "", "ready": False, "kind": "goal", "title": "", "why": "", "goal_slug": "", "days": [], "start": "",
+            "minutes": 0, "deadline": "", "time_windows": "", "target": "", "until": ""}
+    # "learn piano" is obviously long-term: it proposes a recurring slot instead of asking long vs short term
+    fake_llm["converse"] = {**base, "ready": True, "title": "Piano", "why": "Play for family", "days": ["mon", "tue", "wed", "thu", "fri"],
+                            "start": "09:00", "minutes": 30, "reply": "Piano is a long game, so: weekdays 09:00, 30 min?"}
+    card = client.post("/v1/chat", json={"message": "I want to learn piano"}).json()[0]["card"]
+    assert card["proposal"]["schedule_text"] == "Mon-Fri at 09:00, 30 min"
+    client.post("/v1/chat/proposal", json={"proposal": card["proposal"]})
+    goal = next(g for g in client.get("/v1/dashboard").json()["goals"] if g["title"] == "Piano")
+
+    # a specific song is a goal_item: practised inside piano slots, so it only asks by when
+    fake_llm["converse"] = {**base, "ready": True, "kind": "goal_item", "title": "Clair de Lune", "goal_slug": goal["slug"],
+                            "deadline": "2026-12-31", "reply": "I'll add it to your piano practice until the 31st. OK?"}
+    card = client.post("/v1/chat", json={"message": "I want to learn Clair de Lune on piano"}).json()[0]["card"]
+    msg = client.post("/v1/chat/proposal", json={"proposal": card["proposal"]}).json()[0]["content"]
+    assert "subtask in every Piano slot" in msg
+    song = next(t for t in client.get("/v1/tasks").json() if t["title"] == "Clair de Lune")
+    assert song["practice"] is True
+    sched = client.get("/v1/schedule", params={"include_routine": "true"}).json()
+    assert not any(b["task_id"] == song["id"] for b in sched)  # never scheduled on its own
+    focus = client.get("/v1/dashboard").json()["focus"]  # 09:00 Tuesday = inside the piano slot
+    assert focus["goal"]["slug"] == goal["slug"] and [p["title"] for p in focus["practice"]] == ["Clair de Lune"]
+
+    client.post(f"/v1/practice/{song['id']}/note", json={"note": "Bars 1-8 fine, left hand still shaky"})
+    detail = client.get(f"/v1/tasks/{song['id']}/detail").json()
+    assert "left hand still shaky" in detail["notes"] and detail["status"] != "done"
+    client.post(f"/v1/practice/{song['id']}/note", json={"note": "Can play it through", "done": True})
+    assert client.get("/v1/dashboard").json()["focus"]["practice"] == []
+
+
+def test_profile_reset_and_adaptive_interview(client, fake_llm):
+    fake_llm["profile_summary"] = {"identity": "x", "current_focus": [], "aspirations": [], "work_style": "mixed",
+                                   "preferred_block_min": 50, "peak_hours": "", "low_hours": "", "pitfalls": [], "availability": []}
+    client.put("/v1/profile", json={"answers": {"doing": "dev"}})
+    assert client.get("/v1/profile").json()["complete"]
+    client.post("/v1/profile/reset")
+    assert client.get("/v1/profile").json()["answers"] == {}
+
+    fake_llm["profile_next"] = {"done": False, "question": "What are you working on these days?"}
+    q = client.post("/v1/profile/interview", json={"transcript": []}).json()
+    assert q["question"] == "What are you working on these days?" and not q["done"]
+    fake_llm["profile_next"] = {"done": False, "question": "Nice. Which part of the backend work drains you most?"}
+    t = [{"q": q["question"], "a": "Backend work at a fintech, and learning piano"}]
+    assert "backend" in client.post("/v1/profile/interview", json={"transcript": t}).json()["question"]
+    fake_llm["profile_next"] = {"done": True, "question": ""}
+    out = client.post("/v1/profile/interview", json={"transcript": t}).json()
+    assert out["done"] and out["summary"]["identity"] == "x"
+    assert "learning piano" in next(iter(client.get("/v1/profile").json()["answers"].values()))
 
 
 def test_actual_lane_merges_and_handles_missing_activitywatch(client, monkeypatch):
@@ -150,15 +206,15 @@ def test_strategy_options_show_real_blocks(client, tmp_path, fake_llm):
         assert o["preview"] and o["preview"][0]["title"] == "Outline" and o["preview"][0]["start_at"]
 
 
-ROUTE = {"title": "", "estimate_min": 0, "deadline": "", "hard_deadline": False, "cognitive_demand": "free_time",
-         "time_windows": "", "goal": "", "why": "", "answer": "", "target": "", "until": ""}
+ROUTE = {"reply": "", "ready": False, "kind": "question", "title": "", "why": "", "goal_slug": "", "days": [], "start": "",
+         "minutes": 0, "deadline": "", "time_windows": "", "target": "", "until": ""}
 
 
 def test_chat_drop_asks_why_then_removes_and_keeps_reason(client, tmp_path, fake_llm):
     seed(tmp_path)
     keep = client.post("/v1/tasks", json={"title": "Write client report", "estimate_min": 60}).json()["task"]
     gone = client.post("/v1/tasks", json={"title": "Learn Blender basics", "estimate_min": 90}).json()["task"]
-    fake_llm["chat_route"] = {**ROUTE, "intent": "drop", "target": "the blender thing"}
+    fake_llm["converse"] = {**ROUTE, "kind": "drop", "target": "the blender thing"}
     card = client.post("/v1/chat", json={"message": "remove the blender thing, not doing it"}).json()[0]["card"]
     assert card["kind"] == "change_confirm" and card["action"] == "drop"
     top = card["candidates"][0]
@@ -183,7 +239,7 @@ def test_chat_defer_and_drop_whole_plan(client, tmp_path, fake_llm):
     sid = client.post("/v1/strategies", json={"raw_input": "portfolio"}).json()["strategy"]["id"]
     client.post(f"/v1/strategies/{sid}/answer", json={"answers": {"deadline": "", "start": "", "cognitive_demand": "mixed", "mode": "lenient", "goal": ""}})
     client.post(f"/v1/strategies/{sid}/confirm", json={"option": "B"})
-    fake_llm["chat_route"] = {**ROUTE, "intent": "defer", "target": "portfolio site", "until": ""}
+    fake_llm["converse"] = {**ROUTE, "kind": "defer", "target": "portfolio site", "until": ""}
     card = client.post("/v1/chat", json={"message": "push the portfolio site, I'm exhausted"}).json()[0]["card"]
     plan = next(c for c in card["candidates"] if c["kind"] == "plan")
     assert plan["id"] == sid and "2 open task" in plan["detail"]
@@ -219,11 +275,11 @@ def test_profile_hours_become_the_default_for_new_work(client, tmp_path, fake_ll
                                    "preferred_block_min": 50, "peak_hours": "", "low_hours": "", "pitfalls": [],
                                    "availability": [{"days": ["mon", "tue", "wed", "thu", "fri"], "start": "18:30", "end": "21:30"}]}
     client.put("/v1/profile", json={"answers": {"availability": "weekday evenings"}})
-    fake_llm["chat_route"] = {**ROUTE, "intent": "task", "title": "Email landlord", "estimate_min": 15}
+    fake_llm["converse"] = {**ROUTE, "ready": True, "kind": "task", "title": "Email landlord", "minutes": 15}
     card = client.post("/v1/chat", json={"message": "email the landlord"}).json()[0]["card"]
-    assert card["draft"]["time_windows"] == "Mon-Fri 18:30-21:30"
-    fake_llm["chat_route"] = {**ROUTE, "intent": "task", "title": "Gym", "estimate_min": 60, "time_windows": "Sat 07:00-09:00"}
-    assert client.post("/v1/chat", json={"message": "gym on saturday morning"}).json()[0]["card"]["draft"]["time_windows"] == "Sat 07:00-09:00"
+    assert card["proposal"]["time_windows"] == "Mon-Fri 18:30-21:30"
+    fake_llm["converse"] = {**ROUTE, "ready": True, "kind": "task", "title": "Gym", "minutes": 60, "time_windows": "Sat 07:00-09:00"}
+    assert client.post("/v1/chat", json={"message": "gym on saturday morning"}).json()[0]["card"]["proposal"]["time_windows"] == "Sat 07:00-09:00"
     fake_llm["strategy_extract"] = {"title": "P", "summary": "s", "why": "w", "questions": [], "time_windows": [],
                                     "tasks": [{"title": "A", "estimate_min": 30, "cognitive_demand": "free_time", "depends_on": [], "why": ""}]}
     q = client.post("/v1/strategies", json={"raw_input": "plan"}).json()["waiting_for"]["questions"]
@@ -239,7 +295,7 @@ def test_repeated_postponing_triggers_a_pattern_check_and_better_options(client,
     t = client.post("/v1/tasks", json={"title": "Write thesis chapter", "estimate_min": 120}).json()["task"]
     for _ in range(2):  # two earlier postpones, both "too tired"
         client.post("/v1/chat/change", json={"action": "defer", "kind": "task", "id": t["id"], "reason": "Too tired / low energy"})
-    fake_llm["chat_route"] = {**ROUTE, "intent": "defer", "target": "thesis chapter"}
+    fake_llm["converse"] = {**ROUTE, "kind": "defer", "target": "thesis chapter"}
     fake_llm["change_coach"] = {"advice": "You've pushed this twice for tiredness; try a short morning start."}
     card = client.post("/v1/chat", json={"message": "push the thesis chapter again"}).json()[0]
     assert card["content"].startswith("Before I change anything")

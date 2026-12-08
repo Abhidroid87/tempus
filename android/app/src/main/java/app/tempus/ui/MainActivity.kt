@@ -5,12 +5,30 @@ import android.os.Bundle
 import android.provider.Settings as SysSettings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -26,22 +44,26 @@ import java.time.format.DateTimeFormatter
 
 private val HM = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
 private fun hm(iso: String) = HM.format(Instant.ofEpochMilli(ms(iso)))
+private fun label(s: String) = s.replace('_', ' ').replaceFirstChar { it.uppercase() }
 
-// Minimal, functional screens: the point of this build is the plumbing (sync, blocking, rewards).
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         val repo = Repository.get(this)
-        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { Root(repo) } } }
+        setContent { TempusTheme { Surface(Modifier.fillMaxSize()) { Root(repo) } } }
     }
 }
 
 @Composable
 private fun Root(repo: Repository) {
     var signedIn by remember { mutableStateOf(repo.settings.configured && repo.settings.signedIn) }
-    if (!signedIn) Login(repo) { signedIn = true } else Main(repo)
+    AnimatedContent(signedIn, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "root") { inside ->
+        if (!inside) Login(repo) { signedIn = true } else Main(repo) { signedIn = false }
+    }
 }
 
+// ------------------------------------------------------------------------------------ sign-in
 @Composable
 private fun Login(repo: Repository, onDone: () -> Unit) {
     val s = repo.settings
@@ -50,187 +72,487 @@ private fun Login(repo: Repository, onDone: () -> Unit) {
     var email by remember { mutableStateOf(s.email ?: "") }
     var pass by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var advanced by remember { mutableStateOf(url.isBlank() || key.isBlank()) }
     val scope = rememberCoroutineScope()
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Tempus", style = MaterialTheme.typography.headlineMedium)
-        Text("Sign in with the phone login you made in Supabase (then run `tempus supabase owner <email>` on the PC).")
-        OutlinedTextField(url, { url = it }, label = { Text("Supabase URL") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(key, { key = it }, label = { Text("Anon / publishable key") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(email, { email = it }, label = { Text("Email") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(pass, { pass = it }, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(onClick = {
-            s.supabaseUrl = url; s.anonKey = key
-            scope.launch {
-                try { repo.signIn(email.trim(), pass); SyncWorker.now(ctx); onDone() } catch (e: Exception) { error = e.message }
-            }
-        }) { Text("Sign in") }
+    val ctx = LocalContext.current
+    Column(
+        Modifier.fillMaxSize().systemBarsPadding().padding(24.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Spacer(Modifier.height(32.dp))
+        Icon(Icons.Filled.DateRange, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
+        Text("Tempus", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
+        Text("Your plan, in your pocket. Sign in with the phone login you allowed on the PC.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(pass, { pass = it }, label = { Text("Password") }, singleLine = true,
+            visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+        TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Hide connection settings" else "Connection settings") }
+        if (advanced) {
+            OutlinedTextField(url, { url = it }, label = { Text("Supabase URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(key, { key = it }, label = { Text("Anon / publishable key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        Button(
+            enabled = !busy && email.isNotBlank() && pass.isNotBlank(), modifier = Modifier.fillMaxWidth().height(52.dp),
+            onClick = {
+                s.supabaseUrl = url; s.anonKey = key; busy = true; error = null
+                scope.launch {
+                    try { repo.signIn(email.trim(), pass); SyncWorker.now(ctx); onDone() }
+                    catch (e: Exception) { error = e.message } finally { busy = false }
+                }
+            },
+        ) { if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text("Sign in") }
     }
 }
 
+// ------------------------------------------------------------------------------------ shell
+private enum class Tab(val title: String) { Today("Today"), Plans("Plans"), Settings("Settings") }
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Main(repo: Repository) {
+private fun Main(repo: Repository, onSignedOut: () -> Unit) {
     val snap by repo.snapshot.collectAsStateWithLifecycle(Snapshot())
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableStateOf(Tab.Today) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(15_000) } }
     LaunchedEffect(snap) { repo.publishFocusWindows(snap) } // the blocker sees new blocks immediately
-    val act: (suspend () -> Unit) -> Unit = { block -> kotlinx.coroutines.MainScope().launch { block(); SyncWorker.now(ctx) } }
-    Scaffold(bottomBar = {
-        NavigationBar {
-            listOf("Today", "Plans", "Settings").forEachIndexed { i, t -> NavigationBarItem(tab == i, { tab = i }, icon = {}, label = { Text(t) }) }
+    // Every action is queued locally first, so it works offline; the snackbar says where it stands.
+    val act: (String, suspend () -> Unit) -> Unit = { msg, block ->
+        scope.launch {
+            block(); SyncWorker.now(ctx)
+            snackbar.showSnackbar(if (snap.pc.state == "online") msg else "$msg · reaches your PC when it's online")
         }
-    }) { pad ->
-        Column(Modifier.padding(pad).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            val pcLine = if (snap.pc.state == "online") "PC online" else "PC offline: your actions wait in the queue"
-            Text("$pcLine · ${snap.pendingOps} pending · balance ${snap.balance} min", style = MaterialTheme.typography.labelMedium)
-            when (tab) {
-                0 -> Today(repo, snap, now, act)
-                1 -> Plans(repo, snap, act)
-                else -> SettingsScreen(repo, snap)
+    }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(tab.title, fontWeight = FontWeight.SemiBold) },
+                actions = {
+                    StatusPill(snap)
+                    IconButton(onClick = { SyncWorker.now(ctx); scope.launch { snackbar.showSnackbar("Syncing…") } }) {
+                        Icon(Icons.Filled.Refresh, "Sync now")
+                    }
+                },
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            NavigationBar {
+                Tab.entries.forEach { t ->
+                    NavigationBarItem(
+                        selected = tab == t, onClick = { tab = t }, label = { Text(t.title) },
+                        icon = {
+                            val icon = when (t) { Tab.Today -> Icons.Filled.Home; Tab.Plans -> Icons.Filled.DateRange; Tab.Settings -> Icons.Filled.Settings }
+                            val badge = if (t == Tab.Plans) snap.strategies.size + snap.freeTime.size else 0
+                            BadgedBox(badge = { if (badge > 0) Badge { Text("$badge") } }) { Icon(icon, null) }
+                        },
+                    )
+                }
+            }
+        },
+    ) { pad ->
+        AnimatedContent(tab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab", modifier = Modifier.padding(pad)) { t: Tab ->
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                when (t) {
+                    Tab.Today -> Today(repo, snap, now, act)
+                    Tab.Plans -> Plans(repo, snap, act)
+                    Tab.Settings -> SettingsScreen(repo, snap) { repo.settings.signOut(); onSignedOut() }
+                }
+                Spacer(Modifier.height(24.dp))
             }
         }
     }
 }
 
 @Composable
-private fun Today(repo: Repository, snap: Snapshot, now: Long, act: (suspend () -> Unit) -> Unit) {
+private fun StatusPill(snap: Snapshot) {
+    val online = snap.pc.state == "online"
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(if (online) Tier3 else MaterialTheme.colorScheme.outline))
+        Spacer(Modifier.width(6.dp))
+        Text(if (online) "PC online" else "PC offline", style = MaterialTheme.typography.labelMedium)
+        if (snap.pendingOps > 0) Text(" · ${snap.pendingOps} queued", style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String, trailing: String? = null) {
+    Row(verticalAlignment = Alignment.Bottom) {
+        Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        trailing?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+
+@Composable
+private fun EmptyHint(text: String) =
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+// ------------------------------------------------------------------------------------ Today
+@Composable
+private fun Today(repo: Repository, snap: Snapshot, now: Long, act: (String, suspend () -> Unit) -> Unit) {
+    val cur = snap.current(now)
+    if (cur == null) {
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                Text("Nothing scheduled right now", style = MaterialTheme.typography.titleMedium)
+                val next = snap.upcoming(now).firstOrNull()
+                EmptyHint(next?.let { "Next: ${it.title} at ${hm(it.start_at)}" } ?: "Your day is clear.")
+            }
+        }
+    } else CurrentBlock(repo, snap, cur, now, act)
+    RewardCard(repo, snap, now, act)
+    val upcoming = snap.upcoming(now).take(8)
+    SectionTitle("Coming up", if (upcoming.isEmpty()) null else "${upcoming.size} blocks")
+    if (upcoming.isEmpty()) EmptyHint("No more blocks today.")
+    upcoming.forEach { b -> TimelineRow(b, snap) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CurrentBlock(repo: Repository, snap: Snapshot, b: RBlock, now: Long, act: (String, suspend () -> Unit) -> Unit) {
+    val task = b.task_id?.let { snap.tasks[it] }
+    val total = (ms(b.end_at) - ms(b.start_at)).coerceAtLeast(1)
+    val left = (ms(b.end_at) - now).coerceAtLeast(0)
+    val progress by animateFloatAsState(1f - left.toFloat() / total, label = "progress")
+    var sheet by remember { mutableStateOf<String?>(null) }
+    val accent = tierColor(b.tier)
+    ElevatedCard(Modifier.fillMaxWidth().animateContentSize()) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    AssistChip(onClick = {}, label = { Text(if (b.status == "active") "In progress" else if (b.kind == "goal") "Goal slot" else "Now") },
+                        leadingIcon = { Box(Modifier.size(8.dp).clip(CircleShape).background(accent)) })
+                    Text(b.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                    Text("${hm(b.start_at)} – ${hm(b.end_at)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Box(contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(progress = { progress }, Modifier.size(76.dp), color = accent, strokeWidth = 6.dp,
+                        trackColor = accent.copy(alpha = 0.15f))
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("${left / 60000}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text("min left", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+            val why = task?.why?.ifBlank { null } ?: b.why.ifBlank { null }
+            why?.let {
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(12.dp)) {
+                    Text("Why this matters: $it", Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            task?.checklist?.takeIf { it.isNotEmpty() }?.let { items ->
+                Text("Subtasks", style = MaterialTheme.typography.labelLarge)
+                items.forEach { c ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(c.done, onCheckedChange = null)
+                        Text(c.title, Modifier.padding(start = 8.dp))
+                    }
+                }
+            }
+            val lessons = snap.practiceFor(b)
+            if (lessons.isNotEmpty()) {
+                Text("Working on", style = MaterialTheme.typography.labelLarge)
+                lessons.forEach { l -> LessonRow(l) { note -> act("Note saved") { repo.comment(l.id, note) } } }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (b.status == "planned") Button(onClick = { act("Started") { repo.start(b) } }, Modifier.weight(1f).height(48.dp)) {
+                    Icon(Icons.Filled.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Start")
+                }
+                if (b.status == "active" && b.task_id != null) OutlinedButton(onClick = { sheet = "pause" }, Modifier.weight(1f).height(48.dp)) { Text("Pause") }
+                if (b.task_id != null) FilledTonalButton(onClick = { sheet = "done" }, Modifier.weight(1f).height(48.dp)) {
+                    Icon(Icons.Filled.Check, null); Spacer(Modifier.width(6.dp)); Text("Complete")
+                }
+            }
+        }
+    }
+    when (sheet) {
+        "pause" -> ChoiceSheet("Why are you pausing?", "Honest reasons help Tempus plan better. Pausing earns no unlock time.",
+            listOf("lost_focus", "sleepy", "urgent_work", "blocked"), { sheet = null }) { r ->
+            sheet = null; act("Paused") { repo.pause(b, r, "later", "", snap.startedAt[b.id]) }
+        }
+        "done" -> ChoiceSheet("How did it go?", "Finishing at least half the block earns unlock minutes.",
+            listOf("balanced", "easy", "hard", "unexpected"), { sheet = null }) { d ->
+            sheet = null; act("Done, nice work") { repo.complete(b, d, finished = true, startedAt = snap.startedAt[b.id]) }
+        }
+    }
+}
+
+@Composable
+private fun LessonRow(lesson: RTask, onNote: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
+    Surface(shape = RoundedCornerShape(12.dp), tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth().animateContentSize()) {
+        Column(Modifier.clickable { open = !open }.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Star, null, tint = GoalColor, modifier = Modifier.size(18.dp))
+                Text(lesson.title, Modifier.padding(start = 8.dp).weight(1f), fontWeight = FontWeight.Medium)
+                lesson.deadline?.let { Text("by ${it.take(10)}", style = MaterialTheme.typography.labelSmall) }
+            }
+            lesson.notes.lines().lastOrNull { it.isNotBlank() }?.let { if (!open) EmptyHint(it) }
+            if (open) {
+                OutlinedTextField(note, { note = it }, placeholder = { Text("How did it go?") }, modifier = Modifier.fillMaxWidth())
+                TextButton(enabled = note.isNotBlank(), onClick = { onNote(note); note = ""; open = false }) { Text("Save note") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ChoiceSheet(title: String, hint: String, options: List<String>, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            EmptyHint(hint)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                options.forEach { o -> FilterChip(selected = false, onClick = { onPick(o) }, label = { Text(label(o)) }) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RewardCard(repo: Repository, snap: Snapshot, now: Long, act: (String, suspend () -> Unit) -> Unit) {
     val policy = remember { FocusPolicy(repo.settings) }
     val unlockedFor = ((repo.settings.unlockUntil - now) / 60000).coerceAtLeast(0)
-    ElevatedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Reward balance: ${snap.balance} min", fontWeight = FontWeight.Bold)
-            Text(if (unlockedFor > 0) "Distractions unlocked for $unlockedFor more min" else "Distractions locked. Finish blocks to earn time.")
-            val focus = policy.focusNow()
-            if (focus != null) Text("In focus (“$focus”): unlocking waits until the block ends.")
+    val focus = policy.focusNow()
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text("${snap.balance}", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+                Text(" min earned", Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.weight(1f))
+                Icon(if (unlockedFor > 0) Icons.Filled.Done else Icons.Filled.Lock, null)
+            }
+            Text(
+                when {
+                    focus != null -> "Focus on “$focus”. Unlocking opens after the block."
+                    unlockedFor > 0 -> "Distractions unlocked for $unlockedFor more min."
+                    else -> "Distractions are locked. Finish blocks to earn time."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(5, 15, 30).forEach { m ->
-                    OutlinedButton(enabled = focus == null && snap.balance >= m, onClick = { act { repo.spend(m, "Unlocked from phone") } }) { Text("Unlock $m") }
+                    FilledTonalButton(enabled = focus == null && snap.balance >= m, onClick = { act("Unlocked for $m min") { repo.spend(m, "Unlocked from phone") } },
+                        modifier = Modifier.weight(1f)) { Text("$m min") }
                 }
             }
         }
     }
-    val cur = snap.current(now)
-    if (cur == null) Text("Nothing running right now.") else CurrentBlock(repo, snap, cur, now, act)
-    Text("Upcoming today", fontWeight = FontWeight.Bold)
-    snap.upcoming(now).take(8).forEach { b -> Text("${hm(b.start_at)}–${hm(b.end_at)}  ${b.title}${b.tier?.let { " · T$it" } ?: ""}") }
 }
 
 @Composable
-private fun CurrentBlock(repo: Repository, snap: Snapshot, b: RBlock, now: Long, act: (suspend () -> Unit) -> Unit) {
-    val task = b.task_id?.let { snap.tasks[it] }
-    var dialog by remember { mutableStateOf<String?>(null) }
-    ElevatedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(if (b.status == "active") "IN PROGRESS" else "NOW", style = MaterialTheme.typography.labelSmall)
-            Text(b.title, style = MaterialTheme.typography.titleLarge)
-            Text("${hm(b.start_at)}–${hm(b.end_at)} · ${((ms(b.end_at) - now) / 60000).coerceAtLeast(0)} min left")
-            val why = task?.why?.ifBlank { null } ?: b.why.ifBlank { null }
-            why?.let { Text("Why this matters: $it") }
-            task?.checklist?.forEach { c -> Text("${if (c.done) "☑" else "☐"} ${c.title}") }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (b.status == "planned") Button(onClick = { act { repo.start(b) } }) { Text("Start") }
-                if (b.status == "active" && b.task_id != null) OutlinedButton(onClick = { dialog = "pause" }) { Text("Pause") }
-                if (b.task_id != null) Button(onClick = { dialog = "done" }) { Text("Complete") }
-            }
+private fun TimelineRow(b: RBlock, snap: Snapshot) {
+    val color = if (b.kind == "goal") GoalColor else tierColor(b.tier)
+    val lessons = snap.practiceFor(b)
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+        Text(hm(b.start_at), Modifier.width(52.dp), style = MaterialTheme.typography.labelLarge)
+        Box(Modifier.width(4.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(color))
+        Column(Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp)) {
+            Text(b.title, fontWeight = FontWeight.Medium)
+            val minutes = (ms(b.end_at) - ms(b.start_at)) / 60000
+            EmptyHint(buildString {
+                append("$minutes min")
+                if (b.kind == "goal") append(" · goal slot")
+                b.tier?.let { append(" · Tier $it") }
+                if (lessons.isNotEmpty()) append(" · ${lessons.joinToString { it.title }}")
+            })
         }
     }
-    if (dialog == "pause") ChoiceDialog("Pause: honest reason?", listOf("lost_focus", "sleepy", "urgent_work", "blocked"), { dialog = null }) { r ->
-        act { repo.pause(b, r, "later", "", snap.startedAt[b.id]) }; dialog = null
-    }
-    if (dialog == "done") ChoiceDialog("How did it go?", listOf("balanced", "easy", "hard", "unexpected"), { dialog = null }) { d ->
-        act { repo.complete(b, d, finished = true, startedAt = snap.startedAt[b.id]) }; dialog = null
-    }
 }
 
+// ------------------------------------------------------------------------------------ Plans
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ChoiceDialog(title: String, options: List<String>, onDismiss: () -> Unit, onPick: (String) -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, confirmButton = {}, dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
-        text = { Column { options.forEach { o -> TextButton({ onPick(o) }) { Text(o.replace('_', ' ')) } } } })
-}
+private fun Plans(repo: Repository, snap: Snapshot, act: (String, suspend () -> Unit) -> Unit) {
+    SectionTitle("Waiting for you", if (snap.strategies.isEmpty()) null else "${snap.strategies.size}")
+    if (snap.strategies.isEmpty()) EmptyHint("No plans need an answer.")
+    snap.strategies.forEach { st -> StrategyCard(repo, st, act) }
 
-@Composable
-private fun Plans(repo: Repository, snap: Snapshot, act: (suspend () -> Unit) -> Unit) {
-    Text("Plans waiting for you", fontWeight = FontWeight.Bold)
-    if (snap.strategies.isEmpty()) Text("None.")
-    snap.strategies.forEach { st ->
-        ElevatedCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(st.title, fontWeight = FontWeight.Bold)
-                Text(st.status.replace('_', ' '))
-                when (st.status) {
-                    "negotiating" -> {
-                        val answers = remember(st.id) { mutableStateMapOf<String, String>().apply { st.questions?.forEach { put(it.key, it.default ?: it.choices?.firstOrNull() ?: "") } } }
-                        st.questions?.forEach { q -> OutlinedTextField(answers[q.key] ?: "", { answers[q.key] = it }, label = { Text(q.question) }, modifier = Modifier.fillMaxWidth()) }
-                        Button(onClick = { act { repo.answer(st.id, answers.toMap()) } }) { Text("Send answers (PC prices the options)") }
-                    }
-                    "awaiting_confirmation" -> {
-                        st.options?.forEach { o ->
-                            Text("Option ${o.key}: ${o.label}${if (o.recommended) " · recommended" else ""}", fontWeight = FontWeight.SemiBold)
-                            Text(o.tradeoff)
-                            o.preview?.take(4)?.forEach { p -> Text("  ${hm(p.start_at)} ${p.title}") }
-                            OutlinedButton(onClick = { act { repo.confirm(st.id, o.key) } }) { Text("Lock ${o.key}") }
-                        }
-                        TextButton(onClick = { act { repo.confirm(st.id, null) } }) { Text("Reject") }
-                    }
-                    else -> Text("The PC will draft questions on its next sync.")
-                }
-            }
-        }
-    }
-    Text("Free time", fontWeight = FontWeight.Bold)
-    if (snap.freeTime.isEmpty()) Text("No unplanned gaps in your hours.")
+    SectionTitle("Free time")
+    if (snap.freeTime.isEmpty()) EmptyHint("No unplanned gaps in your hours.")
     snap.freeTime.take(3).forEach { g ->
-        Text("Free ${hm(g.start_at)}–${hm(g.end_at)} (${g.minutes} min)")
-        g.suggestions.forEach { s -> OutlinedButton(onClick = { act { repo.acceptFreeTime(g, s) } }) { Text("${s.title} · ${minOf(s.minutes, g.minutes)}m") } }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${hm(g.start_at)} – ${hm(g.end_at)} is free (${g.minutes} min)", fontWeight = FontWeight.Medium)
+                EmptyHint("Want to use it?")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    g.suggestions.forEach { s ->
+                        SuggestionChip(onClick = { act("Added to your plan") { repo.acceptFreeTime(g, s) } },
+                            label = { Text("${s.title} · ${minOf(s.minutes, g.minutes)}m") })
+                    }
+                }
+            }
+        }
     }
+
     var title by remember { mutableStateOf("") }
     var minutes by remember { mutableStateOf("30") }
     var plan by remember { mutableStateOf("") }
-    Text("Add a task", fontWeight = FontWeight.Bold)
-    OutlinedTextField(title, { title = it }, label = { Text("Task") }, modifier = Modifier.fillMaxWidth())
-    OutlinedTextField(minutes, { minutes = it }, label = { Text("Minutes") })
-    Button(enabled = title.isNotBlank(), onClick = { act { repo.addTask(title, minutes.toIntOrNull() ?: 30, "") }; title = "" }) { Text("Queue task") }
-    Text("Submit a plan (from another AI, notes…)", fontWeight = FontWeight.Bold)
-    OutlinedTextField(plan, { plan = it }, label = { Text("Plan text") }, modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp))
-    Button(enabled = plan.isNotBlank(), onClick = { act { repo.submitPlan(plan) }; plan = "" }) { Text("Send to Tempus") }
+    SectionTitle("Quick add")
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(title, { title = it }, label = { Text("Task") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("15", "30", "60").forEach { m -> FilterChip(minutes == m, { minutes = m }, label = { Text("$m min") }) }
+            }
+            Button(enabled = title.isNotBlank(), onClick = { val t = title; act("Task queued") { repo.addTask(t, minutes.toInt(), "") }; title = "" }) {
+                Icon(Icons.Filled.Add, null); Spacer(Modifier.width(6.dp)); Text("Add task")
+            }
+        }
+    }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Send a plan", fontWeight = FontWeight.Medium)
+            EmptyHint("Paste notes or a plan from anywhere; your PC breaks it down and asks before scheduling.")
+            OutlinedTextField(plan, { plan = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp))
+            Button(enabled = plan.isNotBlank(), onClick = { val p = plan; act("Plan sent") { repo.submitPlan(p) }; plan = "" }) { Text("Send to Tempus") }
+        }
+    }
 }
 
 @Composable
-private fun SettingsScreen(repo: Repository, snap: Snapshot) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
+private fun StrategyCard(repo: Repository, st: RStrategy, act: (String, suspend () -> Unit) -> Unit) {
+    ElevatedCard(Modifier.fillMaxWidth().animateContentSize()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(st.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            when (st.status) {
+                "negotiating" -> {
+                    // One question at a time, like the PC chat.
+                    val qs = st.questions.orEmpty()
+                    var i by remember(st.id) { mutableIntStateOf(0) }
+                    val answers = remember(st.id) { mutableStateMapOf<String, String>().apply { qs.forEach { put(it.key, it.default ?: it.choices?.firstOrNull() ?: "") } } }
+                    if (qs.isNotEmpty()) {
+                        val q = qs[i]
+                        LinearProgressIndicator(progress = { (i + 1f) / qs.size }, Modifier.fillMaxWidth())
+                        Text(q.question, fontWeight = FontWeight.Medium)
+                        val choices = q.choices?.filter { it.isNotBlank() }.orEmpty()
+                        if (choices.isNotEmpty()) choices.forEach { c ->
+                            Row(Modifier.fillMaxWidth().clickable { answers[q.key] = c }, verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(answers[q.key] == c, { answers[q.key] = c }); Text(label(c))
+                            }
+                        } else OutlinedTextField(answers[q.key] ?: "", { answers[q.key] = it }, modifier = Modifier.fillMaxWidth())
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (i > 0) TextButton(onClick = { i-- }) { Text("Back") }
+                            Spacer(Modifier.weight(1f))
+                            if (i < qs.size - 1) Button(onClick = { i++ }) { Text("Next") }
+                            else Button(onClick = { act("Answers sent; your PC will price the options") { repo.answer(st.id, answers.toMap()) } }) { Text("Send") }
+                        }
+                    }
+                }
+                "awaiting_confirmation" -> {
+                    var pick by remember(st.id) { mutableStateOf(st.options?.firstOrNull { it.recommended }?.key) }
+                    st.options?.forEach { o ->
+                        val selected = pick == o.key
+                        OutlinedCard(
+                            onClick = { pick = o.key }, Modifier.fillMaxWidth(),
+                            border = CardDefaults.outlinedCardBorder().let { if (selected) androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else it },
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    RadioButton(selected, { pick = o.key })
+                                    Text(o.label, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                                    if (o.recommended) Badge(containerColor = Tier3, contentColor = Color.White) { Text("recommended") }
+                                }
+                                if (o.tradeoff.isNotBlank()) EmptyHint(o.tradeoff)
+                                o.preview?.take(3)?.forEach { p -> Text("${hm(p.start_at)}  ${p.title}", style = MaterialTheme.typography.bodySmall) }
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { act("Plan rejected") { repo.confirm(st.id, null) } }) { Text("Reject") }
+                        Spacer(Modifier.weight(1f))
+                        Button(enabled = pick != null, onClick = { act("Locked in") { repo.confirm(st.id, pick) } }) { Text("Lock ${pick ?: ""}") }
+                    }
+                }
+                else -> EmptyHint("Your PC will draft questions on its next sync.")
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------ Settings
+@Composable
+private fun SettingsScreen(repo: Repository, snap: Snapshot, onSignOut: () -> Unit) {
+    val ctx = LocalContext.current
     val s = repo.settings
     var lock by remember { mutableStateOf(s.lockUnlessEarned) }
-    Text("Permissions", fontWeight = FontWeight.Bold)
-    Button(onClick = { ctx.startActivity(Intent(SysSettings.ACTION_ACCESSIBILITY_SETTINGS)) }) { Text("Enable Tempus blocker (Accessibility)") }
-    Button(onClick = { ctx.startActivity(Intent(SysSettings.ACTION_USAGE_ACCESS_SETTINGS)) }) { Text("Allow usage access") }
-    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-        Switch(lock, { lock = it; s.lockUnlessEarned = it })
-        Spacer(Modifier.width(8.dp))
-        Text(if (lock) "Distractions locked unless earned" else "Distractions blocked only during focus")
+    SectionTitle("Blocking")
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SettingRow("Focus blocker", "Accessibility: blocks apps + Reels/Shorts during focus", "Open") {
+                ctx.startActivity(Intent(SysSettings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+            SettingRow("Usage access", if (Usage.allowed(ctx)) "Allowed" else "Needed for today's screen time", "Open") {
+                ctx.startActivity(Intent(SysSettings.ACTION_USAGE_ACCESS_SETTINGS))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Locked unless earned", fontWeight = FontWeight.Medium)
+                    EmptyHint(if (lock) "Distractions stay locked until you spend earned minutes" else "Only blocked during focus blocks")
+                }
+                Switch(lock, { lock = it; s.lockUnlessEarned = it })
+            }
+        }
     }
-    Text("Distracting apps (${s.distracting.size})", fontWeight = FontWeight.Bold)
+    var chosen by remember { mutableStateOf(s.distracting) }
+    var showApps by remember { mutableStateOf(false) }
+    SectionTitle("Distracting apps", "${chosen.size} selected")
     val pm = ctx.packageManager
     val apps = remember {
         pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-            .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }.distinctBy { it.first }.sortedBy { it.second.lowercase() }
+            .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }.distinctBy { it.first }
+            .filter { it.first != ctx.packageName }.sortedWith(compareBy({ it.first !in s.distracting }, { it.second.lowercase() }))
     }
-    var chosen by remember { mutableStateOf(s.distracting) }
-    apps.filter { it.first != ctx.packageName }.forEach { (pkg, label) ->
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Checkbox(pkg in chosen, { on -> chosen = if (on) chosen + pkg else chosen - pkg; s.distracting = chosen })
-            Text(label)
+    Card(Modifier.fillMaxWidth().animateContentSize()) {
+        Column(Modifier.padding(vertical = 8.dp)) {
+            (if (showApps) apps else apps.take(6)).forEach { (pkg, name) ->
+                Row(Modifier.fillMaxWidth().clickable {
+                    chosen = if (pkg in chosen) chosen - pkg else chosen + pkg; s.distracting = chosen
+                }.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, Modifier.weight(1f))
+                    Checkbox(pkg in chosen, null)
+                }
+            }
+            TextButton(onClick = { showApps = !showApps }, Modifier.padding(horizontal = 8.dp)) { Text(if (showApps) "Show fewer" else "Show all ${apps.size} apps") }
         }
     }
-    Text("Today on this phone", fontWeight = FontWeight.Bold)
     val usage = remember { Usage.today(ctx) }
-    if (usage.isEmpty()) Text("Allow usage access to see it.")
-    usage.forEach { (label, m) -> Text("$label · $m min") }
-    Text("Last sync: ${if (s.lastSync == 0L) "never" else HM.format(Instant.ofEpochMilli(s.lastSync))} · ${snap.pendingOps} queued")
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { SyncWorker.now(ctx) }) { Text("Sync now") }
-        OutlinedButton(onClick = { s.signOut() }) { Text("Sign out") }
+    SectionTitle("Today on this phone")
+    if (usage.isEmpty()) EmptyHint("Allow usage access to see it.")
+    val max = usage.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1
+    usage.forEach { (name, m) ->
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row { Text(name, Modifier.weight(1f)); Text("$m min", style = MaterialTheme.typography.labelLarge) }
+            LinearProgressIndicator(progress = { m.toFloat() / max }, Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)))
+        }
+    }
+    SectionTitle("Account")
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(s.email ?: "", fontWeight = FontWeight.Medium)
+            EmptyHint("Last sync: ${if (s.lastSync == 0L) "never" else HM.format(Instant.ofEpochMilli(s.lastSync))} · ${snap.pendingOps} queued")
+            OutlinedButton(onClick = onSignOut) { Text("Sign out") }
+        }
+    }
+}
+
+@Composable
+private fun SettingRow(title: String, subtitle: String, action: String, onClick: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.Medium); EmptyHint(subtitle) }
+        FilledTonalButton(onClick = onClick) { Text(action) }
     }
 }

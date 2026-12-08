@@ -53,7 +53,7 @@ def _in(rng: tuple[int, int] | None, at: datetime) -> bool:
 
 def candidates(s: Session, summary: dict) -> list[dict]:
     pool: list[dict] = []
-    for t in s.scalars(select(Task).where(Task.status == "pending", Task.remaining_min > 0)
+    for t in s.scalars(select(Task).where(Task.status == "pending", Task.remaining_min > 0, Task.practice.is_(False))
                        .order_by(Task.tier, Task.importance.desc(), Task.created_at)):
         pool.append({"key": f"task:{t.id}", "task_id": t.id, "title": t.title, "minutes": t.remaining_min,
                      "fresh": t.cognitive_demand == "fresh_mind", "source": "backlog", "goal_id": t.goal_id,

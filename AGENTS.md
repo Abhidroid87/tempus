@@ -107,8 +107,14 @@ guided end-of-day review (`/v1/review/shutdown` runs the nightly review early).
 - **Profile** (`/v1/profile`, `services/profile.py`): fixed interview questions; the model only
   summarises. `profile.context()` is prepended to plan drafts, chat routing, alignment and nightly
   practice; `profile.availability()` is the default time window for new work.
-- **Chat intents:** plan (Draft -> Confirm -> Lock), task (asks 7 questions first, then verify),
-  drop/defer (match -> ask WHY -> confirm; the reason is stored as a task comment), question.
+- **Chat is a conversation** (`services/converse.py`): the model asks ONE question per turn, decides
+  itself whether you mean a long-term `goal` (gets a recurring anchor slot), a `goal_item` (a lesson/song
+  inside a goal: `tasks.practice=true`, never scheduled alone, shown as a subtask in every slot of that
+  goal until marked learned via `/v1/practice/{id}/note`), a `task` or a `plan` (the chat's answers fill the
+  plan's form, straight to options). It returns a `proposal` card; nothing is created until
+  `/v1/chat/proposal`. drop/defer still go match -> ask WHY -> confirm.
+- **Profile interview is adaptive** (`/v1/profile/interview`): the model picks each next question from the
+  transcript; `/v1/profile/reset` forgets everything. Fixed `QUESTIONS` are only the offline fallback.
 
 ## Web UI (Milestone 1 notes)
 

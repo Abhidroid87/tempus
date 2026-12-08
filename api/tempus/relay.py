@@ -257,13 +257,14 @@ def mirror_rows(s: Session, now: datetime) -> dict[str, list[dict]]:
     for b in blocks:
         if b.task_id:
             t = task_by_id.get(b.task_id) or s.get(Task, b.task_id)
-            title, kind, tier = t.title, "task", t.tier
+            title, kind, tier, goal_id = t.title, "task", t.tier, t.goal_id
         else:
             a = anchors[b.anchor_id]
-            title, kind, tier = a.title, "goal" if a.kind == "goal" else "routine", None
+            title, kind, tier, goal_id = a.title, "goal" if a.kind == "goal" else "routine", None, a.goal_id
         block_rows.append({"id": b.id, "task_id": b.task_id, "title": title, "kind": kind, "tier": tier,
                            "start_at": b.start_at.isoformat(), "end_at": b.end_at.isoformat(), "status": b.status,
-                           "why": b.why, "updated_at": now.isoformat()})
+                           "why": b.why, "goal_slug": goals[goal_id].slug if goal_id in goals else None,
+                           "updated_at": now.isoformat()})
     goal_rows = []
     for g in goals.values():
         o = goal_odds(s, g, now)
@@ -279,7 +280,8 @@ def mirror_rows(s: Session, now: datetime) -> dict[str, list[dict]]:
             "estimate_min": t.estimate_min, "remaining_min": t.remaining_min, "cognitive_demand": t.cognitive_demand,
             "deadline": t.deadline.isoformat() if t.deadline else None,
             "goal_slug": goals[t.goal_id].slug if t.goal_id in goals else None, "why": t.why, "notes": t.notes,
-            "checklist": t.checklist or [], "time_windows_text": tw.format(t.time_windows), "updated_at": now.isoformat(),
+            "checklist": t.checklist or [], "time_windows_text": tw.format(t.time_windows), "practice": t.practice,
+            "updated_at": now.isoformat(),
         } for t in tasks],
         "tempus_blocks": block_rows,
         "tempus_goals": goal_rows,

@@ -97,8 +97,11 @@ def dashboard(s: Session = Depends(get_session)):
     elif current and current.anchor_id:
         a = s.get(Anchor, current.anchor_id)
         g = s.get(Goal, a.goal_id) if a.goal_id else None
+        from tempus.services.converse import practice_for_goal
+
         focus = {"anchor": {"id": a.id, "title": a.title, "why": a.why, "kind": a.kind},
-                 "goal": {"slug": g.slug, "title": g.title, "why": g.why} if g else None}
+                 "goal": {"slug": g.slug, "title": g.title, "why": g.why} if g else None,
+                 "practice": practice_for_goal(s, a.goal_id)}  # lessons you're working on, as subtasks
     goals = [{"slug": g.slug, "title": g.title, "kind": g.kind, "why": g.why, "odds": goal_odds(s, g, now)}
              for g in s.scalars(select(Goal).where(Goal.status == "active").order_by(Goal.id))]
     pending = s.scalars(select(Strategy).where(Strategy.status.in_(("pending_strategy", "negotiating",
@@ -171,17 +174,118 @@ def chat_history(limit: int = 60, s: Session = Depends(get_session)):
 def chat_send(body: ChatIn, request: Request, s: Session = Depends(get_session)):
     from tempus.routers.strategy import _run
 
-    def run_strategy(st: Strategy) -> dict:
-        out = _run(request, s, st, {"strategy_id": st.id, "raw_input": st.raw_input})
-        return {"waiting_for": out["waiting_for"]}
-
     try:
-        replies = chat.handle(s, body.message.strip(), run_strategy)
+        replies = chat.handle(s, body.message.strip(), _strategy_runner(request, s))
     except LlmUnavailable as e:
         raise HTTPException(503, f"local model unavailable: {e}") from e
     s.commit()
     return [{"id": m.id, "role": m.role, "content": m.content, "card": m.card, "created_at": m.created_at.isoformat()}
             for m in replies]
+
+
+def _strategy_runner(request: Request, s: Session):
+    """Draft a plan, then answer its standard questions with what the conversation already settled,
+    so you go straight to the priced options instead of a form."""
+    from langgraph.types import Command
+
+    from tempus.routers.strategy import _run
+
+    def run(st: Strategy, answers: dict | None = None) -> dict:
+        out = _run(request, s, st, {"strategy_id": st.id, "raw_input": st.raw_input})
+        if answers is not None and out["waiting_for"]:
+            qs = out["waiting_for"].get("questions") or []
+            full = {q["key"]: answers.get(q["key"], q.get("default") or "") for q in qs}
+            out = _run(request, s, st, Command(resume=full))
+        return {"waiting_for": out["waiting_for"]}
+    return run
+
+
+class ProposalIn(BaseModel):
+    proposal: dict
+    accept: bool = True
+
+
+@router.post("/chat/proposal")
+def chat_proposal(body: ProposalIn, request: Request, s: Session = Depends(get_session)):
+    """Confirm (or decline) what the conversation proposed: a goal + slot, a lesson, a task or a plan."""
+    try:
+        msg = chat.apply_proposal(s, body.proposal, body.accept, _strategy_runner(request, s))
+    except (KeyError, ValueError) as e:
+        raise HTTPException(422, f"bad proposal: {e}") from e
+    s.commit()
+    project_after_plan(s)
+    return [{"id": msg.id, "role": msg.role, "content": msg.content, "card": msg.card, "created_at": msg.created_at.isoformat()}]
+
+
+class InterviewIn(BaseModel):
+    transcript: list[dict] = []
+    finish: bool = False
+
+
+@router.post("/profile/reset")
+def reset_profile(s: Session = Depends(get_session)):
+    from tempus.services import profile
+
+    profile.reset(s)
+    s.commit()
+    return {"reset": True}
+
+
+@router.post("/profile/interview")
+def profile_interview(body: InterviewIn, s: Session = Depends(get_session)):
+    """Adaptive profile interview: the model picks the next question from your answers so far.
+    `finish` (or the model deciding it knows enough) saves and summarises the conversation."""
+    from tempus.services import profile
+
+    turns = [{"q": str(t.get("q", ""))[:500], "a": str(t.get("a", ""))[:2000]} for t in body.transcript if t.get("a")]
+    nxt = {"done": True, "question": ""} if body.finish else profile.next_question(s, turns)
+    out: dict = {"question": nxt["question"], "done": nxt["done"], "offline": nxt.get("offline", False)}
+    if nxt["done"] and turns:
+        p = profile.save_transcript(s, turns)
+        s.commit()
+        out["summary"] = p.summary
+    return out
+
+
+@router.get("/goals/{slug}/practice")
+def goal_practice(slug: str, s: Session = Depends(get_session)):
+    from tempus.services.converse import practice_for_goal
+
+    g = s.scalar(select(Goal).where(Goal.slug == slug))
+    if g is None:
+        raise HTTPException(404, "goal not found")
+    return practice_for_goal(s, g.id)
+
+
+class PracticeNoteIn(BaseModel):
+    note: str = Field(default="", max_length=2000)
+    done: bool = False
+
+
+@router.post("/practice/{task_id}/note")
+def practice_note(task_id: int, body: PracticeNoteIn, s: Session = Depends(get_session)):
+    """After a goal slot: how the lesson went. Kept on the item (and in the goal's journal); done closes it."""
+    from tempus.models import TaskComment
+    from tempus.services import journal
+
+    t = s.get(Task, task_id)
+    if t is None or not t.practice:
+        raise HTTPException(404, "practice item not found")
+    today = now_local().date()
+    if body.note.strip():
+        s.add(TaskComment(task_id=t.id, body=body.note.strip(), source="pc", intent="practice"))
+        t.notes = (t.notes + "\n" if t.notes else "") + f"{today:%d %b}: {body.note.strip()}"
+    if body.done:
+        t.status, t.remaining_min = "done", 0
+    s.flush()
+    g = s.get(Goal, t.goal_id)
+    try:
+        did = f"{t.title}: {body.note.strip() or 'practised'}" + (" (done)" if body.done else "")
+        journal.append_journal(s, g.slug, today, did, "" if body.done else f"Keep working on {t.title}")
+    except OSError:
+        pass
+    s.commit()
+    return {"id": t.id, "status": t.status, "notes": t.notes}
 
 
 @router.get("/activity/day")

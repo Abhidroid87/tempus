@@ -61,7 +61,11 @@ def get(s: Session) -> Profile:
 def save_answers(s: Session, answers: dict[str, str]) -> Profile:
     p = get(s)
     p.answers = {**(p.answers or {}), **{k: v.strip() for k, v in answers.items() if v and v.strip()}}
-    text = "\n".join(f"Q: {q['question']}\nA: {p.answers.get(q['key'], '(no answer)')}" for q in QUESTIONS)
+    fixed = {q["key"] for q in QUESTIONS}
+    if any(k not in fixed for k in p.answers):  # adaptive interview transcript ("question → answer")
+        text = "\n".join(f"Q/A: {v}" for v in p.answers.values())
+    else:
+        text = "\n".join(f"Q: {q['question']}\nA: {p.answers.get(q['key'], '(no answer)')}" for q in QUESTIONS)
     try:
         summary = llm.complete_json("profile_summary", SUMMARY_SYSTEM, text, SUMMARY_SCHEMA)
         summary["availability"] = tw.validate(summary.get("availability")) or []
@@ -112,8 +116,51 @@ def project(s: Session, p: Profile) -> None:
                  f"- Available: {sm.get('availability_text', 'any')}", ""]
     if sm.get("pitfalls"):
         body += ["## What derails you", *[f"- {x}" for x in sm["pitfalls"]], ""]
-    body += ["## Your answers", *[f"**{q['question']}**\n{p.answers.get(q['key'], '—')}\n" for q in QUESTIONS]]
+    body += ["## In your words", *[f"- {v}" for v in (p.answers or {}).values()]]
     try:
         vault.write_generated(s, "Profile.md", "profile", "1", {"type": "profile", "tags": ["tempus/profile"]}, "\n".join(body))
     except OSError:
         pass
+
+
+def reset(s: Session) -> None:
+    """Forget the profile (answers + summary); Profile.md is rewritten as empty."""
+    p = s.get(Profile, 1)
+    if p is not None:
+        s.delete(p)
+        s.flush()
+    try:
+        vault.write_generated(s, "Profile.md", "profile", "1", {"type": "profile", "tags": ["tempus/profile"]},
+                              "# Profile\n\n_Reset. Tell Tempus about yourself again in Chat._")
+    except OSError:
+        pass
+
+
+NEXT_SCHEMA = {"type": "object", "properties": {"done": {"type": "boolean"}, "question": {"type": "string"}},
+               "required": ["done", "question"]}
+NEXT_SYSTEM = """You are getting to know someone so you can plan their days well. Ask ONE short, natural,
+friendly question at a time, building on what they just said (follow up when an answer is vague or
+interesting). Over the conversation, learn: what they do, what they want to achieve and why it matters,
+how and when they work best (energy), when they are free for their own work, and what derails them.
+Never ask about something they already told you. When you know enough to plan for them (usually 5-8
+questions), set done=true and question="". JSON only."""
+MAX_TURNS = 10
+
+
+def next_question(s: Session, transcript: list[dict]) -> dict:
+    """The model decides the next interview question from the conversation so far."""
+    if len(transcript) >= MAX_TURNS:
+        return {"done": True, "question": ""}
+    convo = "\n".join(f"Q: {t['q']}\nA: {t['a']}" for t in transcript) or "(no answers yet)"
+    try:
+        out = llm.complete_json("profile_next", NEXT_SYSTEM, f"Conversation so far:\n{convo}", NEXT_SCHEMA, temperature=0.3)
+    except llm.LlmUnavailable:  # offline: fall back to the fixed questions, in order
+        asked = {t["q"] for t in transcript}
+        q = next((x["question"] for x in QUESTIONS if x["question"] not in asked), None)
+        return {"done": q is None, "question": q or "", "offline": True}
+    return {"done": bool(out.get("done")) or not out.get("question"), "question": (out.get("question") or "").strip()}
+
+
+def save_transcript(s: Session, transcript: list[dict]) -> Profile:
+    """Store the conversation (in your words) and summarise it for the planner."""
+    return save_answers(s, {f"q{i + 1}": f"{t['q']} → {t['a']}" for i, t in enumerate(transcript)})

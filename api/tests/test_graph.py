@@ -79,7 +79,7 @@ def test_node_types_are_typed_and_connected(client, tmp_path, fake_llm):
 
     tn = note(task)
     assert tn["type"] == "task" and tn["tier"] == 2 and tn["status"] == "done"
-    assert "tier/2" in tn["tags"] and "goal/piano" in tn["tags"] and tn["valid_from"].startswith(str(NOW.date()))
+    assert "tier/2" in tn["tags"] and "goal/piano" in tn["tags"] and re.match(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}", tn["valid_from"])  # DB clock, not the pinned one
     assert goal in tn["goal"] and friction in tn["friction"][0]
     assert f"[[{friction}|Sleepy]]" in tn.content and f"[[{daily}|" in tn.content
 

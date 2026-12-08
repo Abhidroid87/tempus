@@ -86,6 +86,7 @@ class Task(Base):
     source: Mapped[str] = mapped_column(default="user")
     time_windows: Mapped[list[Any] | None]
     checklist: Mapped[list[Any]] = mapped_column(default=list)
+    practice: Mapped[bool] = mapped_column(default=False)  # lives inside its goal's slots, not scheduled alone
     embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBED_DIM))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now())

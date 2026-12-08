@@ -96,7 +96,7 @@ def pause_block(block_id: int, body: PauseIn, s: Session = Depends(get_session))
     t.remaining_min = max(0, t.remaining_min - done)
     t.status = "paused" if t.remaining_min else "done"
     s.add(PauseLog(block_id=b.id, task_id=t.id, resume_mode=body.resume_mode, reason=body.reason,
-                   note=body.note, minutes_done=done))
+                   note=body.note, minutes_done=done, paused_at=now))
     pin = None
     if body.resume_mode == "later":
         t.not_before = now + timedelta(minutes=preferences().planning.pause_later_cooldown_min)
