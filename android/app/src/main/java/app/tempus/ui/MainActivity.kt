@@ -9,6 +9,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -54,15 +56,31 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val repo = Repository.get(this)
         openTask.value = intent.getLongExtra(EXTRA_TASK, -1).takeIf { it > 0 }
+        UiRequests.take(intent)
         setContent { TempusTheme { Surface(Modifier.fillMaxSize()) { Root(repo, openTask) } } }
     }
 
     override fun onNewIntent(intent: Intent) { // from the intercept screen: "Back to my task"
         super.onNewIntent(intent)
         intent.getLongExtra(EXTRA_TASK, -1).takeIf { it > 0 }?.let { openTask.value = it }
+        UiRequests.take(intent)
     }
 
-    companion object { const val EXTRA_TASK = "task_id" }
+    companion object {
+        const val EXTRA_TASK = "task_id"
+        const val EXTRA_PAUSE = "pause"        // from the notification: ask the pause reason here
+        const val EXTRA_QUICK_ADD = "quick_add" // from the widget: one-field capture
+    }
+}
+
+/** Requests that arrive from outside the app (notification, widgets) for the screens to act on. */
+object UiRequests {
+    val pause = mutableStateOf(false)
+    val quickAdd = mutableStateOf(false)
+    fun take(intent: Intent) {
+        if (intent.getBooleanExtra(MainActivity.EXTRA_PAUSE, false)) pause.value = true
+        if (intent.getBooleanExtra(MainActivity.EXTRA_QUICK_ADD, false)) quickAdd.value = true
+    }
 }
 
 @Composable
@@ -126,7 +144,7 @@ private fun Main(repo: Repository, openTask: MutableState<Long?>, onSignedOut: (
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(15_000) } }
-    LaunchedEffect(snap) { repo.publishFocusWindows(snap) } // the blocker sees new blocks immediately
+    LaunchedEffect(snap) { repo.refreshSurfaces() } // blocker, live notification and widgets follow every change
     // Every action is queued locally first, so it works offline; the snackbar says where it stands.
     val act: (String, suspend () -> Unit) -> Unit = { msg, block ->
         scope.launch {
@@ -134,7 +152,12 @@ private fun Main(repo: Repository, openTask: MutableState<Long?>, onSignedOut: (
             snackbar.showSnackbar(if (snap.pc.state == "online") msg else "$msg · reaches your PC when it's online")
         }
     }
-    val taskId = openTask.value
+    if (UiRequests.quickAdd.value) QuickAdd(onDismiss = { UiRequests.quickAdd.value = false }) { text ->
+        UiRequests.quickAdd.value = false
+        tab = Tab.Chat
+        act("Sent to Tempus; it will ask what it needs") { repo.chat(text) }
+    }
+        val taskId = openTask.value
     if (taskId != null) {
         androidx.activity.compose.BackHandler { openTask.value = null }
         TaskScreen(repo, snap, taskId, snackbar, act) { openTask.value = null }
@@ -219,6 +242,7 @@ private fun EmptyHint(text: String) =
 // ------------------------------------------------------------------------------------ Today
 @Composable
 private fun Today(repo: Repository, snap: Snapshot, now: Long, act: (String, suspend () -> Unit) -> Unit, open: (Long?) -> Unit) {
+    NotificationOptIn()
     snap.day?.let { YourDayCard(it, act) { r, h, t, n -> repo.reviewDay(r, h, t, n) } }
     val cur = snap.current(now)
     if (cur == null) {
@@ -246,8 +270,11 @@ private fun CurrentBlock(repo: Repository, snap: Snapshot, b: RBlock, now: Long,
     val left = (ms(b.end_at) - now).coerceAtLeast(0)
     val progress by animateFloatAsState(1f - left.toFloat() / total, label = "progress")
     var sheet by remember { mutableStateOf<String?>(null) }
-    val accent = tierColor(b.tier)
-    ElevatedCard(Modifier.fillMaxWidth().animateContentSize()) {
+    var celebrate by remember { mutableIntStateOf(0) }
+    LaunchedEffect(UiRequests.pause.value) { if (UiRequests.pause.value && b.status == "active") { sheet = "pause"; UiRequests.pause.value = false } }
+    val accent = areaColor(task?.area ?: b.area)
+    ElevatedCard(Modifier.fillMaxWidth().animateContentSize(),
+        colors = CardDefaults.elevatedCardColors(containerColor = androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.surface, accent, 0.07f))) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -294,6 +321,8 @@ private fun CurrentBlock(repo: Repository, snap: Snapshot, b: RBlock, now: Long,
                     Icon(Icons.Filled.Check, null); Spacer(Modifier.width(6.dp)); Text("Complete")
                 }
             }
+            val planned = ((ms(b.end_at) - ms(b.start_at)) / 60000).toInt()
+            EarnedPop(app.tempus.rewards.RewardRules.earned(((System.currentTimeMillis() - (snap.startedAt[b.id] ?: ms(b.start_at))) / 60000).toInt(), planned), celebrate)
             if (b.task_id != null) TextButton(onClick = { open(b.task_id) }) {
                 val n = snap.thread(b.task_id).size
                 Text(if (n > 0) "Open task · $n messages with Tempus" else "Open task · talk to Tempus about it")
@@ -307,7 +336,8 @@ private fun CurrentBlock(repo: Repository, snap: Snapshot, b: RBlock, now: Long,
         }
         "done" -> ChoiceSheet("How did it go?", "Finishing at least half the block earns unlock minutes.",
             listOf("balanced", "easy", "hard", "unexpected"), { sheet = null }) { d ->
-            sheet = null; act("Done, nice work") { repo.complete(b, d, finished = true, startedAt = snap.startedAt[b.id]) }
+            sheet = null; celebrate++
+            act("Done, nice work") { repo.complete(b, d, finished = true, startedAt = snap.startedAt[b.id]) }
         }
     }
 }
@@ -354,7 +384,8 @@ private fun RewardCard(repo: Repository, snap: Snapshot, now: Long, act: (String
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.Bottom) {
-                Text("${snap.balance}", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+                val shown by animateIntAsState(snap.balance, tween(if (reducedMotion()) 0 else 900), label = "balance")
+                Text("$shown", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
                 Text(" min earned", Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.weight(1f))
                 Icon(if (unlockedFor > 0) Icons.Filled.Done else Icons.Filled.Lock, null)
@@ -379,7 +410,7 @@ private fun RewardCard(repo: Repository, snap: Snapshot, now: Long, act: (String
 
 @Composable
 private fun TimelineRow(b: RBlock, snap: Snapshot, onOpen: () -> Unit) {
-    val color = if (b.kind == "goal") GoalColor else tierColor(b.tier)
+    val color = areaColor(b.area)
     val lessons = snap.practiceFor(b)
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(RoundedCornerShape(8.dp)).clickable(enabled = b.task_id != null, onClick = onOpen),
         verticalAlignment = Alignment.CenterVertically) {
@@ -410,7 +441,7 @@ private fun Plans(repo: Repository, snap: Snapshot, act: (String, suspend () -> 
             tasks.take(12).forEach { t ->
                 Row(Modifier.fillMaxWidth().clickable { open(t.id) }.padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(tierColor(t.tier)))
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(areaColor(t.area)))
                     Column(Modifier.padding(start = 12.dp).weight(1f)) {
                         Text(t.title, fontWeight = FontWeight.Medium)
                         EmptyHint("${t.remaining_min} min left" + (t.deadline?.let { " · due ${it.take(10)}" } ?: ""))
@@ -599,5 +630,45 @@ private fun SettingRow(title: String, subtitle: String, action: String, onClick:
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.Medium); EmptyHint(subtitle) }
         FilledTonalButton(onClick = onClick) { Text(action) }
+    }
+}
+
+
+@Composable
+private fun QuickAdd(onDismiss: () -> Unit, onSend: (String) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Quick add") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Say it however you like. Tempus reviews it and asks only what it needs.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(text, { text = it }, placeholder = { Text("e.g. renew passport this week") }, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = { Button(enabled = text.isNotBlank(), onClick = { onSend(text.trim()) }) { Text("Add") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+}
+
+/** Ask for the notification permission with a reason, once, instead of a cold system prompt. */
+@Composable
+private fun NotificationOptIn() {
+    val ctx = LocalContext.current
+    if (android.os.Build.VERSION.SDK_INT < 33) return
+    val prefs = remember { ctx.getSharedPreferences("tempus", android.content.Context.MODE_PRIVATE) }
+    var hidden by remember { mutableStateOf(prefs.getBoolean("notif_optin_done", false) || app.tempus.live.LiveBlock.allowed(ctx)) }
+    val ask = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {
+        prefs.edit().putBoolean("notif_optin_done", true).apply(); hidden = true
+    }
+    if (hidden) return
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Keep your current block in the notification bar?", fontWeight = FontWeight.Medium)
+            EmptyHint("A quiet countdown with Done, Pause and +10 min, so you never need to open the app mid-block.")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { ask.launch(android.Manifest.permission.POST_NOTIFICATIONS) }) { Text("Turn on") }
+                TextButton(onClick = { prefs.edit().putBoolean("notif_optin_done", true).apply(); hidden = true }) { Text("Not now") }
+            }
+        }
     }
 }

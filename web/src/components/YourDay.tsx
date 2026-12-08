@@ -2,6 +2,7 @@ import { Moon, SlidersHorizontal, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Block } from "../api";
 import { api, hm } from "../api";
+import { areaColor } from "../lib/areas";
 import { Button, Input, cn } from "./ui";
 
 export interface DayPlan {
@@ -67,9 +68,9 @@ export function YourDay({ blocks, version, onReview, onChanged }: { blocks: Bloc
             const w = ((new Date(b.end_at).getTime() - new Date(b.start_at).getTime()) / span) * 100;
             return (
               <div key={b.id} title={`${hm(b.start_at)}–${hm(b.end_at)} ${b.title}`}
-                className={cn("absolute top-0 flex h-9 items-center overflow-hidden rounded-md px-1.5 text-[11px] text-paper",
-                  b.kind === "goal" ? "bg-goal" : "bg-accent", b.status === "done" && "opacity-50")}
-                style={{ left: `${l}%`, width: `calc(${w}% - 2px)` }}>
+                className={cn("absolute top-0 flex h-9 items-center overflow-hidden rounded-md px-1.5 text-[11px] text-white rise",
+                  b.status === "done" && "opacity-50")}
+                style={{ left: `${l}%`, width: `calc(${w}% - 2px)`, background: areaColor(b.area) }}>
                 <span className="truncate">{b.title}</span>
               </div>
             );

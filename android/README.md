@@ -21,6 +21,16 @@ distribute it, ship the source.
   least half of a scheduled block earns 20% of it (5–30 min). Pausing or skipping earns nothing.
   Spending unlocks distractions immediately, even offline.
 
+## Outside the app
+- **Live notification:** while a block runs, the notification bar shows a countdown, progress, the next
+  subtask and **Done / Pause / +10 min**. Tempus asks for the notification permission once (Android 13+).
+  Alarms at block boundaries make it appear and disappear even when the app is closed.
+- **Android 16 Live Updates** (status-bar chip, coloured subtask segments with `Notification.ProgressStyle`)
+  need `compileSdk`/`targetSdk` 36. That means Android Studio downloading *Android SDK Platform 36*
+  (about 60 MB) on first sync. Not done yet, on purpose: the current build targets 35 and works on 13–16.
+- **Widgets** (long-press the home screen → Widgets → Tempus): **Now** (block, minutes left, Done),
+  **Today** (colour strip of the day) and **Earned** (balance + Quick add, which goes to the planning chat).
+
 ## Open in Android Studio (recommended)
 
 1. On the PC, run `./bin/tempus supabase setup` first. The app build reads `SUPABASE_URL` and

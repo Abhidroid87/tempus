@@ -33,11 +33,12 @@ def _block_out(s: Session, b: Block | None) -> dict | None:
         return None
     if b.task_id:
         t = s.get(Task, b.task_id)
-        title, kind = t.title, "task"
+        title, kind, area = t.title, "task", t.area
     else:
         a = s.get(Anchor, b.anchor_id)
-        title, kind = a.title, "goal" if a.kind == "goal" else "routine"
-    return {**BlockOut.model_validate(b).model_dump(mode="json"), "title": title, "kind": kind}
+        g = s.get(Goal, a.goal_id) if a.goal_id else None
+        title, kind, area = a.title, "goal" if a.kind == "goal" else "routine", g.area if g else "other"
+    return {**BlockOut.model_validate(b).model_dump(mode="json"), "title": title, "kind": kind, "area": area}
 
 
 def evidence(s: Session, t: Task) -> list[str]:
@@ -103,7 +104,7 @@ def dashboard(s: Session = Depends(get_session)):
         focus = {"anchor": {"id": a.id, "title": a.title, "why": a.why, "kind": a.kind},
                  "goal": {"slug": g.slug, "title": g.title, "why": g.why} if g else None,
                  "practice": practice_for_goal(s, a.goal_id)}  # lessons you're working on, as subtasks
-    goals = [{"slug": g.slug, "title": g.title, "kind": g.kind, "why": g.why, "odds": goal_odds(s, g, now)}
+    goals = [{"slug": g.slug, "title": g.title, "kind": g.kind, "why": g.why, "area": g.area, "odds": goal_odds(s, g, now)}
              for g in s.scalars(select(Goal).where(Goal.status == "active").order_by(Goal.id))]
     pending = s.scalars(select(Strategy).where(Strategy.status.in_(("pending_strategy", "negotiating",
                                                                      "awaiting_confirmation"))).order_by(Strategy.id))

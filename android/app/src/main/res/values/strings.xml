@@ -3,4 +3,10 @@
     <string name="app_name">Tempus</string>
     <string name="blocker_label">Tempus focus blocker</string>
     <string name="blocker_description">Blocks distracting apps and short-video feeds during your Tempus focus blocks, and unlocks them when you spend minutes earned by finishing blocks. Nothing leaves your phone except the actions you take in Tempus.</string>
+    <string name="widget_now">Tempus · Now</string>
+    <string name="widget_now_desc">Your current block, minutes left and a Done button</string>
+    <string name="widget_today">Tempus · Today</string>
+    <string name="widget_today_desc">Today\'s blocks as a colour strip</string>
+    <string name="widget_reward">Tempus · Earned</string>
+    <string name="widget_reward_desc">Earned minutes and quick add</string>
 </resources>

@@ -66,6 +66,7 @@ class TaskIn(BaseModel):
     goal_slug: str | None = None
     why: str = ""
     notes: str = ""
+    area: Literal["work", "learning", "health", "home", "money", "people", "other"] | None = None
     depends_on: list[int] = []
     # "Mon-Fri 18:00-21:00" or the stored list form; None/"any" = no restriction
     time_windows: list[dict] | None = None
@@ -98,6 +99,7 @@ class TaskPatch(BaseModel):
     notes: str | None = None
     checklist: list[dict] | None = None
     context: dict[str, str] | None = None  # what the AI knows about the task; you can edit or forget items
+    area: Literal["work", "learning", "health", "home", "money", "people", "other"] | None = None
     goal_slug: str | None = None
     time_windows: list[dict] | None = None
 
@@ -132,6 +134,7 @@ class TaskOut(Orm):
     time_windows_text: str = "any"
     practice: bool = False
     context: dict = {}
+    area: str = "other"
 
     @model_validator(mode="after")
     def windows_text(self) -> TaskOut:
@@ -149,6 +152,7 @@ class BlockOut(Orm):
     why: str
     title: str = ""
     kind: str = ""  # task | goal | routine
+    area: str = "other"  # life area of the task or the goal (colour in the UI)
 
 
 class PauseIn(BaseModel):

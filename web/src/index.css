@@ -23,6 +23,14 @@
   --color-routine: #d9dde3;
   --color-active: #7f6;
   --color-afk: #eee;
+  /* Life areas: one hue each, tuned to read on white and on the dark paper (see [data-theme=dark]). */
+  --color-a-work: #2f6fe4;
+  --color-a-learning: #7c4fe0;
+  --color-a-health: #1f8f5a;
+  --color-a-home: #c46d14;
+  --color-a-money: #0f8a8a;
+  --color-a-people: #d14a6b;
+  --color-a-other: #6b7690;
 }
 [data-theme=dark] {
   --color-ink: rgb(220 224 232);
@@ -33,6 +41,13 @@
   --color-hover: rgb(40 43 51);
   --color-routine: rgb(62 66 76);
   --color-afk: rgb(55 58 66);
+  --color-a-work: #6b9cff;
+  --color-a-learning: #a283f5;
+  --color-a-health: #4cc38a;
+  --color-a-home: #e59a4a;
+  --color-a-money: #3cc0c0;
+  --color-a-people: #f07a96;
+  --color-a-other: #9aa5bd;
 }
 html, body { background: var(--color-wash); color: var(--color-ink); -webkit-font-smoothing: antialiased; }
 h1, h2, h3, h4, .font-display { font-family: var(--font-display); }
@@ -59,3 +74,31 @@ h1, h2, h3, h4, .font-display { font-family: var(--font-display); }
 .vis-current-time { background-color: var(--color-tier1); width: 2px; }
 .vis-tooltip { background: var(--color-paper) !important; color: var(--color-ink) !important; border: 1px solid var(--color-line) !important; border-radius: 5px !important; font-size: 12px !important; }
 .u-legend { font-size: 11px; color: var(--color-muted); }
+
+/* Timeline blocks take their life area's colour (tier stays visible as a left edge). */
+.vis-item.area-work { background: var(--color-a-work); }
+.vis-item.area-learning { background: var(--color-a-learning); }
+.vis-item.area-health { background: var(--color-a-health); }
+.vis-item.area-home { background: var(--color-a-home); }
+.vis-item.area-money { background: var(--color-a-money); }
+.vis-item.area-people { background: var(--color-a-people); }
+.vis-item.t1 { box-shadow: inset 3px 0 0 var(--color-tier1); }
+
+/* Micro-moments: short, springy, and off when the system asks for less motion. */
+@keyframes tick-pop { 0% { transform: scale(.6); } 60% { transform: scale(1.25); } 100% { transform: scale(1); } }
+.tick-pop { animation: tick-pop .32s cubic-bezier(.3, 1.6, .5, 1); }
+@keyframes burst { 0% { transform: translate(0, 0) scale(1); opacity: 1; } 100% { transform: translate(var(--dx), var(--dy)) scale(.3); opacity: 0; } }
+.burst-dot { position: absolute; width: 7px; height: 7px; border-radius: 99px; animation: burst .6s ease-out forwards; pointer-events: none; }
+@keyframes rise { from { transform: translateY(6px); opacity: 0; } to { transform: none; opacity: 1; } }
+.rise { animation: rise .35s ease-out both; }
+/* The AI "thinking" glow: a slow drift of the accent and goal colours behind the card. */
+@keyframes aura { 0% { transform: translate(-10%, -10%) rotate(0deg); } 100% { transform: translate(10%, 6%) rotate(25deg); } }
+.ai-aura { position: relative; overflow: hidden; isolation: isolate; }
+.ai-aura::before { content: ""; position: absolute; inset: -50%; z-index: -1;
+  background: radial-gradient(circle at 30% 30%, color-mix(in srgb, var(--color-accent) 22%, transparent), transparent 40%),
+              radial-gradient(circle at 70% 70%, color-mix(in srgb, var(--color-a-learning) 20%, transparent), transparent 40%);
+  animation: aura 6s ease-in-out infinite alternate; }
+@media (prefers-reduced-motion: reduce) {
+  .tick-pop, .burst-dot, .rise, .ai-aura::before { animation: none !important; }
+  .burst-dot { display: none; }
+}

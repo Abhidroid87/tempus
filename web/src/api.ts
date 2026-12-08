@@ -47,7 +47,7 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
 export type Tier = 1 | 2 | 3;
 export interface Block {
   id: number; task_id: number | null; anchor_id: number | null; start_at: string; end_at: string;
-  status: string; why: string; title: string; kind?: "task" | "goal" | "routine";
+  status: string; why: string; title: string; kind?: "task" | "goal" | "routine"; area?: string;
 }
 export interface ChecklistItem { id: string; title: string; done: boolean }
 export interface TaskOption { key: string; label: string; detail: string; kind: string; minutes: number; until: string; chosen?: boolean }
@@ -57,6 +57,7 @@ export interface Task {
   remaining_min: number; cognitive_demand: "fresh_mind" | "free_time"; deadline: string | null;
   not_before: string | null; goal_id: number | null; strategy_id: number | null; why: string; notes: string;
   source: string; checklist: ChecklistItem[]; time_windows: unknown[] | null; time_windows_text: string;
+  area?: string;
 }
 export interface TaskDetail extends Task {
   goal: { slug: string; title: string; why: string } | null;
@@ -66,7 +67,7 @@ export interface TaskDetail extends Task {
 export interface AiActivity { id: number; kind: string; summary: string; task_id: number | null; seen: boolean; created_at: string }
 export interface TaskChatReply { intent: string; reply: string; learned: Record<string, string>; subtasks_added: string[]; changes: string[]; task: TaskDetail }
 export interface Odds { done: number; missed: number; n: number; mean: number; ci90: [number, number]; p_hit_target: number; window_days: number }
-export interface GoalSummary { slug: string; title: string; kind: string; why: string; odds: Odds }
+export interface GoalSummary { slug: string; title: string; kind: string; why: string; area?: string; odds: Odds }
 export interface Strategy { id: number; title: string; status: string; questions: Question[] | null; options: Option[] | null; chosen_option: string | null }
 export interface Dashboard {
   now: string;
@@ -108,7 +109,7 @@ export interface WaitingFor {
 }
 export interface Proposal {
   kind: "goal" | "goal_item" | "task" | "plan"; title: string; why?: string; schedule_text?: string; goal_title?: string;
-  minutes?: number; deadline?: string | null; time_windows?: string;
+  minutes?: number; deadline?: string | null; time_windows?: string; area?: string;
 }
 export interface PracticeItem { id: number; title: string; deadline: string | null; notes: string }
 export interface ChatMsg {
@@ -116,7 +117,7 @@ export interface ChatMsg {
   card: null | { kind: "strategy"; strategy_id: number; waiting_for: WaitingFor | null }
        | { kind: "task_verification"; draft: Record<string, unknown>; verification: Verification }
        | { kind: "task_questions"; draft: TaskDraft; goals: string[] }
-       | { kind: "proposal"; proposal: Proposal }
+       | { kind: "proposal"; proposal: Proposal; preview?: import("./components/MiniTimeline").Preview | null }
        | { kind: "thread_end" }
        | { kind: "change_confirm"; action: "drop" | "defer"; until: string; reasons: string[];
            candidates: { kind: "task" | "plan"; id: number; title: string; detail: string; check?: PatternCheck }[] };

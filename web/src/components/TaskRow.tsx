@@ -1,3 +1,4 @@
+import { areaColor } from "../lib/areas";
 import { CalendarClock, CheckCircle2, ChevronDown, ChevronRight, Circle, Play } from "lucide-react";
 import { useState } from "react";
 import type { Block, Task } from "../api";
@@ -31,6 +32,7 @@ export function TaskRow({ task, block, onChanged, onOpen, draggable, compact }: 
             {done ? <CheckCircle2 size={16} /> : active ? <Play size={13} /> : <Circle size={14} />}
           </span>
         )}
+        <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: areaColor(task.area) }} title={task.area} />
         <button className="min-w-0 flex-1 text-left" onClick={() => onOpen(task.id)}>
           <p className={cn("truncate text-sm", done && "line-through")}>{task.title}</p>
           {!compact && (

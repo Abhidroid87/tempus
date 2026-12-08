@@ -6,6 +6,7 @@ import app.tempus.rewards.RewardRules
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -62,6 +63,19 @@ class Repository(private val ctx: Context) {
     val snapshot: Flow<Snapshot> = combine(dao.cacheFlow(), dao.outboxFlow()) { cache, outbox -> build(cache, outbox) }
 
     // ---------------------------------------------------------------- actions (queued, offline-safe)
+    /** "+10 min" from the notification/app: the block ends later here at once; the PC replans around it. */
+    suspend fun extend(b: RBlock, minutes: Int = 10) = enqueue("block.extend", buildJsonObject {
+        put("block_id", b.id); put("minutes", minutes)
+    })
+
+    /** Re-draw everything outside the app (live notification, widgets) from the latest snapshot. */
+    suspend fun refreshSurfaces() {
+        val snap = snapshot.first()
+        publishFocusWindows(snap)
+        app.tempus.live.LiveBlock.refresh(ctx, snap)
+        app.tempus.widgets.Widgets.updateAll(ctx)
+    }
+
     suspend fun start(b: RBlock) = enqueue("block.start", buildJsonObject { put("block_id", b.id); put("at", now()) })
 
     suspend fun pause(b: RBlock, reason: String, resumeMode: String, note: String, startedAt: Long?) {
@@ -187,6 +201,10 @@ class Repository(private val ctx: Context) {
             fun setBlock(status: String) { blocks.replaceAll { if (it.id == blockId) it.copy(status = status) else it } }
             when (op.op) {
                 "block.start" -> { setBlock("active"); blockId?.let { started[it] = op.createdAt } }
+                "block.extend" -> {
+                    val add = (p["minutes"]?.jsonPrimitive?.intOrNull ?: 10) * 60_000L
+                    blocks.replaceAll { if (it.id == blockId) it.copy(end_at = Instant.ofEpochMilli(ms(it.end_at) + add).toString()) else it }
+                }
                 "task.pause" -> setBlock("paused")
                 "task.session" -> {
                     setBlock("done")

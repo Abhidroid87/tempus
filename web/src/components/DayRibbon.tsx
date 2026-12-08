@@ -84,7 +84,7 @@ export function DayRibbon({ blocks, tiers, activity, ghost, onSelectTask, day, d
       const cls = b.kind === "routine" ? "routine" : b.kind === "goal" ? "goal" : `t${tiers[b.task_id ?? -1] ?? 2}`;
       data.push({
         id: b.task_id ? `p-t-${b.task_id}-${b.id}` : `p-a-${b.id}`, group: "planned", start: b.start_at, end: b.end_at,
-        content: esc(b.title), className: `${cls} ${b.status}`,
+        content: esc(b.title), className: `${cls} ${b.status}${b.kind !== "routine" && b.area ? ` area-${b.area}` : ""}`,
         title: `${esc(b.title)}<br>${hm(b.start_at)}–${hm(b.end_at)} · ${b.status}${b.why ? `<br><i>${esc(b.why)}</i>` : ""}`,
       });
     }

@@ -171,6 +171,14 @@ def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
         s.add(st)
         s.flush()
         return {"strategy_id": st.id, "status": st.status}
+    if op == "block.extend":  # "+10 min" from the phone's notification
+        from tempus.services.planner import PlanError, extend_active
+
+        try:
+            extend_active(s, int(p["block_id"]), int(p.get("minutes") or 10), reason="extended from phone")
+        except PlanError as e:
+            return {"ignored": str(e)}
+        return {"block_id": int(p["block_id"]), "minutes": int(p.get("minutes") or 10)}
     if op == "task.option":  # you tapped one of the options the AI offered in a task's chat
         from tempus.services import taskchat
 
@@ -288,18 +296,19 @@ def mirror_rows(s: Session, now: datetime) -> dict[str, list[dict]]:
     for b in blocks:
         if b.task_id:
             t = task_by_id.get(b.task_id) or s.get(Task, b.task_id)
-            title, kind, tier, goal_id = t.title, "task", t.tier, t.goal_id
+            title, kind, tier, goal_id, area = t.title, "task", t.tier, t.goal_id, t.area
         else:
             a = anchors[b.anchor_id]
             title, kind, tier, goal_id = a.title, "goal" if a.kind == "goal" else "routine", None, a.goal_id
+            area = goals[goal_id].area if goal_id in goals else "other"
         block_rows.append({"id": b.id, "task_id": b.task_id, "title": title, "kind": kind, "tier": tier,
                            "start_at": b.start_at.isoformat(), "end_at": b.end_at.isoformat(), "status": b.status,
-                           "why": b.why, "goal_slug": goals[goal_id].slug if goal_id in goals else None,
+                           "why": b.why, "goal_slug": goals[goal_id].slug if goal_id in goals else None, "area": area,
                            "updated_at": now.isoformat()})
     goal_rows = []
     for g in goals.values():
         o = goal_odds(s, g, now)
-        goal_rows.append({"slug": g.slug, "title": g.title, "why": g.why, "kind": g.kind,
+        goal_rows.append({"slug": g.slug, "title": g.title, "why": g.why, "kind": g.kind, "area": g.area,
                           "p_hit_target": o["p_hit_target"], "ci_lo": o["ci90"][0], "ci_hi": o["ci90"][1],
                           "n": o["n"], "updated_at": now.isoformat()})
     strategies = s.scalars(select(Strategy).where(
@@ -312,7 +321,7 @@ def mirror_rows(s: Session, now: datetime) -> dict[str, list[dict]]:
             "deadline": t.deadline.isoformat() if t.deadline else None,
             "goal_slug": goals[t.goal_id].slug if t.goal_id in goals else None, "why": t.why, "notes": t.notes,
             "checklist": t.checklist or [], "time_windows_text": tw.format(t.time_windows), "practice": t.practice,
-            "context": t.context or {},
+            "context": t.context or {}, "area": t.area,
             "updated_at": now.isoformat(),
         } for t in tasks],
         "tempus_blocks": block_rows,

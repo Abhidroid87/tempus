@@ -45,8 +45,9 @@ fun ChatTab(repo: Repository, snap: Snapshot, act: (String, suspend () -> Unit) 
             }
             items(msgs, key = { it.id }) { m -> ChatBubble(m) { accept -> act(if (accept) "Confirmed" else "Declined") { repo.answerProposal(m.id, accept) } } }
             if (msgs.lastOrNull()?.role == "user") item {
-                Text(if (snap.pc.state == "online") "Tempus is thinking…" else "Waiting for your PC to come online…",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (snap.pc.state == "online") ThinkingAura("Tempus is thinking it through…")
+                else Text("Waiting for your PC to come online…", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Surface(tonalElevation = 3.dp) {

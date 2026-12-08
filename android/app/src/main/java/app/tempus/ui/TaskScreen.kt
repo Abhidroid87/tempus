@@ -72,6 +72,16 @@ fun TaskScreen(
         }
         LazyColumn(Modifier.padding(pad).fillMaxSize(), state = list, contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                Box {
+                    Cover(task.title, task.area, 120.dp)
+                    Surface(Modifier.align(Alignment.BottomStart).padding(12.dp), shape = RoundedCornerShape(99.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)) {
+                        Text(Areas.labels[task.area] ?: "Other", Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            color = areaColor(task.area), style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
             item { TaskHeader(task, snap) }
             item {
                 Text("Conversation", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,

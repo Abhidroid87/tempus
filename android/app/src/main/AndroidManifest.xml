@@ -4,6 +4,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- The live "current block" notification (asked once, with a reason, on Android 13+). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Today's per-app usage (granted by the user in Settings > Usage access). -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <!-- Needed to list installed apps for the "distracting apps" picker on Android 11+. -->
@@ -27,6 +29,23 @@
         <!-- Shown instead of a blocked app: names your task and sends you back to it. -->
         <activity android:name=".blocker.InterceptActivity" android:exported="false" android:excludeFromRecents="true"
             android:launchMode="singleTask" android:taskAffinity="app.tempus.intercept" />
+
+        <!-- Live notification buttons (Done / Pause / +10 min) and block-boundary alarms. -->
+        <receiver android:name=".live.LiveReceiver" android:exported="false" />
+
+        <!-- Home-screen widgets (Jetpack Glance). -->
+        <receiver android:name=".widgets.NowWidgetReceiver" android:exported="true" android:label="@string/widget_now">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_now" />
+        </receiver>
+        <receiver android:name=".widgets.TodayWidgetReceiver" android:exported="true" android:label="@string/widget_today">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_today" />
+        </receiver>
+        <receiver android:name=".widgets.RewardWidgetReceiver" android:exported="true" android:label="@string/widget_reward">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_reward" />
+        </receiver>
 
         <!-- The blocker: Mindful-derived accessibility service enforcing Tempus's focus policy. -->
         <service

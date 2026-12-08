@@ -1,3 +1,4 @@
+import { Cover } from "../components/Cover";
 import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type uPlot from "uplot";
@@ -48,7 +49,8 @@ export function GoalsFinanceView({ goals, version, onChanged }: { goals: GoalSum
 
       <section className="grid gap-4 lg:grid-cols-2">
         {goals.filter((g) => g.kind === "habit").map((g) => (
-          <Card key={g.slug}>
+          <Card key={g.slug} className="overflow-hidden">
+            <Cover title={g.title} area={g.area} className="-mx-4 -mt-4 mb-3 h-24 rounded-none" />
             <div className="flex items-baseline justify-between">
               <h3>{g.title}</h3>
               <span className="text-sm">P(hit) <b>{pct(g.odds.p_hit_target)}</b></span>

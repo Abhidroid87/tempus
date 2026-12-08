@@ -15,17 +15,19 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
     val estimate_min: Int = 0, val remaining_min: Int = 0, val cognitive_demand: String = "free_time",
     val deadline: String? = null, val goal_slug: String? = null, val why: String = "", val notes: String = "",
     val checklist: List<ChecklistItem> = emptyList(), val time_windows_text: String = "any",
-    val practice: Boolean = false, val context: Map<String, String> = emptyMap(),
+    val practice: Boolean = false, val context: Map<String, String> = emptyMap(), val area: String = "other",
 )
 
 @Serializable data class RBlock(
     val id: Long, val task_id: Long? = null, val title: String, val kind: String, val start_at: String,
     val end_at: String, val status: String, val tier: Int? = null, val why: String = "", val goal_slug: String? = null,
+    val area: String = "other",
 )
 
 @Serializable data class RGoal(
     val slug: String, val title: String, val why: String = "", val kind: String = "habit",
     val p_hit_target: Double? = null, val ci_lo: Double? = null, val ci_hi: Double? = null, val n: Int = 0,
+    val area: String = "other",
 )
 
 @Serializable data class Question(val key: String, val question: String, val choices: List<String>? = null, val default: String? = null)
@@ -66,8 +68,9 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
 @Serializable data class DayInfo(
     val date: String = "", val focus_min: Int = 0, val blocks: Int = 0, val summary: String = "", val overloaded: Boolean = false,
     val since_review: List<String> = emptyList(), val reviewed_today: Boolean = false, val review_due: Boolean = false,
-    val style: DayStyle = DayStyle(),
+    val style: DayStyle = DayStyle(), val recap: DayRecap? = null,
 )
+@Serializable data class DayRecap(val done_min: Int = 0, val blocks_done: Int = 0, val blocks_planned: Int = 0, val earned_min: Int = 0)
 
 @Serializable data class PcState(val state: String = "offline", val last_push: String? = null, val tz: String? = null)
 @Serializable data class RSyncState(val key: String, val value: JsonElement)

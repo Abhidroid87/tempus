@@ -3,6 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import type { ChatMsg, Option, PatternCheck, Profile, Proposal, Question, TaskDraft, Verification, WaitingFor } from "../api";
 import { api, hm } from "../api";
 import { DayFill, type DayFillProposal } from "./DayFill";
+import { AreaChip } from "./AreaPicker";
+import { MiniTimeline, type Preview } from "./MiniTimeline";
+import { areaColor } from "../lib/areas";
 import { VerificationPanel } from "./TaskForm";
 import { Button, ErrorText, Input, cn } from "./ui";
 
@@ -84,14 +87,14 @@ export function ChatDrawer({ open, onClose, onChanged, onGhost, interviewRequest
               <ChangeCard card={m.card} onDone={(r) => { setMsgs((x) => [...x, ...r]); onChanged(); }} />
             )}
             {m.card?.kind === "proposal" && (
-              <ProposalCard proposal={m.card.proposal} onDone={(r) => { setMsgs((x) => [...x, ...r]); onChanged(); }} />
+              <ProposalCard proposal={m.card.proposal} preview={m.card.preview} onDone={(r) => { setMsgs((x) => [...x, ...r]); onChanged(); }} />
             )}
             {m.card?.kind === "task_questions" && (
               <TaskQuestions draft={m.card.draft} goals={m.card.goals} onVerified={(r) => setMsgs((x) => [...x, ...r])} />
             )}
           </div>
         ))}
-        {busy && <p className="flex items-center gap-2 text-sm text-muted"><Loader2 size={14} className="animate-spin" /> Thinking locally…</p>}
+        {busy && <div className="ai-aura max-w-[92%] rounded-lg px-3 py-2 text-sm text-muted">Thinking it through locally…</div>}
         <ErrorText error={error} />
         <div ref={end} />
       </div>
@@ -392,7 +395,7 @@ function Interview({ profile, onDone, onSkip }: { profile: Profile; onDone: (p: 
 }
 
 // What the conversation settled on, in one line; nothing exists until you confirm.
-function ProposalCard({ proposal, onDone }: { proposal: Proposal; onDone: (r: ChatMsg[]) => void }) {
+function ProposalCard({ proposal, preview, onDone }: { proposal: Proposal; preview?: Preview | null; onDone: (r: ChatMsg[]) => void }) {
   const [state, setState] = useState<"open" | "busy" | "done">("open");
   const label = { goal: "Long-term goal", goal_item: "Lesson inside a goal", task: "Task", plan: "Plan" }[proposal.kind];
   const detail = proposal.kind === "goal" ? proposal.schedule_text
@@ -404,11 +407,13 @@ function ProposalCard({ proposal, onDone }: { proposal: Proposal; onDone: (r: Ch
     api<ChatMsg[]>("/chat/proposal", { json: { proposal, accept } }).then((r) => { setState("done"); onDone(r); }).catch(() => setState("open"));
   };
   return (
-    <div className="mt-2 rounded-aw border border-line bg-paper p-2.5 text-ink">
-      <p className="text-[11px] uppercase tracking-wide text-muted">{label}</p>
+    <div className="rise mt-2 space-y-1.5 rounded-xl border border-line bg-paper p-2.5 text-ink"
+      style={{ boxShadow: `inset 3px 0 0 ${areaColor(proposal.area)}` }}>
+      <div className="flex items-center justify-between"><p className="text-[11px] uppercase tracking-wide text-muted">{label}</p><AreaChip area={proposal.area} /></div>
       <p className="font-medium">{proposal.title}</p>
       <p className="text-xs text-muted">{detail}</p>
       {proposal.why && <p className="mt-1 text-xs">Why: {proposal.why}</p>}
+      {preview && <MiniTimeline preview={preview} area={proposal.area} />}
       {state !== "done" && (
         <div className="mt-2 flex gap-2">
           <Button variant="primary" disabled={state === "busy"} onClick={() => go(true)}>{state === "busy" ? "Setting up…" : "Yes, set it up"}</Button>

@@ -4,6 +4,10 @@ import type { TaskChatReply, TaskDetail } from "../api";
 import { api, hm } from "../api";
 import { Badge, Button, Card, ErrorText, Input, Textarea, TierBadge, cn } from "../components/ui";
 import { TaskOptions } from "../components/TaskOptions";
+import { AreaPicker } from "../components/AreaPicker";
+import { Burst } from "../components/Burst";
+import { Cover } from "../components/Cover";
+import { areaColor } from "../lib/areas";
 
 // A task as its own page (Linear-style): the work on the left (why, big notes, subtasks), the
 // facts on the right (properties, what Tempus knows), and a conversation with the AI about THIS
@@ -29,7 +33,11 @@ export function TaskPage({ taskId, onEdit, onChanged, onBack }: {
           {t.goal && <Badge className="bg-goal/15 text-goal">{t.goal.title}</Badge>}
           <Button variant="ghost" className="ml-auto" onClick={() => onEdit(t.id)}><Pencil size={14} /> Edit schedule</Button>
         </div>
-        <h1 className="font-display text-2xl leading-tight">{t.title}</h1>
+        <div className="relative">
+          <Cover title={t.title} area={t.area} className="h-32" />
+          <h1 className="absolute bottom-3 left-4 right-4 font-display text-2xl leading-tight drop-shadow-sm">{t.title}</h1>
+        </div>
+        <AreaPicker area={t.area} onChange={(area) => patch({ area })} />
         <WhyField value={t.why} onSave={(why) => patch({ why })} />
         <Subtasks t={t} onSave={(checklist) => patch({ checklist })} />
         <Notes t={t} onSave={(notes) => patch({ notes })} />
@@ -72,6 +80,8 @@ function WhyField({ value, onSave }: { value: string; onSave: (v: string) => voi
 
 function Subtasks({ t, onSave }: { t: TaskDetail; onSave: (c: TaskDetail["checklist"]) => void }) {
   const [add, setAdd] = useState("");
+  const [popped, setPopped] = useState<string | null>(null);
+  const [burst, setBurst] = useState(0);
   const items = t.checklist ?? [];
   const done = items.filter((c) => c.done).length;
   return (
@@ -81,11 +91,17 @@ function Subtasks({ t, onSave }: { t: TaskDetail; onSave: (c: TaskDetail["checkl
         {items.length > 0 && <span className="text-xs text-muted">{done}/{items.length}</span>}
         {items.length > 0 && <div className="h-1 flex-1 overflow-hidden rounded bg-line"><div className="h-full bg-accent" style={{ width: `${(done / items.length) * 100}%` }} /></div>}
       </div>
-      <ul className="space-y-1">
+      <ul className="relative space-y-1">
+        <Burst trigger={burst} color={areaColor(t.area)} />
         {items.map((c) => (
           <li key={c.id} className="group flex items-center gap-2 rounded-aw px-1 py-1 hover:bg-hover">
-            <button onClick={() => onSave(items.map((x) => (x.id === c.id ? { ...x, done: !x.done } : x)))}
-              className={cn("flex h-4 w-4 items-center justify-center rounded-full border", c.done ? "border-accent bg-accent text-paper" : "border-muted")}>
+            <button onClick={() => {
+              const next = items.map((x) => (x.id === c.id ? { ...x, done: !x.done } : x));
+              if (!c.done) { setPopped(c.id); if (next.every((x) => x.done)) setBurst((n) => n + 1); }
+              onSave(next);
+            }}
+              className={cn("relative flex h-4 w-4 items-center justify-center rounded-full border transition-colors", c.id === popped && c.done && "tick-pop")}
+              style={c.done ? { background: areaColor(t.area), borderColor: areaColor(t.area), color: "white" } : { borderColor: "var(--color-muted)" }}>
               {c.done && <Check size={10} />}
             </button>
             <span className={cn("flex-1 text-sm", c.done && "text-muted line-through")}>{c.title}</span>
@@ -175,7 +191,7 @@ function TaskChat({ t, onReply, onChanged }: { t: TaskDetail; onReply: (r: TaskC
             </p>
           </div>
         ))}
-        {busy && <p className="flex items-center gap-2 text-xs text-muted"><Loader2 size={12} className="animate-spin" /> Thinking locally…</p>}
+        {busy && <div className="ai-aura rounded-lg px-3 py-2 text-xs text-muted">Thinking about “{t.title}”…</div>}
         <ErrorText error={error} />
         <div ref={end} />
       </div>

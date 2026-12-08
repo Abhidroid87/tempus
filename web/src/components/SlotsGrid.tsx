@@ -2,6 +2,8 @@ import { BookOpen, ChevronDown, ChevronRight, Coffee, Play } from "lucide-react"
 import { useEffect, useState } from "react";
 import type { Block, Journal, PracticeItem, Task } from "../api";
 import { api, hm, mins, today } from "../api";
+import { areaColor } from "../lib/areas";
+import { openTaskPage } from "../lib/router";
 import { Badge, Button, Card, Textarea, TierBadge, cn } from "./ui";
 
 // Bento grid of today's slots. Task tiles expand into detail + actions; goal slots carry the
@@ -36,7 +38,9 @@ function TaskTile({ block, task, onEdit, onChanged }: { block: Block; task?: Tas
   const [open, setOpen] = useState(false);
   const done = ["done", "missed", "preempted", "paused"].includes(block.status);
   return (
-    <Card className={cn("p-3", done && "opacity-60", block.status === "active" && "ring-2 ring-ink")}>
+    <Card className={cn("p-3 transition hover:-translate-y-0.5", done && "opacity-60", block.status === "active" && "ring-2 ring-ink")}
+      style={{ background: `color-mix(in srgb, ${areaColor(task?.area ?? block.area)} 7%, var(--color-paper))`,
+               boxShadow: `inset 3px 0 0 ${areaColor(task?.area ?? block.area)}` }}>
       <button className="flex w-full items-start gap-2 text-left" onClick={() => setOpen(!open)}>
         {open ? <ChevronDown size={16} className="mt-0.5" /> : <ChevronRight size={16} className="mt-0.5" />}
         <div className="min-w-0 flex-1">
@@ -58,6 +62,7 @@ function TaskTile({ block, task, onEdit, onChanged }: { block: Block; task?: Tas
             {block.status === "planned" && (
               <Button onClick={() => api(`/blocks/${block.id}/start`, { method: "POST" }).then(onChanged)}><Play size={13} /> Start</Button>
             )}
+            <Button variant="ghost" onClick={() => openTaskPage(task.id)}>Open</Button>
             <Button variant="ghost" onClick={() => onEdit(task.id)}>Edit</Button>
           </div>
         </div>

@@ -21,7 +21,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         if (!repo.settings.configured || !repo.settings.signedIn) return Result.success()
         return try {
             repo.sync()
-            repo.publishFocusWindows(repo.snapshot.first())
+            repo.refreshSurfaces() // blocker windows, live notification, widgets
             Result.success()
         } catch (e: Exception) {
             if (runAttemptCount < 5) Result.retry() else Result.failure()

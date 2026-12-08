@@ -75,7 +75,8 @@ def handle(s: Session, text: str, run_strategy) -> list[ChatMessage]:
     proposal = converse.proposal_from(s, r) if r.get("ready") else None
     if proposal is None:
         return [_say(s, r.get("reply") or "Tell me a bit more?")]
-    return [_say(s, r.get("reply") or "Here's what I'd set up:", {"kind": "proposal", "proposal": proposal})]
+    shown = converse.preview(s, proposal)  # before/after strip of the day it lands on
+    return [_say(s, r.get("reply") or "Here's what I'd set up:", {"kind": "proposal", "proposal": proposal, "preview": shown})]
 
 
 def apply_proposal(s: Session, proposal: dict, accept: bool, run_strategy) -> ChatMessage:

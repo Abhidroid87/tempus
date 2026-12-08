@@ -82,6 +82,8 @@ def test_chat_asks_one_question_at_a_time_then_proposes_and_locks_on_confirm(cli
                             "title": "Call bank", "minutes": 15, "time_windows": "Mon-Fri 10:00-17:00", "why": "Card limit"}
     card = client.post("/v1/chat", json={"message": "15 min, during work hours"}).json()[0]["card"]
     assert card["kind"] == "proposal" and card["proposal"]["minutes"] == 15
+    assert card["proposal"]["area"] == "money"  # "bank" -> money (guessed when the model gives none)
+    assert any(x["new"] for x in card["preview"]["after"])  # before/after strip of the day it lands on
     assert client.get("/v1/tasks").json() == []  # nothing until you confirm
     done = client.post("/v1/chat/proposal", json={"proposal": card["proposal"]}).json()[0]
     assert done["content"].startswith("Scheduled “Call bank”") and done["card"]["kind"] == "thread_end"
@@ -414,3 +416,28 @@ def test_day_plan_explains_itself_and_reviews_reshape_tomorrow(client, tmp_path,
 
     s = client.put("/v1/day/style", json={"focus_cap_min": 240}).json()
     assert s["focus_cap_min"] == 240 and s["history"][-1]["because"] == "you changed it"
+
+
+def test_life_areas_are_guessed_shown_on_blocks_and_editable(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    a = client.post("/v1/tasks", json={"title": "Pay electricity bill", "estimate_min": 15}).json()["task"]
+    b = client.post("/v1/tasks", json={"title": "Spanish lesson 4", "estimate_min": 30, "area": "people"}).json()["task"]
+    assert a["area"] == "money" and b["area"] == "people"  # guessed, unless you chose
+    sched = {x["task_id"]: x for x in client.get("/v1/schedule").json() if x["task_id"]}
+    assert sched[a["id"]]["area"] == "money"
+    assert client.patch(f"/v1/tasks/{b['id']}", json={"area": "learning"}).json()["task"]["area"] == "learning"
+
+
+def test_plus_ten_minutes_extends_the_running_block_and_dominoes_the_rest(client, tmp_path):
+    seed(tmp_path)
+    t = client.post("/v1/tasks", json={"title": "Write report", "estimate_min": 50, "max_block_min": 50}).json()["task"]
+    nxt = client.post("/v1/tasks", json={"title": "Email", "estimate_min": 25}).json()["task"]
+    blk = next(x for x in client.get("/v1/schedule").json() if x["task_id"] == t["id"])
+    client.post(f"/v1/blocks/{blk['id']}/start")
+    before = next(x for x in client.get("/v1/schedule").json() if x["task_id"] == nxt["id"])["start_at"]
+    out = client.post(f"/v1/blocks/{blk['id']}/extend", json={"minutes": 10}).json()
+    assert out["block"]["end_at"] > blk["end_at"]
+    after = next(x for x in client.get("/v1/schedule").json() if x["task_id"] == nxt["id"])["start_at"]
+    assert after >= before
+    assert client.get(f"/v1/tasks/{t['id']}/detail").json()["estimate_min"] == 60
+    assert client.post(f"/v1/blocks/{blk['id'] + 999}/extend", json={"minutes": 10}).status_code in (404, 409)

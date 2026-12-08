@@ -267,3 +267,27 @@ def replan(
     pv.diff = out.summary()
     s.flush()
     return out
+
+
+def extend_active(s: Session, block_id: int, minutes: int, reason: str = "extended") -> ReplanOutcome:
+    """"+10 min" on a running block: it ends later, the task gets those minutes, and the rest of the
+    day dominoes forward (same no-leapfrog rules as any insert)."""
+    from tempus.models import Task
+
+    b = s.get(Block, block_id)
+    if b is None or b.status != "active":
+        raise PlanError("only the running block can be extended")
+    minutes = max(5, min(60, int(minutes)))
+    new_end = b.end_at + timedelta(minutes=minutes)
+    # planned blocks in the way are re-placed by the replan below (the DB forbids any overlap meanwhile)
+    for other in s.scalars(select(Block).where(Block.id != b.id, Block.status == "planned",
+                                               Block.start_at < new_end, Block.end_at > b.end_at)):
+        other.status = "superseded"
+    s.flush()
+    b.end_at = new_end
+    if b.task_id:
+        t = s.get(Task, b.task_id)
+        t.remaining_min += minutes
+        t.estimate_min += minutes
+    s.flush()
+    return replan(s, trigger="manual", reason=f"{reason}: block {b.id} +{minutes} min")

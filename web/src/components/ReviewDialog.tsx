@@ -118,6 +118,7 @@ export function ReviewDialog({ open, onClose, onDone }: { open: boolean; onClose
       )}
       {step === 3 && result && (
         <div className="space-y-3 text-sm">
+          <Recap />
           {result.learned && (
             <div className="space-y-1.5 rounded-aw bg-wash p-3">
               <p>{result.learned.reply}</p>
@@ -135,5 +136,20 @@ export function ReviewDialog({ open, onClose, onDone }: { open: boolean; onClose
       )}
       {!day && <ErrorText error={error} />}
     </Dialog>
+  );
+}
+
+// Tonight's recap: three numbers from the day itself, then what changes tomorrow (below).
+function Recap() {
+  const [r, setR] = useState<{ done_min: number; blocks_done: number; blocks_planned: number; earned_min: number } | null>(null);
+  useEffect(() => { api<{ recap: typeof r }>("/day/plan").then((p) => setR(p.recap)).catch(() => undefined); }, []);
+  if (!r) return null;
+  const h = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}` : `${m}m`);
+  return (
+    <div className="rise grid grid-cols-3 gap-2 rounded-xl bg-gradient-to-br from-[color-mix(in_srgb,var(--color-a-health)_16%,transparent)] to-accent/10 p-3">
+      {[[h(r.done_min), "focused"], [`${r.blocks_done}/${r.blocks_planned}`, "blocks as planned"], [`+${r.earned_min}`, "min earned"]].map(([v, l]) => (
+        <div key={l}><p className="font-display text-2xl tabular-nums">{v}</p><p className="text-xs text-muted">{l}</p></div>
+      ))}
+    </div>
   );
 }

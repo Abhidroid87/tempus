@@ -114,11 +114,20 @@ def day_plan(s: Session, day: date | None = None) -> dict:
     else:
         lines.append(f"Nothing is scheduled yet. Your target is {h(st.focus_cap_min)} of focused work.")
     changed = (last.adjustments or {}).get("changes") if last else None
+    # the evening recap: what actually happened today (shown as a card after the review)
+    from tempus.models import SessionLog
+    from tempus.services import rewards
+
+    done_min = sum(x.actual_min for x in s.scalars(select(SessionLog).where(SessionLog.ended_at >= a, SessionLog.ended_at < b)))
+    earned = sum(r["minutes"] for r in rewards.ledger(s, days=2)
+                 if r["kind"] == "earn" and a <= datetime.fromisoformat(str(r["created_at"])) < b)
     return {
         "date": day.isoformat(), "focus_min": focus, "blocks": len(blocks), "tasks": distinct,
         "style": style_dict(st), "overloaded": focus > st.focus_cap_min, "summary": " ".join(lines),
         "since_review": changed or [], "last_review": {"day": last.day.isoformat(), "rating": last.rating,
                                                         "tags": last.tags} if last else None,
+        "recap": {"done_min": done_min, "blocks_done": sum(1 for x in blocks if x.status == "done"),
+                  "blocks_planned": len(blocks), "earned_min": earned},
         "reviewed_today": reviewed, "review_due": not reviewed and (now.hour >= 18 or not any(x.end_at > now for x in blocks)),
     }
 

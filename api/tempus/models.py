@@ -28,6 +28,7 @@ class Goal(Base):
     status: Mapped[str] = mapped_column(default="active")
     target_date: Mapped[date | None]
     kind: Mapped[str] = mapped_column(default="habit")  # habit | finance
+    area: Mapped[str] = mapped_column(default="other")  # life area: colour + cover in the UI
     target_amount: Mapped[Decimal | None]
     saved_amount: Mapped[Decimal] = mapped_column(default=Decimal("0"))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
@@ -88,6 +89,7 @@ class Task(Base):
     checklist: Mapped[list[Any]] = mapped_column(default=list)
     practice: Mapped[bool] = mapped_column(default=False)  # lives inside its goal's slots, not scheduled alone
     context: Mapped[dict[str, Any]] = mapped_column(default=dict)  # what the AI learned about this task
+    area: Mapped[str] = mapped_column(default="other")  # life area (tempus.areas); guessed if not given
     embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBED_DIM))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
@@ -313,3 +315,26 @@ class VaultNote(Base):
     tempus_ref: Mapped[str | None]
     content_hash: Mapped[str]
     synced_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
+# Every task/goal gets a life area: the one you or the model chose, else the goal's, else a guess
+# from the title (tempus.areas). One place, so every creation path (API, chat, relay, nightly) agrees.
+from sqlalchemy import event  # noqa: E402
+
+
+@event.listens_for(Task, "before_insert")
+def _task_area(mapper, conn, t: Task) -> None:  # noqa: ARG001
+    from tempus.areas import guess
+
+    if not t.area or t.area == "other":
+        goal_area = conn.execute(Goal.__table__.select().with_only_columns(Goal.__table__.c.area)
+                                 .where(Goal.__table__.c.id == t.goal_id)).scalar() if t.goal_id else None
+        t.area = guess(t.title, goal_area)
+
+
+@event.listens_for(Goal, "before_insert")
+def _goal_area(mapper, conn, g: Goal) -> None:  # noqa: ARG001
+    from tempus.areas import guess
+
+    if not g.area or g.area == "other":
+        g.area = guess(f"{g.title} {g.why}")

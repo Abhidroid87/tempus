@@ -4,12 +4,13 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from tempus.config import preferences
 from tempus.db import get_session
-from tempus.models import Anchor, Block, PauseLog, SessionLog, Task
+from tempus.models import Anchor, Block, Goal, PauseLog, SessionLog, Task
 from tempus.routers.common import project_after_plan
 from tempus.schemas import BlockOut, CompleteIn, PauseIn
 from tempus.services.planner import minutes, now_local, replan
@@ -19,14 +20,17 @@ LIVE = ("planned", "active")
 
 
 def _titled(s: Session, blocks: list[Block]) -> list[BlockOut]:
-    tasks = {t.id: t.title for t in s.scalars(select(Task).where(Task.id.in_([b.task_id for b in blocks if b.task_id])))}
+    tasks = {t.id: t for t in s.scalars(select(Task).where(Task.id.in_([b.task_id for b in blocks if b.task_id])))}
     anchors = {a.id: a for a in s.scalars(select(Anchor))}
+    goal_area = {g.id: g.area for g in s.scalars(select(Goal))}
     out = []
     for b in blocks:
         a = anchors.get(b.anchor_id)
+        t = tasks.get(b.task_id)
         kind = "task" if b.task_id else ("goal" if a and a.kind == "goal" else "routine")
+        area = t.area if t else (goal_area.get(a.goal_id, "other") if a and a.goal_id else "other")
         out.append(BlockOut.model_validate(b).model_copy(update={
-            "title": tasks.get(b.task_id) or (a.title if a else ""), "kind": kind}))
+            "title": t.title if t else (a.title if a else ""), "kind": kind, "area": area}))
     return out
 
 
@@ -83,6 +87,23 @@ def start_block(block_id: int, s: Session = Depends(get_session)):
     s.commit()
     project_after_plan(s)
     return {"block": _titled(s, [b])[0], "plan": plan}
+
+
+class ExtendIn(BaseModel):
+    minutes: int = Field(10, ge=5, le=60)
+
+
+@router.post("/blocks/{block_id}/extend")
+def extend_block(block_id: int, body: ExtendIn, s: Session = Depends(get_session)):
+    from tempus.services.planner import PlanError, extend_active
+
+    try:
+        plan = extend_active(s, block_id, body.minutes).summary()
+    except PlanError as e:
+        raise HTTPException(409, str(e)) from e
+    s.commit()
+    project_after_plan(s)
+    return {"block": _titled(s, [_block(s, block_id)])[0], "plan": plan}
 
 
 @router.post("/blocks/{block_id}/pause")

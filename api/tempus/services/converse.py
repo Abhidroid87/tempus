@@ -42,6 +42,7 @@ SCHEMA = {
         "time_windows": {"type": "string"},
         "target": {"type": "string"},
         "until": {"type": "string"},
+        "area": {"type": "string", "enum": ["work", "learning", "health", "home", "money", "people", "other"]},
     },
     "required": ["reply", "ready", "kind", "title", "why", "goal_slug", "days", "start", "minutes", "deadline",
                  "time_windows", "target", "until"],
@@ -62,6 +63,7 @@ Decide yourself what they are describing; never ask them to classify it:
 - "plan": a multi-step project. Needs a deadline (or none) and when they can work on it.
 - "drop" / "defer": they want to remove or postpone something existing (put its name in target; until for defer).
 - "question": anything else; answer it in reply with ready=false.
+area: the life area it belongs to (work, learning, health, home, money, people, other).
 Only ask about what is missing AND matters. If something is obvious, assume it and mention it.
 Set ready=true only when you have enough to set it up. Leave unknown fields "" / 0 / []. JSON only."""
 
@@ -101,6 +103,15 @@ def turn(s: Session, text: str) -> dict:
 
 def proposal_from(s: Session, r: dict) -> dict | None:
     """Turn a ready reading into a concrete proposal card (validated; nothing written)."""
+    out = _proposal(s, r)
+    if out is not None:
+        from tempus.areas import AREAS, guess
+
+        out["area"] = r.get("area") if r.get("area") in AREAS and r.get("area") != "other" else guess(out["title"])
+    return out
+
+
+def _proposal(s: Session, r: dict) -> dict | None:
     kind = r.get("kind")
     if kind == "goal":
         try:
@@ -139,7 +150,7 @@ def apply(s: Session, p: dict, run_strategy=None) -> str:
         base, n = slug, 2
         while s.scalar(select(Goal).where(Goal.slug == slug)):
             slug, n = f"{base}-{n}", n + 1
-        g = Goal(slug=slug, title=p["title"], why=p.get("why", ""), kind="habit")
+        g = Goal(slug=slug, title=p["title"], why=p.get("why", ""), kind="habit", area=p.get("area") or "other")
         s.add(g)
         s.flush()
         s.add(Anchor(kind="goal", title=p["title"], goal_id=g.id, start_time=time.fromisoformat(p["start"]),
@@ -160,6 +171,7 @@ def apply(s: Session, p: dict, run_strategy=None) -> str:
         deadline = datetime.combine(date.fromisoformat(p["deadline"]), time(22, 0), zone) if p.get("deadline") else None
         minutes = int(p["minutes"])
         s.add(Task(title=p["title"][:200], tier=2, estimate_min=minutes, remaining_min=minutes, min_block_min=min(25, minutes),
+                   area=p.get("area") or "other",
                    deadline=deadline, why=p.get("why", ""), time_windows=tw.parse(p["time_windows"]) if p.get("time_windows") else None))
         s.flush()
         out = replan(s, trigger="insert", reason=f"chat task {p['title']}")
@@ -190,3 +202,46 @@ def practice_for_goal(s: Session, goal_id: int | None) -> list[dict]:
     return [{"id": t.id, "title": t.title, "deadline": t.deadline.isoformat() if t.deadline else None, "notes": t.notes}
             for t in s.scalars(select(Task).where(Task.goal_id == goal_id, Task.practice.is_(True),
                                                   Task.status.not_in(("done", "dropped"))).order_by(Task.deadline.nulls_last()))]
+
+
+def preview(s: Session, p: dict) -> dict | None:
+    """Where a proposal would land, as a before/after strip of that day (dry-run solver, nothing saved)."""
+    from datetime import timedelta
+
+    from tempus.models import Block
+    from tempus.scheduler.model import TaskSpec
+
+    now = now_local()
+    if p["kind"] == "task":
+        windows = tw.parse(p["time_windows"]) if p.get("time_windows") and p["time_windows"] != "any" else None
+        deadline = datetime.combine(date.fromisoformat(p["deadline"]), time(22, 0), now.tzinfo) if p.get("deadline") else None
+        spec = TaskSpec(-1, tier=2, remaining_min=int(p["minutes"]), deadline=deadline, max_block_min=90,
+                        min_block_min=min(25, int(p["minutes"])),
+                        windows=tw.materialize(windows, now.date(), (now + timedelta(days=7)).date(), now.tzinfo) if windows else None)
+        try:
+            out = replan(s, trigger="manual", dry_run=True, extra_tasks=(spec,), extra_titles={-1: p["title"]})
+        except Exception:  # noqa: BLE001 - a preview must never break the conversation
+            return None
+        new = sorted((c for c in out.chunks if c.task_id == -1), key=lambda c: c.start)
+        if not new:
+            return None
+        day = new[0].start.date()
+        after_new = [{"start_at": c.start.isoformat(), "end_at": c.end.isoformat(), "title": p["title"], "new": True}
+                     for c in new if c.start.date() == day]
+    elif p["kind"] == "goal":
+        nxt = next((now.date() + timedelta(days=i) for i in range(8)
+                    if (now.date() + timedelta(days=i)).weekday() in p["days"]
+                    and datetime.combine(now.date() + timedelta(days=i), time.fromisoformat(p["start"]), now.tzinfo) > now), None)
+        if nxt is None:
+            return None
+        day = nxt
+        st = datetime.combine(day, time.fromisoformat(p["start"]), now.tzinfo)
+        after_new = [{"start_at": st.isoformat(), "end_at": (st + timedelta(minutes=int(p["minutes"]))).isoformat(),
+                      "title": p["title"], "new": True}]
+    else:
+        return None
+    a = datetime.combine(day, time(0, 0), now.tzinfo)
+    existing = [{"start_at": b.start_at.isoformat(), "end_at": b.end_at.isoformat(), "title": "", "new": False}
+                for b in s.scalars(select(Block).where(Block.status.in_(("planned", "active")), Block.task_id.is_not(None),
+                                                       Block.start_at >= a, Block.start_at < a + timedelta(days=1)))]
+    return {"day": day.isoformat(), "before": existing, "after": existing + after_new}
