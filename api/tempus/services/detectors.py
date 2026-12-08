@@ -1,4 +1,4 @@
-"""Two detectors, on purpose only two (the owner's choice: high signal, no false-alarm nudges):
+"""Free-time suggestions plus two detectors, on purpose only two (the owner's choice: high signal, no false-alarm nudges):
 
   avoidance  a task keeps sliding: postponed 3+ times, or 2+ planned blocks missed, in 14 days
   drift      mid-block drift or frequent pausing: ActivityWatch sees distracting apps during the running
@@ -82,6 +82,27 @@ def _drift(s: Session, p: DetectorPref) -> Nudge | None:
     return None
 
 
+def _freetime(s: Session) -> Nudge | None:
+    """You're about to be free (within 30 min) for 30+ min inside your usual hours: suggest something
+    worth doing, from your backlog, your goals and what you said you want to learn."""
+    from datetime import datetime
+
+    from tempus.services.freetime import free_time
+
+    now = now_local()
+    for g in free_time(s):
+        start, end = datetime.fromisoformat(g["start_at"]), datetime.fromisoformat(g["end_at"])
+        if start > now + timedelta(minutes=30) or end <= now + timedelta(minutes=20) or not g.get("suggestions"):
+            continue
+        seen = s.scalar(select(Nudge).where(Nudge.kind == "freetime", Nudge.gap_start == start).limit(1))
+        if seen is not None:
+            continue
+        when = "now" if start <= now else f"from {start:%H:%M}"
+        return Nudge(kind="freetime", message=f"You're free {when} until {end:%H:%M} ({g['minutes']} min). Want to use it?",
+                     evidence="free time inside your usual hours", suggestions=g["suggestions"][:3], gap_start=start, gap_end=end)
+    return None
+
+
 def current(s: Session) -> Nudge | None:
     """The nudge to show now, if any (creates it, respecting the rate limits)."""
     now = now_local()
@@ -95,6 +116,13 @@ def current(s: Session) -> Nudge | None:
         return None
     quiet = {n.task_id for n in s.scalars(select(Nudge).where(Nudge.status.in_(("not_now", "wrong", "accepted")),
                                                               Nudge.created_at >= now - timedelta(days=SILENCE_DAYS)))}
+    # free time first: it's the one you asked for ("keep me busy with something worthwhile")
+    ft = _freetime(s)
+    if ft is not None:
+        ft.created_at = now
+        s.add(ft)
+        s.flush()
+        return ft
     for kind, check in (("drift", _drift), ("avoidance", _avoidance)):  # drift is time-critical
         p = prefs(s)[kind]
         if not p.enabled:
@@ -128,4 +156,6 @@ def as_dict(n: Nudge | None) -> dict | None:
     if n is None:
         return None
     return {"id": n.id, "kind": n.kind, "task_id": n.task_id, "block_id": n.block_id, "message": n.message,
-            "evidence": n.evidence, "status": n.status, "created_at": n.created_at.isoformat()}
+            "evidence": n.evidence, "status": n.status, "created_at": n.created_at.isoformat(),
+            "suggestions": n.suggestions or [], "gap_start": n.gap_start.isoformat() if n.gap_start else None,
+            "gap_end": n.gap_end.isoformat() if n.gap_end else None}

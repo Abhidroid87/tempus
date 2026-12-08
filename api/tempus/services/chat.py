@@ -72,6 +72,12 @@ def handle(s: Session, text: str, run_strategy) -> list[ChatMessage]:
     s.add(ChatMessage(role="user", content=text))
     if r.get("kind") in ("drop", "defer") and r.get("target"):
         return [_change_card(s, r["kind"], r["target"], r.get("until") or "", now)]
+    if r.get("ready"):  # never guess the time: ask, with your usual hours as a suggestion
+        convo = " ".join(m.content for m in converse._history(s)) + " " + text
+        ask = converse.missing_when(r, convo)
+        if ask:
+            avail = profile_availability(s)
+            return [_say(s, ask + (f" You're usually free {avail}." if avail else ""))]
     proposal = converse.proposal_from(s, r) if r.get("ready") else None
     if proposal is None:
         return [_say(s, r.get("reply") or "Tell me a bit more?")]

@@ -377,6 +377,32 @@ def nudge_answer(nudge_id: int, body: NudgeIn, s: Session = Depends(get_session)
     return detectors.as_dict(n)
 
 
+class UseIn(BaseModel):
+    index: int = Field(ge=0, le=5)
+
+
+@router.post("/nudges/{nudge_id}/use")
+def nudge_use(nudge_id: int, body: UseIn, s: Session = Depends(get_session)):
+    """Take one of a free-time nudge's ideas: it lands in that gap, then the plan follows."""
+    from tempus.models import Nudge
+    from tempus.services.freetime import accept
+    from tempus.services.planner import replan
+    from tempus.services.taskchat import log
+
+    n = s.get(Nudge, nudge_id)
+    if n is None or n.kind != "freetime" or body.index >= len(n.suggestions or []):
+        raise HTTPException(404, "suggestion not found")
+    pick = n.suggestions[body.index]
+    out = accept(s, max(n.gap_start, now_local()), pick)
+    n.status = "accepted"
+    log(s, "planned", f"Using your free time {n.gap_start:%H:%M}–{n.gap_end:%H:%M} for “{pick['title']}” (you chose it)",
+        out.get("task_id"))
+    replan(s, trigger="manual", reason="free-time suggestion accepted")
+    s.commit()
+    project_after_plan(s)
+    return out
+
+
 @router.get("/detectors")
 def detector_settings(s: Session = Depends(get_session)):
     from tempus.services import detectors
@@ -419,7 +445,15 @@ def task_board(s: Session = Depends(get_session)):
     defers = dict(s.execute(select(TaskComment.task_id, func.count()).where(TaskComment.intent == "defer",
                                                                              TaskComment.source != "ai")
                             .group_by(TaskComment.task_id)).all())
-    lanes: dict[str, list] = {"now": [], "next": [], "later": [], "waiting": [], "done": []}
+    from tempus.services import goalchat
+    from tempus.services.converse import practice_for_goal
+
+    lanes: dict[str, list] = {"now": [], "next": [], "later": [], "waiting": [], "done": [], "goals": []}
+    for g in s.scalars(select(Goal).where(Goal.kind == "habit").order_by(Goal.status, Goal.id)):
+        sl = goalchat._slot_dict(goalchat.slot(s, g))
+        lanes["goals"].append({"slug": g.slug, "title": g.title, "why": g.why, "area": g.area, "status": g.status,
+                               "slot": sl, "next_slot": goalchat.next_slot_text(s, g), "lessons": len(practice_for_goal(s, g.id)),
+                               "odds": goal_odds(s, g, now)["p_hit_target"]})
     week = now - timedelta(days=7)
     for t in s.scalars(select(Task).where(Task.practice.is_(False)).order_by(Task.tier, Task.importance.desc(), Task.id)):
         b = nxt.get(t.id)
@@ -487,6 +521,79 @@ def profile_interview(body: InterviewIn, s: Session = Depends(get_session)):
         s.commit()
         out["summary"] = p.summary
     return out
+
+
+def _goal(s: Session, slug: str) -> Goal:
+    g = s.scalar(select(Goal).where(Goal.slug == slug))
+    if g is None:
+        raise HTTPException(404, "goal not found")
+    return g
+
+
+@router.get("/goals/{slug}/detail")
+def goal_detail(slug: str, s: Session = Depends(get_session)):
+    from tempus.services import goalchat
+
+    return goalchat.detail(s, _goal(s, slug))
+
+
+class GoalPatch(BaseModel):
+    title: str | None = None
+    why: str | None = None
+    area: Literal["work", "learning", "health", "home", "money", "people", "other"] | None = None
+    start: str | None = None  # "06:00", "6 am"
+    minutes: int | None = Field(None, ge=10, le=240)
+    days: list[str] | None = None
+    status: Literal["active", "paused"] | None = None
+
+
+@router.patch("/goals/{slug}")
+def goal_update(slug: str, body: GoalPatch, s: Session = Depends(get_session)):
+    """Edit a goal and its recurring slot directly from its page; the plan follows."""
+    from tempus.services import goalchat
+    from tempus.services.planner import replan
+
+    g = _goal(s, slug)
+    try:
+        changed = goalchat.update(s, g, body.model_dump(exclude_none=True))
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    if changed:
+        replan(s, trigger="manual", reason=f"goal {slug} edited")
+    s.commit()
+    project_after_plan(s)
+    return goalchat.detail(s, g)
+
+
+@router.post("/goals/{slug}/chat")
+def goal_chat(slug: str, body: CommentIn, s: Session = Depends(get_session)):
+    """Talk with the AI about this goal only; slot or lesson changes come back as a change set to Apply."""
+    from tempus.services import goalchat
+
+    g = _goal(s, slug)
+    try:
+        out = goalchat.reply(s, g, body.body)
+    except LlmUnavailable as e:
+        raise HTTPException(503, f"local model unavailable: {e}") from e
+    s.commit()
+    return {**out, "goal": goalchat.detail(s, g)}
+
+
+@router.post("/goals/{slug}/chat/apply")
+def goal_chat_apply(slug: str, body: ApplyIn, s: Session = Depends(get_session)):
+    from tempus.services import goalchat
+    from tempus.services.planner import replan
+
+    g = _goal(s, slug)
+    try:
+        out = goalchat.apply_changes(s, g, body.comment_id, body.rows, body.discard)
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
+    if out["applied"]:
+        replan(s, trigger="manual", reason=f"goal chat changes applied: {g.title}")
+    s.commit()
+    project_after_plan(s)
+    return {**out, "goal": goalchat.detail(s, g)}
 
 
 @router.get("/goals/{slug}/practice")

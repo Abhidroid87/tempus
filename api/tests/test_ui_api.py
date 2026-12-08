@@ -278,7 +278,7 @@ def test_profile_hours_become_the_default_for_new_work(client, tmp_path, fake_ll
                                    "availability": [{"days": ["mon", "tue", "wed", "thu", "fri"], "start": "18:30", "end": "21:30"}]}
     client.put("/v1/profile", json={"answers": {"availability": "weekday evenings"}})
     fake_llm["converse"] = {**ROUTE, "ready": True, "kind": "task", "title": "Email landlord", "minutes": 15}
-    card = client.post("/v1/chat", json={"message": "email the landlord"}).json()[0]["card"]
+    card = client.post("/v1/chat", json={"message": "email the landlord, any time"}).json()[0]["card"]
     assert card["proposal"]["time_windows"] == "Mon-Fri 18:30-21:30"
     fake_llm["converse"] = {**ROUTE, "ready": True, "kind": "task", "title": "Gym", "minutes": 60, "time_windows": "Sat 07:00-09:00"}
     assert client.post("/v1/chat", json={"message": "gym on saturday morning"}).json()[0]["card"]["proposal"]["time_windows"] == "Sat 07:00-09:00"
@@ -457,7 +457,7 @@ def test_plus_ten_minutes_extends_the_running_block_and_dominoes_the_rest(client
 def test_draft_card_steps_become_subtasks_and_can_be_recut(client, tmp_path, fake_llm):
     seed(tmp_path)
     base = {"reply": "", "ready": True, "kind": "task", "title": "Write grant intro", "why": "Funding", "goal_slug": "",
-            "days": [], "start": "", "minutes": 100, "deadline": "", "time_windows": "", "target": "", "until": "",
+            "days": [], "start": "", "minutes": 100, "deadline": "2026-12-10", "time_windows": "", "target": "", "until": "",
             "area": "work", "steps": ["Open last year's intro (10 min)", "Outline 3 points", "Write the draft", "Send to Ana"]}
     fake_llm["converse"] = base
     card = client.post("/v1/chat", json={"message": "write the grant intro before Thursday"}).json()[0]["card"]
@@ -544,3 +544,84 @@ def test_task_board_lanes(client, tmp_path):
     board = client.get("/v1/tasks/board").json()
     assert any(x["id"] == a["id"] and x["next_block"] for x in board["now"] + board["next"])
     assert any(x["id"] == b["id"] for x in board["later"] + board["next"])
+
+
+CONV = {"reply": "", "ready": True, "kind": "task", "title": "", "why": "", "goal_slug": "", "days": [], "start": "",
+        "minutes": 0, "deadline": "", "time_windows": "", "target": "", "until": "", "area": "", "steps": [],
+        "start_at": "", "fixed": False, "priority": "normal", "remind_min": 0}
+
+
+def test_a_stated_time_is_kept_and_a_missing_time_is_asked_for(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    from tempus.services.converse import clock
+
+    assert [clock(x) for x in ("6", "6am", "6:30 pm", "18:00", "12am", "0715")] == ["06:00", "06:00", "18:30", "18:00", "00:00", "07:15"]
+    fake_llm["converse"] = {**CONV, "title": "Call the bank", "minutes": 20}
+    r = client.post("/v1/chat", json={"message": "remind me to call the bank"}).json()[0]
+    assert r["card"] is None and r["content"].startswith("When would you like to do it?")  # asks, never guesses
+    fake_llm["converse"] = {**CONV, "title": "Call the bank", "minutes": 20, "start_at": "2026-12-08T18:00"}
+    card = client.post("/v1/chat", json={"message": "today at 6 pm"}).json()[0]["card"]
+    assert card["proposal"]["start_at"] == "2026-12-08T18:00" and card["proposal"]["time_windows"] == "any"
+    out = client.post("/v1/chat/proposal", json={"proposal": card["proposal"]}).json()[0]["content"]
+    assert "18:00" in out
+    t = next(x for x in client.get("/v1/tasks").json() if x["title"] == "Call the bank")
+    b = next(x for x in client.get("/v1/schedule").json() if x["task_id"] == t["id"])
+    assert b["start_at"].startswith("2026-12-08T18:00")
+
+
+def test_a_fixed_meeting_is_pinned_high_priority_and_moves_the_rest(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    work = client.post("/v1/tasks", json={"title": "Write report", "estimate_min": 120}).json()["task"]
+    first = min(x["start_at"] for x in client.get("/v1/schedule").json() if x["task_id"] == work["id"])
+    fake_llm["converse"] = {**CONV, "title": "Team meeting", "minutes": 60, "start_at": first[:16], "fixed": True}
+    card = client.post("/v1/chat", json={"message": f"team meeting at {first[11:16]} for an hour"}).json()[0]["card"]
+    p = card["proposal"]
+    assert p["fixed"] and p["priority"] == "high" and p["remind_min"] == 10
+    msg = client.post("/v1/chat/proposal", json={"proposal": p}).json()[0]["content"]
+    assert msg.startswith("Pinned “Team meeting”") and "moved “Write report”" in msg
+    meeting = next(x for x in client.get("/v1/tasks").json() if x["title"] == "Team meeting")
+    assert meeting["fixed"] and meeting["importance"] == 4 and meeting["remind_min"] == 10
+    sched = client.get("/v1/schedule").json()
+    mb = next(x for x in sched if x["task_id"] == meeting["id"])
+    assert mb["start_at"][:16] == first[:16]
+    assert all(x["end_at"] <= mb["start_at"] or x["start_at"] >= mb["end_at"] for x in sched if x["task_id"] == work["id"])
+    # set a time yourself from the task page: pinned there
+    t = client.post("/v1/tasks", json={"title": "Dentist", "estimate_min": 30}).json()["task"]
+    at = (NOW + timedelta(days=1)).replace(hour=13, minute=15).isoformat()  # over lunch: lunch gives way
+    r = client.patch(f"/v1/tasks/{t['id']}", json={"fixed": True, "not_before": at, "importance": 4, "remind_min": 30, "alarm": True}).json()
+    assert r["task"]["fixed"] and r["task"]["alarm"]
+    tomorrow = client.get("/v1/schedule", params={"start": (NOW + timedelta(days=1)).replace(hour=0).isoformat()}).json()
+    assert next(x for x in tomorrow if x["task_id"] == t["id"])["start_at"][:16] == at[:16]
+
+
+def test_goal_page_edits_the_slot_and_its_chat_proposes_then_applies(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    d = client.get("/v1/goals/piano/detail").json()
+    assert d["slot"]["start"] == "18:30" and d["upcoming"]
+    d = client.patch("/v1/goals/piano", json={"start": "6 am", "minutes": 45}).json()
+    assert d["slot"]["start"] == "06:00" and d["slot"]["minutes"] == 45
+    fake_llm["goal_chat"] = {"reply": "Sure: weekdays only at 7, and let's work on scales.", "start": "7am", "minutes": 0,
+                             "days": ["mon", "tue", "wed", "thu", "fri"], "add_lessons": ["C major scale"], "pause": False}
+    r = client.post("/v1/goals/piano/chat", json={"body": "make it weekdays at 7 and add scales"}).json()
+    assert r["goal"]["slot"]["start"] == "06:00"  # proposed only
+    assert [x["field"] for x in r["change_set"]["rows"]] == ["start", "days", "lessons"]
+    r = client.post("/v1/goals/piano/chat/apply", json={"comment_id": r["comment_id"]}).json()
+    g = r["goal"]
+    assert g["slot"]["start"] == "07:00" and g["slot"]["days"] == ["mon", "tue", "wed", "thu", "fri"]
+    assert [x["title"] for x in g["lessons"]] == ["C major scale"]
+    board = client.get("/v1/tasks/board").json()
+    assert board["goals"][0]["slug"] == "piano" and board["goals"][0]["slot"]["start"] == "07:00"
+
+
+def test_free_time_becomes_a_one_tap_suggestion(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    fake_llm["profile_summary"] = {"identity": "x", "current_focus": [], "aspirations": [{"title": "Learn Spanish", "why": "travel"}],
+                                   "work_style": "mixed", "preferred_block_min": 50, "peak_hours": "", "low_hours": "", "pitfalls": [],
+                                   "availability": [{"days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "start": "09:00", "end": "12:00"}]}
+    client.put("/v1/profile", json={"answers": {"doing": "dev"}})
+    n = client.get("/v1/nudges/current").json()["nudge"]
+    assert n["kind"] == "freetime" and n["message"].startswith("You're free") and n["suggestions"]
+    pick = next(i for i, x in enumerate(n["suggestions"]) if x["source"] == "profile")
+    out = client.post(f"/v1/nudges/{n['id']}/use", json={"index": pick}).json()
+    t = next(x for x in client.get("/v1/tasks").json() if x["id"] == out["task_id"])
+    assert t["title"] == "Work on: Learn Spanish" and t["tier"] == 3

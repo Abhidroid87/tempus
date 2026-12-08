@@ -67,6 +67,9 @@ class TaskIn(BaseModel):
     why: str = ""
     notes: str = ""
     area: Literal["work", "learning", "health", "home", "money", "people", "other"] | None = None
+    fixed: bool = False  # starts exactly at not_before (meetings, appointments)
+    remind_min: int | None = Field(None, ge=0, le=1440)
+    alarm: bool = False
     depends_on: list[int] = []
     # "Mon-Fri 18:00-21:00" or the stored list form; None/"any" = no restriction
     time_windows: list[dict] | None = None
@@ -100,6 +103,9 @@ class TaskPatch(BaseModel):
     checklist: list[dict] | None = None
     context: dict[str, str] | None = None  # what the AI knows about the task; you can edit or forget items
     area: Literal["work", "learning", "health", "home", "money", "people", "other"] | None = None
+    fixed: bool | None = None
+    remind_min: int | None = Field(None, ge=0, le=1440)
+    alarm: bool | None = None
     goal_slug: str | None = None
     time_windows: list[dict] | None = None
 
@@ -110,7 +116,7 @@ class TaskPatch(BaseModel):
 
     # Fields that change the plan; editing only notes/checklist never triggers a re-solve.
     SCHEDULE_FIELDS: ClassVar[set[str]] = {"tier", "importance", "estimate_min", "remaining_min", "deadline",
-                                            "not_before", "cognitive_demand", "status", "time_windows"}
+                                            "not_before", "cognitive_demand", "status", "time_windows", "fixed"}
 
 
 class TaskOut(Orm):
@@ -135,6 +141,9 @@ class TaskOut(Orm):
     practice: bool = False
     context: dict = {}
     area: str = "other"
+    fixed: bool = False
+    remind_min: int | None = None
+    alarm: bool = False
 
     @model_validator(mode="after")
     def windows_text(self) -> TaskOut:

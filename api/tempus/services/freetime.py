@@ -68,3 +68,21 @@ def suggestions(s: Session, minutes: int) -> list[dict]:
 def free_time(s: Session) -> list[dict]:
     return [{"start_at": a.isoformat(), "end_at": b.isoformat(), "minutes": int((b - a).total_seconds() // 60),
              "suggestions": suggestions(s, int((b - a).total_seconds() // 60))} for a, b in gaps(s)]
+
+
+def accept(s: Session, start, suggestion: dict) -> dict:
+    """Use a free gap for one suggestion: an existing task moves there, anything else becomes a Tier 3
+    task starting then (never pushes real work). Shared by the PC nudge and the phone."""
+    from tempus.models import Goal, Task
+
+    if suggestion.get("task_id") and (t := s.get(Task, int(suggestion["task_id"]))) is not None:
+        t.not_before = start
+        return {"task_id": t.id, "moved": True}
+    goal = s.scalar(select(Goal).where(Goal.slug == suggestion["goal_slug"])) if suggestion.get("goal_slug") else None
+    minutes = max(10, int(suggestion.get("minutes", 30)))
+    t = Task(title=str(suggestion["title"])[:200], tier=3, importance=3, estimate_min=minutes, remaining_min=minutes,
+             min_block_min=min(25, minutes), not_before=start, why=suggestion.get("why", ""), source="ai",
+             goal_id=goal.id if goal else None)
+    s.add(t)
+    s.flush()
+    return {"task_id": t.id}

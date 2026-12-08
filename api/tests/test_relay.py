@@ -184,7 +184,7 @@ def test_phone_plans_by_chat_and_taps_task_options(client, tmp_path, relay_on, f
     chat = sorted(relay_on.tables["tempus_chat"].values(), key=lambda m: m["created_at"])
     assert [m["role"] for m in chat] == ["user", "assistant"] and chat[1]["content"].endswith("?")
     fake_llm["converse"] = {**base, "ready": True, "reply": "45 min this week, OK?", "title": "Renew passport", "minutes": 45}
-    relay_on.enqueue("c-2", "chat.message", {"text": "45 minutes"}, minute=1)
+    relay_on.enqueue("c-2", "chat.message", {"text": "45 minutes, any time this week"}, minute=1)
     run_sync(relay_on)
     card = next(m for m in relay_on.tables["tempus_chat"].values() if (m.get("card") or {}).get("kind") == "proposal")
     relay_on.enqueue("c-3", "chat.proposal", {"message_id": int(card["id"].split("-")[1]), "accept": True}, minute=2)

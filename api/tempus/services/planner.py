@@ -157,8 +157,13 @@ def replan(
                                                        Block.start_at >= now - timedelta(days=1)))}
     flex: list[FlexAnchor] = []
     routine_occ: list[tuple[Anchor, datetime, datetime]] = []
+    # fixed-time tasks (meetings) win over routines that overlap them: lunch moves, not the meeting
+    pinned = [(t.not_before, t.not_before + timedelta(minutes=t.remaining_min)) for t in tasks.values()
+              if t.fixed and t.not_before is not None]
     for a, start, end in anchor_occurrences(anchors, now.date(), prefs.horizon_days):
         if end <= now or start >= horizon_end or (a.id, start.date()) in handled:
+            continue
+        if a.kind != "goal" and any(start < pe and end > ps for ps, pe in pinned):
             continue
         if a.kind == "goal" and start > now:
             flex.append(FlexAnchor(a.id, start, a.duration_min, 0 if freeze_goal_anchors else a.flex_min))
@@ -183,6 +188,14 @@ def replan(
         not_before = t.not_before if t.not_before and t.not_before > now else None
         if t.id == pin_task_id:
             not_before = now + timedelta(minutes=5)
+        if t.fixed and t.not_before is not None:  # meeting/appointment: exactly there, in one piece
+            if t.not_before + timedelta(minutes=rem) <= now:
+                continue
+            start = max(t.not_before, now)
+            specs.append(TaskSpec(task_id=t.id, tier=1, remaining_min=rem, importance=5, deadline=start + timedelta(minutes=rem),
+                                  not_before=start, max_block_min=rem, min_block_min=rem,
+                                  previous_starts=tuple(prev_starts.get(t.id, ()))))
+            continue
         specs.append(TaskSpec(
             task_id=t.id, tier=t.tier, remaining_min=rem, importance=t.importance, deadline=t.deadline,
             not_before=not_before, max_block_min=max(t.min_block_min, min(t.max_block_min, block_cap)),

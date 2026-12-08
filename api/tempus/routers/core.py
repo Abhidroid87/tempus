@@ -68,7 +68,8 @@ def create_task(body: TaskIn, replan_now: bool = True, propose_fill: bool = Fals
         cognitive_demand=body.cognitive_demand, min_block_min=min(body.min_block_min, body.estimate_min),
         max_block_min=body.max_block_min, goal_id=goal.id if goal else None,
         why=body.why or (goal.why if goal else ""), notes=body.notes, time_windows=body.time_windows,
-        area=body.area or "other",
+        area=body.area or "other", fixed=body.fixed and body.not_before is not None,
+        remind_min=body.remind_min if body.remind_min is not None else (10 if body.fixed else None), alarm=body.alarm,
     )
     s.add(t)
     s.flush()

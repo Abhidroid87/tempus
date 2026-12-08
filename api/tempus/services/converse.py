@@ -13,7 +13,7 @@ Nothing is created until you press Confirm on the proposal.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -44,6 +44,10 @@ SCHEMA = {
         "until": {"type": "string"},
         "area": {"type": "string", "enum": ["work", "learning", "health", "home", "money", "people", "other"]},
         "steps": {"type": "array", "items": {"type": "string"}},
+        "start_at": {"type": "string"},
+        "fixed": {"type": "boolean"},
+        "priority": {"type": "string", "enum": ["normal", "high", "critical"]},
+        "remind_min": {"type": "integer"},
     },
     "required": ["reply", "ready", "kind", "title", "why", "goal_slug", "days", "start", "minutes", "deadline",
                  "time_windows", "target", "until"],
@@ -54,17 +58,24 @@ short question, or (when ready) briefly says what you will set up and asks them 
 
 Decide yourself what they are describing; never ask them to classify it:
 - "goal": a skill or habit that takes months (learning an instrument or language, fitness, a degree).
-  It needs a recurring practice slot: days, start time (HH:MM) and minutes per session. Propose these from
-  their profile (free hours, energy) and ask them to confirm or adjust instead of asking open questions.
+  It needs a recurring practice slot: days, start time (HH:MM, 24-hour: "6 am" = 06:00, "7 pm" = 19:00) and
+  minutes per session. Use the time they said; if they didn't say one, propose one from their profile
+  (free hours, energy) and ask them to confirm instead of asking open questions.
 - "goal_item": something specific inside one of their EXISTING goals (a song for piano, a chapter, a
   technique). Set goal_slug. It is practised inside that goal's slots, so do not ask for a time slot;
   ask by when they want it done if they haven't said (deadline YYYY-MM-DD).
-- "task": a one-off thing. Needs a rough duration (minutes) and when (deadline YYYY-MM-DD and/or
-  time_windows like "Mon-Fri 18:00-21:00"). Use the profile's hours as the default when they don't care.
+- "task": a one-off thing. Needs a rough duration (minutes) and WHEN. If they name a time ("at 6 am",
+  "tomorrow 18:30") put it in start_at as YYYY-MM-DDTHH:MM (24-hour, local; "6 am" = 06:00, "6 pm" = 18:00).
+  Otherwise use deadline (YYYY-MM-DD) and/or time_windows like "Mon-Fri 18:00-21:00". If they haven't said
+  when, ASK (suggest a concrete time from their free hours) instead of guessing.
 - "plan": a multi-step project. Needs a deadline (or none) and when they can work on it.
 - "drop" / "defer": they want to remove or postpone something existing (put its name in target; until for defer).
 - "question": anything else; answer it in reply with ready=false.
 area: the life area it belongs to (work, learning, health, home, money, people, other).
+fixed: true for meetings, appointments, calls, classes or anything with other people or a set start
+(it is pinned exactly at start_at and everything else moves around it); such things are priority "high".
+priority: "critical" only when missing it has serious consequences, "high" for important or time-bound
+things, else "normal". remind_min: minutes before to remind them if they ask (meetings default 10), else 0.
 steps: for a task or goal_item, 3-7 short concrete steps you both can agree on; the first is a starter
 that takes under 10 minutes (e.g. "Open last year's report"). [] for other kinds.
 Only ask about what is missing AND matters. If something is obvious, assume it and mention it.
@@ -102,11 +113,54 @@ def _context(s: Session) -> str:
     return "\n".join(lines)
 
 
+def missing_when(r: dict, convo_text: str) -> str | None:
+    """A question to ask instead of guessing, when a task or goal has no "when" at all.
+    Returns None when the time is known (or they said any time is fine)."""
+    said_any = any(w in convo_text.lower() for w in ("any time", "anytime", "whenever", "doesn't matter", "dont care", "don't care"))
+    if said_any:
+        return None
+    if r.get("kind") == "task" and not (r.get("start_at") or r.get("deadline") or r.get("time_windows")):
+        return "When would you like to do it? Give me a time (like “tomorrow 6 am”) or a window, or say “any time”."
+    if r.get("kind") == "goal" and not r.get("start"):
+        return "What time of day suits this best, and on which days? (e.g. “weekdays 6 am, 30 minutes”)"
+    return None
+
+
 def turn(s: Session, text: str) -> dict:
     """One conversational turn: returns the model's structured reading of the conversation so far."""
     convo = "\n".join(f"{'Them' if m.role == 'user' else 'You'}: {m.content}" for m in _history(s))
     return llm.complete_json("converse", SYSTEM, f"{_context(s)}\n\nConversation:\n{convo}\nThem: {text}", SCHEMA,
                              temperature=0.3)
+
+
+def clock(text: str) -> str:
+    """'6', '6am', '6:30 pm', '18:00', '0630' -> 'HH:MM' (24-hour). Raises ValueError if unreadable."""
+    import re
+
+    m = re.fullmatch(r"\s*(\d{1,2})(?::?(\d{2}))?\s*([ap]\.?m\.?)?\s*", str(text).lower())
+    if not m:
+        raise ValueError(f"can't read time {text!r}")
+    h, mm, ap = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or "").replace(".", "")
+    if ap == "pm" and h < 12:
+        h += 12
+    if ap == "am" and h == 12:
+        h = 0
+    return tw._hhmm(f"{h}:{mm:02d}")
+
+
+def _start_at(raw: str | None) -> str | None:
+    """Normalise the model's start_at to 'YYYY-MM-DDTHH:MM' in the future, or None."""
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(raw).strip().replace(" ", "T")[:16])
+    except ValueError:
+        return None
+    now = now_local()
+    dt = dt.replace(tzinfo=now.tzinfo)
+    if dt < now - timedelta(minutes=10):  # "6 am" said after 6 am means tomorrow
+        dt += timedelta(days=1)
+    return dt.strftime("%Y-%m-%dT%H:%M")
 
 
 def proposal_from(s: Session, r: dict) -> dict | None:
@@ -162,7 +216,7 @@ def _proposal(s: Session, r: dict) -> dict | None:
     if kind == "goal":
         try:
             days = sorted({tw._day(d) for d in r.get("days") or []}) or list(range(7))
-            start = tw._hhmm(r.get("start") or "18:30")
+            start = clock(r.get("start") or "18:30")
             if start == "24:00":
                 return None
         except (TypeError, ValueError):
@@ -178,8 +232,16 @@ def _proposal(s: Session, r: dict) -> dict | None:
         return {"kind": "goal_item", "title": r["title"], "why": r.get("why", ""), "goal_slug": goal.slug,
                 "goal_title": goal.title, "deadline": r.get("deadline") or None}
     if kind == "task":
+        start_at = _start_at(r.get("start_at"))
+        fixed = bool(r.get("fixed")) and start_at is not None
         return {"kind": "task", "title": r["title"], "why": r.get("why", ""), "minutes": max(5, int(r.get("minutes") or 30)),
-                "deadline": r.get("deadline") or None, "time_windows": r.get("time_windows") or profile_availability(s) or "any"}
+                "deadline": r.get("deadline") or None, "start_at": start_at, "fixed": fixed,
+                # fixed-time things (meetings) are at least high priority
+                "priority": ("critical" if r.get("priority") == "critical" else "high") if fixed
+                else (r.get("priority") if r.get("priority") in ("normal", "high", "critical") else "normal"),
+                "remind_min": int(r.get("remind_min") or 0) or (10 if fixed else None),
+                # a stated time wins; otherwise what you said, else your usual hours
+                "time_windows": r.get("time_windows") or ("any" if start_at else (profile_availability(s) or "any"))}
     if kind == "plan":
         return {"kind": "plan", "title": r["title"], "why": r.get("why", ""), "deadline": r.get("deadline") or None,
                 "time_windows": r.get("time_windows") or profile_availability(s) or "any"}
@@ -224,13 +286,30 @@ def apply(s: Session, p: dict, run_strategy=None) -> str:
     if kind == "task":
         deadline = datetime.combine(date.fromisoformat(p["deadline"]), time(22, 0), zone) if p.get("deadline") else None
         minutes = int(p["minutes"])
-        s.add(Task(title=p["title"][:200], tier=2, estimate_min=minutes, remaining_min=minutes, min_block_min=min(25, minutes),
-                   area=p.get("area") or "other", checklist=_checklist(p),
-                   deadline=deadline, why=p.get("why", ""), time_windows=tw.parse(p["time_windows"]) if p.get("time_windows") else None))
+        start_at = datetime.fromisoformat(p["start_at"]).replace(tzinfo=zone) if p.get("start_at") else None
+        windows = tw.parse(p["time_windows"]) if p.get("time_windows") and p["time_windows"] != "any" else None
+        fixed = bool(p.get("fixed")) and start_at is not None
+        t = Task(title=p["title"][:200], tier=2, estimate_min=minutes, remaining_min=minutes, min_block_min=min(25, minutes),
+                 importance={"critical": 5, "high": 4}.get(p.get("priority") or "", 3), fixed=fixed,
+                 remind_min=p.get("remind_min"), alarm=bool(p.get("alarm")),
+                 area=p.get("area") or "other", checklist=_checklist(p), not_before=start_at,
+                 max_block_min=max(minutes, 25) if start_at else 90,  # an appointment-like task stays in one piece
+                 deadline=deadline, why=p.get("why", ""), time_windows=None if start_at else windows)
+        s.add(t)
         s.flush()
-        out = replan(s, trigger="insert", reason=f"chat task {p['title']}")
-        first = next((c for c in out.chunks if c.task_id is not None and c.start >= now), None)
-        return f"Scheduled “{p['title']}” ({minutes} min)" + (f", first block {first.start:%a %H:%M}." if first else ".")
+        out = replan(s, trigger="insert", reason=f"chat task {p['title']}", new_task_id=t.id)
+        first = next((c for c in sorted(out.chunks, key=lambda c: c.start) if c.task_id == t.id), None)
+        moved = [m for m in out.moved if m.get("task_id") != t.id]
+        shifted = (" To make room I moved " + ", ".join(f"“{m.get('title')}”" for m in moved[:3])
+                   + (f" and {len(moved) - 3} more" if len(moved) > 3 else "") + ".") if moved else ""
+        if out.conflict and fixed:
+            return (f"Pinned “{p['title']}” at {start_at:%a %H:%M}, but it clashes with something that can't move. "
+                    "Open it to choose what gives way.")
+        if start_at and first and first.start > start_at + timedelta(minutes=5):
+            return (f"Added “{p['title']}” ({minutes} min). {start_at:%a %H:%M} was already taken, so it starts at "
+                    f"{first.start:%a %H:%M}. Make it a fixed time to keep {start_at:%H:%M} and move the rest.")
+        return (f"{'Pinned' if fixed else 'Scheduled'} “{p['title']}” ({minutes} min)"
+                + (f" at {first.start:%a %H:%M}." if first else ".") + shifted)
     if kind == "plan" and run_strategy is not None:
         import uuid
 
@@ -260,16 +339,16 @@ def practice_for_goal(s: Session, goal_id: int | None) -> list[dict]:
 
 def preview(s: Session, p: dict) -> dict | None:
     """Where a proposal would land, as a before/after strip of that day (dry-run solver, nothing saved)."""
-    from datetime import timedelta
-
     from tempus.models import Block
     from tempus.scheduler.model import TaskSpec
 
     now = now_local()
     if p["kind"] == "task":
-        windows = tw.parse(p["time_windows"]) if p.get("time_windows") and p["time_windows"] != "any" else None
+        windows = None if p.get("start_at") else (tw.parse(p["time_windows"]) if p.get("time_windows") and p["time_windows"] != "any" else None)
         deadline = datetime.combine(date.fromisoformat(p["deadline"]), time(22, 0), now.tzinfo) if p.get("deadline") else None
-        spec = TaskSpec(-1, tier=2, remaining_min=int(p["minutes"]), deadline=deadline, max_block_min=90,
+        start_at = datetime.fromisoformat(p["start_at"]).replace(tzinfo=now.tzinfo) if p.get("start_at") else None
+        spec = TaskSpec(-1, tier=2, remaining_min=int(p["minutes"]), deadline=deadline, not_before=start_at,
+                        max_block_min=max(int(p["minutes"]), 25) if start_at else 90,
                         min_block_min=min(25, int(p["minutes"])),
                         windows=tw.materialize(windows, now.date(), (now + timedelta(days=7)).date(), now.tzinfo) if windows else None)
         try:

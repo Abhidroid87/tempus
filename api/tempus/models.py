@@ -90,6 +90,9 @@ class Task(Base):
     practice: Mapped[bool] = mapped_column(default=False)  # lives inside its goal's slots, not scheduled alone
     context: Mapped[dict[str, Any]] = mapped_column(default=dict)  # what the AI learned about this task
     area: Mapped[str] = mapped_column(default="other")  # life area (tempus.areas); guessed if not given
+    fixed: Mapped[bool] = mapped_column(default=False)  # meeting/appointment: exactly at not_before
+    remind_min: Mapped[int | None]  # remind this many minutes before (phone)
+    alarm: Mapped[bool] = mapped_column(default=False)  # ring like an alarm instead of a quiet notification
     embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBED_DIM))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
@@ -219,6 +222,20 @@ class Nudge(Base):
     message: Mapped[str]
     evidence: Mapped[str] = mapped_column(default="")
     status: Mapped[str] = mapped_column(default="shown")
+    suggestions: Mapped[list[Any] | None]  # free-time ideas you can accept in one tap
+    gap_start: Mapped[datetime | None]
+    gap_end: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class GoalComment(Base):
+    """A conversation about one long-term goal (its slot, lessons, why): same propose-then-Apply rules."""
+    __tablename__ = "goal_comments"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    goal_id: Mapped[int] = mapped_column(ForeignKey("goals.id", ondelete="CASCADE"))
+    body: Mapped[str]
+    source: Mapped[str] = mapped_column(default="pc")
+    change_set: Mapped[dict[str, Any] | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 

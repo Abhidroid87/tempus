@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from tempus import graph, llm
 from tempus import windows as tw
 from tempus.config import settings
-from tempus.models import (AiActivity, Anchor, Block, ChatMessage, Checkin, Goal, PauseLog, RelayOp, RewardEvent,
+from tempus.models import (AiActivity, Anchor, Block, ChatMessage, Checkin, Goal, GoalComment, Nudge, PauseLog, RelayOp, RewardEvent,
                            SessionLog, Strategy, Task, TaskComment)
 from tempus.odds import goal_odds
 from tempus.services import rewards
@@ -186,6 +186,35 @@ def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
         except PlanError as e:
             return {"ignored": str(e)}
         return {"block_id": int(p["block_id"]), "minutes": int(p.get("minutes") or 10)}
+    if op == "task.update":  # from the phone's task screen: your own time, priority and reminder settings
+        t = _task(s, p)
+        if "not_before" in p:
+            t.not_before = _at(p, "not_before", now) if p["not_before"] else None
+        if "fixed" in p:
+            t.fixed = bool(p["fixed"]) and t.not_before is not None
+        if "importance" in p:
+            t.importance = max(1, min(5, int(p["importance"])))
+        if "remind_min" in p:
+            t.remind_min = int(p["remind_min"]) if p["remind_min"] is not None else None
+        if "alarm" in p:
+            t.alarm = bool(p["alarm"])
+        return {"task_id": t.id, "fixed": t.fixed, "not_before": t.not_before.isoformat() if t.not_before else None}
+    if op in ("goal.comment", "goal.apply"):  # the goal's own conversation, from the phone
+        from tempus.services import goalchat
+
+        g = s.scalar(select(Goal).where(Goal.slug == p["goal_slug"]))
+        if g is None:
+            raise ValueError("goal not found")
+        if op == "goal.comment":
+            try:
+                out = goalchat.reply(s, g, str(p["body"])[:4000], source="mobile")
+            except llm.LlmUnavailable as e:
+                raise Deferred(str(e)) from e
+            return {"goal": g.slug, "reply": out["reply"], "proposed": bool(out["change_set"])}
+        try:
+            return goalchat.apply_changes(s, g, int(p["comment_id"]), p.get("rows"), bool(p.get("discard")))
+        except ValueError as e:
+            return {"ignored": str(e)}
     if op == "nudge.answer":  # Not now / That's wrong / Don't detect this / accepted, from the phone
         from tempus.services import detectors
 
@@ -254,18 +283,11 @@ def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
             s.get(Task, b.task_id).status = "in_progress"
         return {"block_id": b.id, "status": "active"}
     if op == "freetime.accept":  # a free-time suggestion accepted on the phone
-        start = _at(p, "start_at", now)
-        if p.get("task_id") and (t := s.get(Task, int(p["task_id"]))) is not None:
-            t.not_before = start
-            return {"task_id": t.id, "moved": True}
-        goal = s.scalar(select(Goal).where(Goal.slug == p["goal_slug"])) if p.get("goal_slug") else None
-        minutes = max(10, int(p.get("minutes", 30)))
-        t = Task(title=str(p["title"])[:200], tier=3, importance=3, estimate_min=minutes, remaining_min=minutes,
-                 min_block_min=min(25, minutes), not_before=start, why=p.get("why", ""), source="ai",
-                 goal_id=goal.id if goal else None)
-        s.add(t)
-        s.flush()
-        return {"task_id": t.id}
+        from tempus.services.freetime import accept
+
+        if p.get("nudge_id") and (n := s.get(Nudge, int(p["nudge_id"]))) is not None:
+            n.status = "accepted"
+        return accept(s, _at(p, "start_at", now), p)
     if op == "reward.event":  # spends (earns are derived from completed blocks on the PC)
         if p.get("kind") not in ("earn", "spend") or int(p.get("minutes", 0)) <= 0:
             raise ValueError("bad reward event")
@@ -324,7 +346,10 @@ def mirror_rows(s: Session, now: datetime) -> dict[str, list[dict]]:
     goal_rows = []
     for g in goals.values():
         o = goal_odds(s, g, now)
+        from tempus.services import goalchat
+
         goal_rows.append({"slug": g.slug, "title": g.title, "why": g.why, "kind": g.kind, "area": g.area,
+                          "status": g.status, "slot": goalchat._slot_dict(goalchat.slot(s, g)),
                           "p_hit_target": o["p_hit_target"], "ci_lo": o["ci90"][0], "ci_hi": o["ci90"][1],
                           "n": o["n"], "updated_at": now.isoformat()})
     strategies = s.scalars(select(Strategy).where(
@@ -337,7 +362,8 @@ def mirror_rows(s: Session, now: datetime) -> dict[str, list[dict]]:
             "deadline": t.deadline.isoformat() if t.deadline else None,
             "goal_slug": goals[t.goal_id].slug if t.goal_id in goals else None, "why": t.why, "notes": t.notes,
             "checklist": t.checklist or [], "time_windows_text": tw.format(t.time_windows), "practice": t.practice,
-            "context": t.context or {}, "area": t.area,
+            "context": t.context or {}, "area": t.area, "fixed": t.fixed, "remind_min": t.remind_min, "alarm": t.alarm,
+            "not_before": t.not_before.isoformat() if t.not_before else None,
             "updated_at": now.isoformat(),
         } for t in tasks],
         "tempus_blocks": block_rows,
@@ -348,6 +374,10 @@ def mirror_rows(s: Session, now: datetime) -> dict[str, list[dict]]:
                              "intent": c.intent, "options": c.options, "change_set": c.change_set,
                              "created_at": c.created_at.isoformat()}
                             for c in comments],
+        "tempus_goal_comments": [{"id": f"g-{c.id}", "goal_slug": goals[c.goal_id].slug, "body": c.body, "source": c.source,
+                                  "change_set": c.change_set, "created_at": c.created_at.isoformat()}
+                                 for c in s.scalars(select(GoalComment).where(GoalComment.created_at >= now - timedelta(days=30)))
+                                 if c.goal_id in goals],
         "tempus_chat": [{"id": f"chat-{m.id}", "role": m.role, "content": m.content, "card": m.card,
                          "created_at": m.created_at.isoformat()}
                         for m in list(s.scalars(select(ChatMessage).order_by(ChatMessage.id.desc()).limit(40)))[::-1]],
@@ -361,8 +391,8 @@ def mirror_rows(s: Session, now: datetime) -> dict[str, list[dict]]:
 
 KEYS = {"tempus_tasks": "id", "tempus_blocks": "id", "tempus_goals": "slug", "tempus_pending_strategies": "id",
         "tempus_comments": "id", "tempus_free_time": "id", "tempus_reward_ledger": "id", "tempus_ai_activity": "id",
-        "tempus_chat": "id"}
-HISTORY = {"tempus_comments", "tempus_reward_ledger", "tempus_ai_activity"}  # append-only on the phone side
+        "tempus_chat": "id", "tempus_goal_comments": "id"}
+HISTORY = {"tempus_comments", "tempus_reward_ledger", "tempus_ai_activity", "tempus_goal_comments"}  # append-only on the phone side
 
 
 def push(s: Session, rest: Rest, now: datetime, pc_state: str) -> dict:
