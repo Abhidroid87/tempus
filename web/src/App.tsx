@@ -17,6 +17,7 @@ import { VIEWS, go, isoDay, openTaskPage, useRoute } from "./lib/router";
 import { AiBell } from "./components/AiBell";
 import { TaskPage } from "./views/TaskPage";
 import { TasksView } from "./views/TasksView";
+import { GoalPage } from "./views/GoalPage";
 import { applyTheme, cycleTheme } from "./lib/theme";
 import { CalendarView } from "./views/CalendarView";
 import { PlansView } from "./views/PlansView";
@@ -32,7 +33,7 @@ applyTheme();
 
 export function App() {
   const [authed, setAuthed] = useState(Boolean(getKey()));
-  const { view, day, taskId } = useRoute();
+  const { view, day, taskId, goalSlug } = useRoute();
   const [dash, setDash] = useState<Dashboard | null>(null);
   const [tasks, setTasks] = useState<Record<number, Task>>({});
   const [anchorGoal, setAnchorGoal] = useState<Record<number, string>>({});
@@ -79,7 +80,7 @@ export function App() {
   const focusTask = dash?.focus && "id" in dash.focus ? (dash.focus as TaskDetail) : null;
 
   const actions = useMemo<PaletteAction[]>(() => [
-    ...VIEWS.map((v) => ({ id: `go-${v}`, group: "Go to", label: { today: "Dashboard", chat: "Chat", tasks: "Tasks", calendar: "Calendar", plans: "Plans & backlog", goals: "Goals & finance", analytics: "Analytics", memory: "What Tempus knows", task: "Task" }[v], run: () => go(v) })),
+    ...VIEWS.map((v) => ({ id: `go-${v}`, group: "Go to", label: { today: "Dashboard", chat: "Chat", tasks: "Tasks", calendar: "Calendar", plans: "Plans & backlog", goals: "Goals & finance", analytics: "Analytics", memory: "What Tempus knows", task: "Task", goal: "Goal" }[v], run: () => go(v) })),
     { id: "add", group: "Do", label: "Add a task", hint: "verified before it's saved", run: () => openTask(null) },
     { id: "chat", group: "Do", label: "Plan with chat", run: () => go("chat") },
     ...(dash?.next[0] && dash.next[0].status === "planned" && !current ? [{ id: "start", group: "Do", label: `Start: ${dash.next[0].title}`, run: () => api(`/blocks/${dash.next[0].id}/start`, { method: "POST" }).then(refresh) }] : []),
@@ -114,6 +115,7 @@ export function App() {
           {view === "chat" && <ChatDrawer open asPage onClose={() => go("today")} onChanged={refresh}
             onGhost={(g) => { setGhost(g); if (g) go("today"); }} interviewRequest={interviewReq} prefill={chatPrefill} />}
           {view === "tasks" && <TasksView version={version} onChanged={refresh} />}
+          {view === "goal" && goalSlug && <GoalPage slug={goalSlug} onChanged={refresh} onBack={() => history.back()} />}
           {view === "task" && taskId !== null && <TaskPage taskId={taskId} onEdit={editTask} onChanged={refresh} onBack={() => history.back()} />}
           {view === "today" && <TodayView day={day} dash={dash} tasks={tasks} anchorGoal={anchorGoal} ghost={ghost} version={version}
             onChanged={refresh} onEdit={openTask} onFocus={() => setFocus(true)} clearGhost={() => setGhost(null)} onFill={() => setFillOpen(true)} onReview={() => setReview(true)} />}

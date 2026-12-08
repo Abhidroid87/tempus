@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { Block, Journal, PracticeItem, Task } from "../api";
 import { api, hm, mins, today } from "../api";
 import { areaColor } from "../lib/areas";
-import { openTaskPage } from "../lib/router";
+import { openGoalPage, openTaskPage } from "../lib/router";
 import { Badge, Button, Card, Textarea, TierBadge, cn } from "./ui";
 
 // Bento grid of today's slots. Task tiles expand into detail + actions; goal slots carry the
@@ -84,13 +84,16 @@ export function GoalSlot({ block, slug, onChanged }: { block: Block; slug?: stri
     .then((r) => { setJ(r); setSaved("Saved to your Obsidian journal"); onChanged(); });
   return (
     <Card className={cn("border-goal/50 p-3", block.status === "active" && "ring-2 ring-goal")}>
-      <button className="flex w-full items-start gap-2 text-left" onClick={() => setOpen(!open)}>
+      <button className="flex w-full items-start gap-2 text-left" onClick={() => (slug ? openGoalPage(slug) : setOpen(!open))}>
         <BookOpen size={16} className="mt-0.5 text-goal" />
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium">{block.title}</p>
           <p className="text-xs text-muted">{hm(block.start_at)}–{hm(block.end_at)} · goal slot · {block.status}</p>
         </div>
-        <Badge className="bg-goal/15 text-goal">{practice?.length ? `${practice.length} lesson${practice.length > 1 ? "s" : ""}` : "journal"}</Badge>
+        <span role="button" tabIndex={0} title="Quick journal" onClick={(e) => { e.stopPropagation(); setOpen(!open); }}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); setOpen(!open); } }}>
+          <Badge className="bg-goal/15 text-goal">{practice?.length ? `${practice.length} lesson${practice.length > 1 ? "s" : ""}` : "journal"}</Badge>
+        </span>
       </button>
       {!!practice?.length && (
         <ul className="mt-2 space-y-1.5">
@@ -117,7 +120,7 @@ export function GoalSlot({ block, slug, onChanged }: { block: Block; slug?: stri
 }
 
 // A lesson inside a goal (e.g. one chapter of a course): tell it how it went after each slot; "Learned it" closes it.
-function PracticeRow({ item, onChanged }: { item: PracticeItem; onChanged: () => void }) {
+export function PracticeRow({ item, onChanged }: { item: PracticeItem; onChanged: () => void }) {
   const [note, setNote] = useState("");
   const [open, setOpen] = useState(false);
   const send = (done: boolean) => api(`/practice/${item.id}/note`, { json: { note, done } }).then(() => { setNote(""); setOpen(false); onChanged(); });

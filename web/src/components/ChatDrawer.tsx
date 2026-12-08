@@ -5,6 +5,7 @@ import { api, hm } from "../api";
 import { DayFill, type DayFillProposal } from "./DayFill";
 import { AreaPicker } from "./AreaPicker";
 import { MicButton } from "./MicButton";
+import { PRIORITIES, PriorityPicker, ReminderPicker, WhenPicker } from "./TimeControls";
 import { MiniTimeline, type Preview } from "./MiniTimeline";
 import { areaColor } from "../lib/areas";
 import { VerificationPanel } from "./TaskForm";
@@ -448,6 +449,19 @@ function ProposalCard({ proposal, preview, onDone }: { proposal: Proposal; previ
         {p.kind === "goal_item" && <span>in every {p.goal_title} slot</span>}
         {p.kind !== "goal" && p.time_windows && p.time_windows !== "any" && <span>· {p.time_windows}</span>}
       </div>
+      {p.kind === "task" && state !== "done" && (
+        <div className="space-y-2 rounded-xl bg-wash/60 p-2.5">
+          <WhenPicker startAt={p.start_at} fixed={!!p.fixed} onChange={(v) => set({ ...v, remind_min: v.fixed && p.remind_min == null ? 10 : p.remind_min }, true)} />
+          <div className="flex flex-wrap items-center gap-3">
+            <PriorityPicker value={PRIORITIES.find((x) => x.key === (p.priority ?? "normal"))!.value}
+              onChange={(v) => set({ priority: PRIORITIES.find((x) => x.value === v)!.key })} />
+            <ReminderPicker minutes={p.remind_min} alarm={!!p.alarm} onChange={(v) => set(v)} />
+          </div>
+        </div>
+      )}
+      {p.kind === "task" && state === "done" && p.start_at && (
+        <p className="text-xs text-muted">{p.fixed ? "📌 Fixed at" : "Starts"} {p.start_at.replace("T", " ")}</p>
+      )}
       {p.estimate_hint && <p className="rounded-lg bg-wash px-2.5 py-1.5 text-xs">💡 {p.estimate_hint}</p>}
       {p.why && <p className="text-xs"><span className="text-muted">Why:</span> {p.why}</p>}
       {editable && (

@@ -7,15 +7,15 @@ import { Button, cn } from "./ui";
 
 // What the side bot proposes for this task: rows you can untick, the consequence for your day, and a
 // before/after of its next blocks. Nothing changes until Apply.
-export function ChangeSetCard({ taskId, commentId, cs, area, onApplied }: {
-  taskId: number; commentId: number; cs: ChangeSet; area?: string; onApplied: () => void;
+export function ChangeSetCard({ taskId, applyPath, commentId, cs, area, onApplied }: {
+  taskId?: number; applyPath?: string; commentId: number; cs: ChangeSet; area?: string; onApplied: () => void;
 }) {
   const [picked, setPicked] = useState<string[]>(cs.rows.map((r) => r.id));
   const [status, setStatus] = useState(cs.status);
   const [busy, setBusy] = useState(false);
   const send = (discard: boolean) => {
     setBusy(true);
-    api(`/tasks/${taskId}/chat/apply`, { json: { comment_id: commentId, rows: picked, discard } })
+    api(applyPath ?? `/tasks/${taskId}/chat/apply`, { json: { comment_id: commentId, rows: picked, discard } })
       .then(() => { setStatus(discard ? "discarded" : "applied"); onApplied(); }).finally(() => setBusy(false));
   };
   const c = areaColor(area);
@@ -33,12 +33,12 @@ export function ChangeSetCard({ taskId, commentId, cs, area, onApplied }: {
           <span>{r.label}</span>
         </label>
       ))}
-      {(cs.before.length > 0 || cs.after.length > 0) && (
+      {((cs.before?.length ?? 0) > 0 || (cs.after?.length ?? 0) > 0) && (
         <div className="flex items-center gap-2 rounded-lg bg-wash px-2 py-1.5 text-xs">
-          <span className="text-muted">{cs.before[0] ? `${day(cs.before[0].start_at)} ${hm(cs.before[0].start_at)}` : "no block"}</span>
+          <span className="text-muted">{cs.before?.[0] ? `${day(cs.before![0].start_at)} ${hm(cs.before![0].start_at)}` : "no block"}</span>
           <ArrowRight size={12} className="text-muted" />
           <span className="rounded px-1.5 py-0.5 font-medium text-white" style={{ background: c }}>
-            {cs.after[0] ? `${day(cs.after[0].start_at)} ${hm(cs.after[0].start_at)}` : "off the plan"}
+            {cs.after?.[0] ? `${day(cs.after![0].start_at)} ${hm(cs.after![0].start_at)}` : "off the plan"}
           </span>
         </div>
       )}

@@ -1,3 +1,4 @@
+import { GoalCard, type GoalTile } from "./TasksView";
 import { Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { Strategy, Task } from "../api";
@@ -26,6 +27,8 @@ export function PlansView({ tasks, version, onChanged, onEdit, onChat }: {
     ["Waiting for a slot", all.filter((t) => t.status === "pending")],
     ["Done recently", done.filter(match)],
   ];
+  const [goals, setGoals] = useState<GoalTile[]>([]);
+  useEffect(() => { api<{ goals: GoalTile[] }>("/tasks/board").then((b) => setGoals(b.goals)).catch(() => undefined); }, [version]);
   return (
     <div className="space-y-4">
       <header className="flex flex-wrap items-end justify-between gap-3">
@@ -37,6 +40,12 @@ export function PlansView({ tasks, version, onChanged, onEdit, onChat }: {
           <Input className="pl-8" placeholder="Filter tasks" value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
       </header>
+      {goals.length > 0 && (
+        <section className="space-y-2">
+          <h3 className="text-sm font-semibold uppercase tracking-wide text-muted">Long-term goals</h3>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{goals.map((g) => <GoalCard key={g.slug} g={g} />)}</div>
+        </section>
+      )}
       <div className="grid gap-4 xl:grid-cols-3">
         <div className="space-y-4 xl:col-span-2">
           {groups.map(([title, list]) => list.length > 0 && (

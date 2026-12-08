@@ -53,8 +53,8 @@ export interface ChecklistItem { id: string; title: string; done: boolean }
 export interface TaskOption { key: string; label: string; detail: string; kind: string; minutes: number; until: string; chosen?: boolean }
 export interface ChangeRow { id: string; field: string; label: string; key?: string; from?: unknown; to: unknown }
 export interface ChangeSet {
-  status: "proposed" | "applied" | "discarded"; rows: ChangeRow[]; consequence: string; applied?: string[];
-  before: { start_at: string; end_at: string }[]; after: { start_at: string; end_at: string }[];
+  status: "proposed" | "applied" | "discarded"; rows: ChangeRow[]; consequence?: string; applied?: string[];
+  before?: { start_at: string; end_at: string }[]; after?: { start_at: string; end_at: string }[];
 }
 export interface Comment {
   id: number; body: string; source: string; intent: string | null; created_at: string; options?: TaskOption[] | null;
@@ -65,7 +65,7 @@ export interface Task {
   remaining_min: number; cognitive_demand: "fresh_mind" | "free_time"; deadline: string | null;
   not_before: string | null; goal_id: number | null; strategy_id: number | null; why: string; notes: string;
   source: string; checklist: ChecklistItem[]; time_windows: unknown[] | null; time_windows_text: string;
-  area?: string;
+  area?: string; fixed?: boolean; remind_min?: number | null; alarm?: boolean;
 }
 export interface TaskDetail extends Task {
   goal: { slug: string; title: string; why: string } | null;
@@ -119,8 +119,15 @@ export interface Proposal {
   kind: "goal" | "goal_item" | "task" | "plan"; title: string; why?: string; schedule_text?: string; goal_title?: string;
   minutes?: number; deadline?: string | null; time_windows?: string; area?: string;
   steps?: string[]; estimate_hint?: string | null;
+  start_at?: string | null; fixed?: boolean; priority?: "normal" | "high" | "critical"; remind_min?: number | null; alarm?: boolean;
 }
 export interface PracticeItem { id: number; title: string; deadline: string | null; notes: string }
+export interface GoalDetail {
+  slug: string; title: string; why: string; area: string; kind: string; status: string;
+  slot: { start: string; minutes: number; days: string[]; days_text: string; flex_min: number; active: boolean } | null;
+  odds: Odds; upcoming: { id: number; start_at: string; end_at: string; status: string }[]; lessons: PracticeItem[];
+  comments: { id: number; body: string; source: string; change_set: ChangeSet | null; created_at: string }[];
+}
 export interface ChatMsg {
   id: number; role: "user" | "assistant"; content: string; created_at: string;
   card: null | { kind: "strategy"; strategy_id: number; waiting_for: WaitingFor | null }

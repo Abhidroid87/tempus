@@ -6,6 +6,7 @@ import { Badge, Button, Card, ErrorText, Input, Textarea, TierBadge, cn } from "
 import { TaskOptions } from "../components/TaskOptions";
 import { ChangeSetCard } from "../components/ChangeSetCard";
 import { MicButton } from "../components/MicButton";
+import { PriorityPicker, ReminderPicker, WhenPicker } from "../components/TimeControls";
 import { AreaPicker } from "../components/AreaPicker";
 import { Burst } from "../components/Burst";
 import { Cover } from "../components/Cover";
@@ -31,6 +32,8 @@ export function TaskPage({ taskId, onEdit, onChanged, onBack }: {
         <div className="flex items-center gap-2">
           <button onClick={onBack} className="rounded p-1 text-muted hover:bg-hover" aria-label="Back"><ArrowLeft size={18} /></button>
           <TierBadge tier={t.tier} />
+          {t.fixed && <Badge className="bg-accent/15 text-accent">📌 fixed {t.not_before ? hm(t.not_before) : ""}</Badge>}
+          {t.importance >= 4 && <Badge className={t.importance >= 5 ? "bg-tier1/15 text-tier1" : "bg-accent/15 text-accent"}>{t.importance >= 5 ? "must happen" : "high priority"}</Badge>}
           <Badge>{t.status}</Badge>
           {t.goal && <Badge className="bg-goal/15 text-goal">{t.goal.title}</Badge>}
           <Button variant="ghost" className="ml-auto" onClick={() => onEdit(t.id)}><Pencil size={14} /> Edit schedule</Button>
@@ -52,6 +55,13 @@ export function TaskPage({ taskId, onEdit, onChanged, onBack }: {
           <Row label="Deadline">{t.deadline ? new Date(t.deadline).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "none"}</Row>
           <Row label="When">{t.time_windows_text}</Row>
           <Row label="Energy">{t.cognitive_demand === "fresh_mind" ? "fresh mind" : "any time"}</Row>
+          <div className="space-y-2 border-t border-line pt-3">
+            <WhenPicker startAt={t.fixed || t.not_before ? t.not_before : null} fixed={!!t.fixed}
+              onChange={(v) => patch({ not_before: v.start_at ? new Date(v.start_at).toISOString() : null, fixed: !!v.start_at && v.fixed,
+                ...(v.fixed && t.remind_min == null ? { remind_min: 10 } : {}) })} />
+            <PriorityPicker value={Math.max(3, Math.min(5, t.importance))} onChange={(importance) => patch({ importance })} />
+            <ReminderPicker minutes={t.remind_min} alarm={!!t.alarm} onChange={(v) => patch(v)} />
+          </div>
           {t.upcoming.length > 0 && (
             <div className="pt-1">
               <p className="mb-1 flex items-center gap-1 text-xs text-muted"><CalendarClock size={12} /> Next blocks</p>
