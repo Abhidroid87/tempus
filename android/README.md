@@ -23,29 +23,23 @@ distribute it, ship the source.
 
 ## Open in Android Studio (recommended)
 
-**File → Open →** select the `tempus/android` folder (not the repo root). Studio syncs Gradle, writes
-`local.properties` with your SDK path, and offers to install anything missing (SDK 35, build-tools).
-Add `tempus.supabaseUrl` / `tempus.supabaseAnonKey` to `local.properties` if you want them prefilled,
-then press **Run ▶** with your phone connected (USB debugging on) to install and launch.
+1. On the PC, run `./bin/tempus supabase setup` first. The app build reads `SUPABASE_URL` and
+   `SUPABASE_ANON_KEY` (public values; never the service key) from Tempus's `.env`, so the phone
+   only ever asks for your **email and password**.
+2. **File → Open →** select the `tempus/android` folder (not the repo root). Studio syncs Gradle and
+   writes `local.properties` with your SDK path.
+3. Press **Run ▶** with your phone connected (USB debugging on), or an emulator from Device Manager.
+
+If you set up Supabase after building, just rebuild. (You can override the two values with
+`tempus.supabaseUrl` / `tempus.supabaseAnonKey` in `local.properties`.)
 
 ## Build and install from the terminal
 
-Prerequisites: JDK 17 and the Android SDK (Android Studio installs both; or command-line tools +
-`sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"`).
-
 ```bash
-cd ~/Downloads/Tempus/tempus/android            # wherever your Tempus checkout lives
-cp local.properties.example local.properties   # then edit; or let Android Studio create it
-cat > local.properties <<PROPS
-sdk.dir=$HOME/Android/Sdk
-tempus.supabaseUrl=https://<your-project-ref>.supabase.co
-tempus.supabaseAnonKey=<SUPABASE_ANON_KEY from Tempus's .env>
-PROPS
-./gradlew testDebugUnitTest assembleDebug        # ~1.5 GB RAM cap, first run downloads dependencies
-adb install -r app/build/outputs/apk/debug/app-debug.apk   # USB debugging on, or copy the APK to the phone
+cd ~/Downloads/Tempus/tempus/android
+./gradlew testDebugUnitTest assembleDebug        # ~1.5 GB RAM cap; first run downloads dependencies
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
-
-(`supabaseUrl` / `supabaseAnonKey` in `local.properties` are optional: you can type them on the sign-in screen.)
 
 ## Supabase: push the phone schema + RLS, create your phone login
 

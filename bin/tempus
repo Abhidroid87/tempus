@@ -623,7 +623,7 @@ raw, _, code = sys.argv[1].rpartition("\n")
 try:
     r = json.loads(raw)
 except ValueError:
-    sys.exit(f"relay sync failed (HTTP {code}): {raw[:300] or \"empty reply\"}")
+    sys.exit(f"relay sync failed (HTTP {code}): {raw[:300] or 'empty reply'}")
 if code != "200":
     sys.exit(f"relay sync failed (HTTP {code}): {r.get(\"detail\", r)}")
 print("relay:", {k: (len(v) if isinstance(v, list) else v) for k, v in r.items() if k != "plan"})

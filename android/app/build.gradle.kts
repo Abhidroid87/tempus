@@ -8,12 +8,21 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-// Supabase relay defaults come from local.properties (never committed); they can also be set in-app.
+// The relay URL + anon (publishable) key are baked into the APK so the phone only asks for your login.
+// Source: local.properties (tempus.supabaseUrl / tempus.supabaseAnonKey), else Tempus's own ../.env
+// (written by `tempus supabase setup`). Only these two PUBLIC values are read; the anon key is meant to
+// ship in apps (RLS protects the data). The service key is never read here.
 val local = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
-fun localProp(key: String) = (local.getProperty(key) ?: "").replace("\"", "")
+val tempusEnv: Map<String, String> = rootProject.file("../.env").takeIf { it.exists() }?.readLines().orEmpty()
+    .mapNotNull { line ->
+        val m = Regex("""^\s*(?:export\s+)?(SUPABASE_URL|SUPABASE_ANON_KEY)\s*=\s*(.*?)\s*$""").find(line) ?: return@mapNotNull null
+        m.groupValues[1] to m.groupValues[2].removeSurrounding("'").removeSurrounding("\"")
+    }.toMap()
+fun localProp(key: String, envKey: String) =
+    (local.getProperty(key)?.takeIf { it.isNotBlank() } ?: tempusEnv[envKey] ?: "").replace("\"", "")
 
 android {
     namespace = "app.tempus"
@@ -24,8 +33,8 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
-        buildConfigField("String", "SUPABASE_URL", "\"${localProp("tempus.supabaseUrl")}\"")
-        buildConfigField("String", "SUPABASE_ANON_KEY", "\"${localProp("tempus.supabaseAnonKey")}\"")
+        buildConfigField("String", "SUPABASE_URL", "\"${localProp("tempus.supabaseUrl", "SUPABASE_URL")}\"")
+        buildConfigField("String", "SUPABASE_ANON_KEY", "\"${localProp("tempus.supabaseAnonKey", "SUPABASE_ANON_KEY")}\"")
     }
     buildTypes {
         release {

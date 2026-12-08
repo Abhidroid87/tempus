@@ -67,13 +67,12 @@ private fun Root(repo: Repository) {
 @Composable
 private fun Login(repo: Repository, onDone: () -> Unit) {
     val s = repo.settings
-    var url by remember { mutableStateOf(s.supabaseUrl) }
-    var key by remember { mutableStateOf(s.anonKey) }
     var email by remember { mutableStateOf(s.email ?: "") }
     var pass by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var advanced by remember { mutableStateOf(url.isBlank() || key.isBlank()) }
+    // Relay address + public key are baked in at build time from Tempus's .env: the phone only asks for your login.
+    val needsConnection = !s.configured
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     Column(
@@ -88,16 +87,13 @@ private fun Login(repo: Repository, onDone: () -> Unit) {
         OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(pass, { pass = it }, label = { Text("Password") }, singleLine = true,
             visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-        TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Hide connection settings" else "Connection settings") }
-        if (advanced) {
-            OutlinedTextField(url, { url = it }, label = { Text("Supabase URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(key, { key = it }, label = { Text("Anon / publishable key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        }
+        if (needsConnection) Text("This build doesn't know your Tempus relay. On the PC run `tempus supabase setup`, then rebuild the app.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         Button(
-            enabled = !busy && email.isNotBlank() && pass.isNotBlank(), modifier = Modifier.fillMaxWidth().height(52.dp),
+            enabled = !busy && !needsConnection && email.isNotBlank() && pass.isNotBlank(), modifier = Modifier.fillMaxWidth().height(52.dp),
             onClick = {
-                s.supabaseUrl = url; s.anonKey = key; busy = true; error = null
+                busy = true; error = null
                 scope.launch {
                     try { repo.signIn(email.trim(), pass); SyncWorker.now(ctx); onDone() }
                     catch (e: Exception) { error = e.message } finally { busy = false }
