@@ -116,19 +116,28 @@ private fun ReviewSheet(onDismiss: () -> Unit, onSend: (Int, String?, List<Strin
 /** A detector noticed something (a task keeps sliding, or drift / frequent pausing). One card, never a popup. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun NudgeCard(n: app.tempus.data.RNudge, onOpenTask: (Long) -> Unit, onAnswer: (String) -> Unit) {
+fun NudgeCard(n: app.tempus.data.RNudge, onOpenTask: (Long) -> Unit, onUse: (app.tempus.data.Suggestion) -> Unit = {}, onAnswer: (String) -> Unit) {
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (n.kind == "avoidance") "💡 Noticed something" else "👣 Quick check-in", style = MaterialTheme.typography.labelLarge)
+            Text(when (n.kind) { "avoidance" -> "💡 Noticed something"; "freetime" -> "✨ Free time coming up"; else -> "👣 Quick check-in" },
+                style = MaterialTheme.typography.labelLarge)
             Text(n.message, style = MaterialTheme.typography.bodyMedium)
-            if (n.evidence.isNotBlank()) Text("Noticed: ${n.evidence}", style = MaterialTheme.typography.bodySmall,
+            if (n.kind == "freetime") n.suggestions.forEach { sg ->
+                OutlinedCard(onClick = { onUse(sg) }, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(sg.title, fontWeight = FontWeight.Medium)
+                        Text("${sg.minutes} min" + (if (sg.why.isNotBlank()) " · ${sg.why}" else ""), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            if (n.kind != "freetime" && n.evidence.isNotBlank()) Text("Noticed: ${n.evidence}", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 n.task_id?.let { id -> Button(onClick = { onAnswer("accepted"); onOpenTask(id) }) { Text("Talk it through") } }
                 TextButton(onClick = { onAnswer("not_now") }) { Text("Not now") }
-                TextButton(onClick = { onAnswer("wrong") }) { Text("That's wrong") }
-                TextButton(onClick = { onAnswer("muted") }) { Text("Don't detect this") }
+                if (n.kind != "freetime") TextButton(onClick = { onAnswer("wrong") }) { Text("That's wrong") }
+                if (n.kind != "freetime") TextButton(onClick = { onAnswer("muted") }) { Text("Don't detect this") }
             }
         }
     }

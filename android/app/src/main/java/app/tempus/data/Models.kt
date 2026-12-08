@@ -16,6 +16,7 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
     val deadline: String? = null, val goal_slug: String? = null, val why: String = "", val notes: String = "",
     val checklist: List<ChecklistItem> = emptyList(), val time_windows_text: String = "any",
     val practice: Boolean = false, val context: Map<String, String> = emptyMap(), val area: String = "other",
+    val fixed: Boolean = false, val remind_min: Int? = null, val alarm: Boolean = false, val not_before: String? = null,
 )
 
 @Serializable data class RBlock(
@@ -27,8 +28,11 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
 @Serializable data class RGoal(
     val slug: String, val title: String, val why: String = "", val kind: String = "habit",
     val p_hit_target: Double? = null, val ci_lo: Double? = null, val ci_hi: Double? = null, val n: Int = 0,
-    val area: String = "other",
+    val area: String = "other", val status: String = "active", val slot: GoalSlot? = null,
 )
+@Serializable data class GoalSlot(val start: String = "", val minutes: Int = 30, val days: List<String> = emptyList(), val days_text: String = "")
+@Serializable data class RGoalComment(val id: String, val goal_slug: String, val body: String, val source: String,
+    val change_set: ChangeSet? = null, val created_at: String = "")
 
 @Serializable data class Question(val key: String, val question: String, val choices: List<String>? = null, val default: String? = null)
 @Serializable data class OptionPreview(val title: String, val start_at: String, val end_at: String)
@@ -52,7 +56,10 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
     val id: String, val task_id: Long, val body: String, val source: String, val intent: String? = null, val created_at: String,
     val options: List<TaskOption>? = null, val change_set: ChangeSet? = null,
 )
-@Serializable data class RNudge(val id: Long, val kind: String, val task_id: Long? = null, val message: String, val evidence: String = "")
+@Serializable data class RNudge(
+    val id: Long, val kind: String, val task_id: Long? = null, val message: String, val evidence: String = "",
+    val suggestions: List<Suggestion> = emptyList(), val gap_start: String? = null, val gap_end: String? = null,
+)
 @Serializable data class RExperiment(val id: Long, val task_id: Long? = null, val label: String)
 
 /** Planning chat (mirrored from the PC). card.kind == "proposal" means: confirm to set it up. */

@@ -24,6 +24,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
@@ -98,6 +99,10 @@ private fun DraftCard(p: JsonObject, answered: Boolean, onAnswer: (Boolean, Json
     var minutes by remember { mutableStateOf(f("minutes") ?: "") }
     val steps = remember { mutableStateListOf<String>().apply { (p["steps"] as? JsonArray)?.forEach { add(it.jsonPrimitive.content) } } }
     var newStep by remember { mutableStateOf("") }
+    var startAt by remember { mutableStateOf(f("start_at")) } // "YYYY-MM-DDTHH:MM" local
+    var fixed by remember { mutableStateOf(p["fixed"]?.jsonPrimitive?.content == "true") }
+    var priority by remember { mutableStateOf(f("priority") ?: "normal") }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val area = f("area")
     val accent = areaColor(area)
     ElevatedCard(Modifier.fillMaxWidth()) {
@@ -111,7 +116,25 @@ private fun DraftCard(p: JsonObject, answered: Boolean, onAnswer: (Boolean, Json
             else OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(14.dp))
             if (f("kind") == "task" && !answered) OutlinedTextField(minutes, { minutes = it.filter(Char::isDigit) }, label = { Text("Minutes") },
                 singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.width(140.dp))
-            listOfNotNull(f("schedule_text"), f("time_windows")?.takeIf { it != "any" }, f("deadline")?.let { "by $it" })
+            if (f("kind") == "task" && !answered) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FilterChip(startAt == null, { startAt = null; fixed = false }, label = { Text("Tempus picks") })
+                    FilterChip(startAt != null, {
+                        val init = startAt?.let { java.time.LocalDateTime.parse(it) } ?: java.time.LocalDateTime.now().plusHours(1).withMinute(0)
+                        pickDateTime(ctx, init) { startAt = it.toString().take(16) }
+                    }, label = { Text(startAt?.replace("T", " ") ?: "Set a time…") })
+                }
+                if (startAt != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(fixed, { fixed = it })
+                    Text("Fixed (meeting): keep exactly this time", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("normal" to "Normal", "high" to "High", "critical" to "Must happen").forEach { (k, l) ->
+                        FilterChip(priority == k, { priority = k }, label = { Text(l) })
+                    }
+                }
+            } else if (startAt != null) Text((if (fixed) "📌 Fixed at " else "Starts ") + startAt!!.replace("T", " "), style = MaterialTheme.typography.bodySmall)
+            listOfNotNull(f("schedule_text"), f("time_windows")?.takeIf { it != "any" && startAt == null }, f("deadline")?.let { "by $it" })
                 .joinToString(" · ").takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             f("estimate_hint")?.let { Text("💡 $it", style = MaterialTheme.typography.bodySmall) }
             f("why")?.let { Text("Why: $it", style = MaterialTheme.typography.bodySmall) }
@@ -137,6 +160,9 @@ private fun DraftCard(p: JsonObject, answered: Boolean, onAnswer: (Boolean, Json
                         put("title", title.trim())
                         minutes.toIntOrNull()?.let { put("minutes", it) }
                         put("steps", JsonArray(steps.map { JsonPrimitive(it) }))
+                        put("start_at", startAt); put("fixed", fixed && startAt != null); put("priority", priority)
+                        if (startAt != null) put("time_windows", "any")
+                        if (fixed && startAt != null && p["remind_min"]?.jsonPrimitive?.intOrNull == null) put("remind_min", 10)
                     })
                 }) { Text("Create") }
                 TextButton(onClick = { onAnswer(false, null) }) { Text("Discard") }

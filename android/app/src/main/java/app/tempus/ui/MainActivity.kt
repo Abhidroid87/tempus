@@ -75,6 +75,7 @@ class MainActivity : ComponentActivity() {
 
 /** Requests that arrive from outside the app (notification, widgets) for the screens to act on. */
 object UiRequests {
+    val goal = mutableStateOf<String?>(null) // goal page open on the phone
     val pause = mutableStateOf(false)
     val quickAdd = mutableStateOf(false)
     fun take(intent: Intent) {
@@ -157,7 +158,12 @@ private fun Main(repo: Repository, openTask: MutableState<Long?>, onSignedOut: (
         tab = Tab.Chat
         act("Sent to Tempus; it will ask what it needs") { repo.chat(text) }
     }
-        val taskId = openTask.value
+        UiRequests.goal.value?.let { slug ->
+        androidx.activity.compose.BackHandler { UiRequests.goal.value = null }
+        GoalScreen(repo, snap, slug, snackbar, act, onBack = { UiRequests.goal.value = null }) { openTask.value = it; UiRequests.goal.value = null }
+        return
+    }
+    val taskId = openTask.value
     if (taskId != null) {
         androidx.activity.compose.BackHandler { openTask.value = null }
         TaskScreen(repo, snap, taskId, snackbar, act) { openTask.value = null }
@@ -244,7 +250,11 @@ private fun EmptyHint(text: String) =
 private fun Today(repo: Repository, snap: Snapshot, now: Long, act: (String, suspend () -> Unit) -> Unit, open: (Long?) -> Unit) {
     NotificationOptIn()
     snap.day?.let { YourDayCard(it, act) { r, h, t, n -> repo.reviewDay(r, h, t, n) } }
-    snap.nudge?.let { n -> NudgeCard(n, onOpenTask = { open(it) }) { a -> act("Thanks, noted") { repo.answerNudge(n.id, a) } } }
+    snap.nudge?.let { n ->
+        NudgeCard(n, onOpenTask = { open(it) }, onUse = { sg -> act("Added to your free time") { repo.useFreeTime(n, sg) } }) { a ->
+            act("Thanks, noted") { repo.answerNudge(n.id, a) }
+        }
+    }
     val cur = snap.current(now)
     if (cur == null) {
         Card(Modifier.fillMaxWidth()) {
@@ -259,7 +269,7 @@ private fun Today(repo: Repository, snap: Snapshot, now: Long, act: (String, sus
     val upcoming = snap.upcoming(now).take(8)
     SectionTitle("Coming up", if (upcoming.isEmpty()) null else "${upcoming.size} blocks")
     if (upcoming.isEmpty()) EmptyHint("No more blocks today.")
-    upcoming.forEach { b -> TimelineRow(b, snap) { open(b.task_id) } }
+    upcoming.forEach { b -> TimelineRow(b, snap) { if (b.kind == "goal" && b.goal_slug != null) UiRequests.goal.value = b.goal_slug else open(b.task_id) } }
     ActivityFeed(snap, open)
 }
 
@@ -413,7 +423,7 @@ private fun RewardCard(repo: Repository, snap: Snapshot, now: Long, act: (String
 private fun TimelineRow(b: RBlock, snap: Snapshot, onOpen: () -> Unit) {
     val color = areaColor(b.area)
     val lessons = snap.practiceFor(b)
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(RoundedCornerShape(8.dp)).clickable(enabled = b.task_id != null, onClick = onOpen),
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(RoundedCornerShape(8.dp)).clickable(enabled = b.task_id != null || b.goal_slug != null, onClick = onOpen),
         verticalAlignment = Alignment.CenterVertically) {
         Text(hm(b.start_at), Modifier.width(52.dp), style = MaterialTheme.typography.labelLarge)
         Box(Modifier.width(4.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(color))
@@ -435,6 +445,23 @@ private fun TimelineRow(b: RBlock, snap: Snapshot, onOpen: () -> Unit) {
 @Composable
 private fun Plans(repo: Repository, snap: Snapshot, act: (String, suspend () -> Unit) -> Unit, open: (Long?) -> Unit) {
     val tasks = snap.openTasks()
+    val goals = snap.goals.filter { it.kind == "habit" }
+    if (goals.isNotEmpty()) {
+        SectionTitle("Long-term goals", "${goals.size}")
+        goals.forEach { g ->
+            Card(Modifier.fillMaxWidth().clickable { UiRequests.goal.value = g.slug }, shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.surface, areaColor(g.area), 0.08f))) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(GoalColor))
+                    Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                        Text(g.title, fontWeight = FontWeight.SemiBold)
+                        EmptyHint(g.slot?.let { "${it.days_text} · ${it.start} · ${it.minutes} min" } ?: "No slot yet")
+                    }
+                    if (g.status == "paused") Text("paused", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
     SectionTitle("Your tasks", if (tasks.isEmpty()) null else "${tasks.size}")
     if (tasks.isEmpty()) EmptyHint("Nothing open. Tell Tempus in Chat what you want to do.")
     // Tiles, two per row: area colour, cover strip, progress and the next block. Tap = the task's page.

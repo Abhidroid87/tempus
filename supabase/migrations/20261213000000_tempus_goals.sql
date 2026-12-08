@@ -25,4 +25,4 @@ alter table public.tempus_mobile_outbox add constraint tempus_mobile_outbox_op_c
   'task.session', 'task.pause', 'task.complete', 'task.comment', 'task.create',
   'plan.submit', 'strategy.answer', 'strategy.confirm', 'checkin', 'journal.append',
   'block.start', 'freetime.accept', 'reward.event', 'task.option', 'chat.message', 'chat.proposal',
-  'block.extend', 'task.apply', 'nudge.answer', 'goal.comment', 'goal.apply', 'task.update'));
+  'block.extend', 'task.apply', 'nudge.answer', 'goal.comment', 'goal.apply', 'task.update', 'goal.update'));

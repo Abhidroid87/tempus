@@ -199,6 +199,13 @@ def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
         if "alarm" in p:
             t.alarm = bool(p["alarm"])
         return {"task_id": t.id, "fixed": t.fixed, "not_before": t.not_before.isoformat() if t.not_before else None}
+    if op == "goal.update":  # slot time / length / days / pause, set on the phone's goal screen
+        from tempus.services import goalchat
+
+        g = s.scalar(select(Goal).where(Goal.slug == p["goal_slug"]))
+        if g is None:
+            raise ValueError("goal not found")
+        return {"goal": g.slug, "changed": goalchat.update(s, g, {k: p[k] for k in ("start", "minutes", "days", "status") if k in p})}
     if op in ("goal.comment", "goal.apply"):  # the goal's own conversation, from the phone
         from tempus.services import goalchat
 

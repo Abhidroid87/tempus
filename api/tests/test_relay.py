@@ -216,3 +216,18 @@ def test_phone_day_review_reshapes_the_plan_and_the_day_summary_reaches_the_phon
     assert out["applied"][0]["result"]["style"] == {**out["applied"][0]["result"]["style"], "break_min": 15, "focus_cap_min": 270}
     day = relay_on.tables["tempus_sync_state"]["day"]["value"]
     assert day["reviewed_today"] and day["style"]["break_min"] == 15
+
+
+def test_phone_sets_a_fixed_time_with_a_reminder_and_moves_a_goal_slot(client, tmp_path, relay_on):
+    seed(tmp_path)
+    t = client.post("/v1/tasks", json={"title": "Dentist", "estimate_min": 30}).json()["task"]
+    at = (NOW + timedelta(hours=5)).replace(minute=0)
+    relay_on.enqueue("u-1", "task.update", {"task_id": t["id"], "not_before": at.isoformat(), "fixed": True,
+                                             "importance": 5, "remind_min": 15, "alarm": True})
+    relay_on.enqueue("u-2", "goal.update", {"goal_slug": "piano", "start": "6 am", "minutes": 40}, minute=1)
+    run_sync(relay_on)
+    row = relay_on.tables["tempus_tasks"][str(t["id"])]
+    assert row["fixed"] and row["remind_min"] == 15 and row["alarm"]
+    b = next(x for x in relay_on.tables["tempus_blocks"].values() if x["task_id"] == t["id"])
+    assert b["start_at"][:16] == at.isoformat()[:16]
+    assert relay_on.tables["tempus_goals"]["piano"]["slot"]["start"] == "06:00"

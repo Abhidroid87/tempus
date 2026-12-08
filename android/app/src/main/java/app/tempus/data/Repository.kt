@@ -11,6 +11,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -33,6 +35,7 @@ data class Snapshot(
     val chat: List<RChat> = emptyList(),
     val day: DayInfo? = null,
     val nudge: RNudge? = null,
+    val goalComments: List<RGoalComment> = emptyList(),
     val freeTime: List<RFreeTime> = emptyList(),
     val ledger: List<RReward> = emptyList(),
     val pc: PcState = PcState(),
@@ -44,6 +47,7 @@ data class Snapshot(
         ?: blocks.firstOrNull { it.kind != "routine" && it.status == "planned" && ms(it.start_at) <= now && ms(it.end_at) > now }
     /** One task's conversation with the AI, oldest first (your unsent messages included). */
     fun thread(taskId: Long): List<RComment> = comments.filter { it.task_id == taskId }.sortedBy { ms(it.created_at) }
+    fun goalThread(slug: String): List<RGoalComment> = goalComments.filter { it.goal_slug == slug }.sortedBy { ms(it.created_at) }
     fun openTasks(): List<RTask> = tasks.values.filter { it.status !in setOf("done", "dropped") && !it.practice }
         .sortedWith(compareBy({ it.tier }, { -it.importance }))
 
@@ -74,6 +78,7 @@ class Repository(private val ctx: Context) {
         val snap = snapshot.first()
         publishFocusWindows(snap)
         app.tempus.live.LiveBlock.refresh(ctx, snap)
+        app.tempus.live.Reminders.sync(ctx, snap)
         app.tempus.widgets.Widgets.updateAll(ctx)
     }
 
@@ -111,6 +116,26 @@ class Repository(private val ctx: Context) {
     suspend fun applyChanges(taskId: Long, commentId: String, rows: List<String>?, discard: Boolean) = enqueue("task.apply", buildJsonObject {
         put("task_id", taskId); put("comment_id", commentId.removePrefix("pc-").toLong()); put("discard", discard)
         rows?.let { put("rows", kotlinx.serialization.json.JsonArray(it.map { r -> kotlinx.serialization.json.JsonPrimitive(r) })) }
+    })
+    /** Your own time / priority / reminder for a task; "fixed" pins it like a meeting and the PC moves the rest. */
+    suspend fun updateTask(taskId: Long, notBefore: String?, fixed: Boolean, importance: Int, remindMin: Int?, alarm: Boolean) =
+        enqueue("task.update", buildJsonObject {
+            put("task_id", taskId); put("not_before", notBefore); put("fixed", fixed && notBefore != null)
+            put("importance", importance); put("remind_min", remindMin); put("alarm", alarm)
+        })
+    suspend fun goalComment(slug: String, body: String) = enqueue("goal.comment", buildJsonObject { put("goal_slug", slug); put("body", body) })
+    suspend fun goalApply(slug: String, commentId: String, rows: List<String>?, discard: Boolean) = enqueue("goal.apply", buildJsonObject {
+        put("goal_slug", slug); put("comment_id", commentId.removePrefix("g-").toLong()); put("discard", discard)
+        rows?.let { put("rows", kotlinx.serialization.json.JsonArray(it.map { r -> kotlinx.serialization.json.JsonPrimitive(r) })) }
+    })
+    suspend fun goalUpdate(slug: String, start: String?, minutes: Int?, days: List<String>?, status: String?) = enqueue("goal.update", buildJsonObject {
+        put("goal_slug", slug); start?.let { put("start", it) }; minutes?.let { put("minutes", it) }; status?.let { put("status", it) }
+        days?.let { put("days", kotlinx.serialization.json.JsonArray(it.map { d -> kotlinx.serialization.json.JsonPrimitive(d) })) }
+    })
+    /** Take one of a free-time nudge's ideas: it lands in that gap. */
+    suspend fun useFreeTime(n: RNudge, s: Suggestion) = enqueue("freetime.accept", buildJsonObject {
+        put("nudge_id", n.id); put("start_at", maxOf(n.gap_start ?: now(), now())); put("title", s.title); put("minutes", s.minutes)
+        put("why", s.why); s.task_id?.let { put("task_id", it) }; s.goal_slug?.let { put("goal_slug", it) }
     })
     suspend fun answerNudge(id: Long, action: String) = enqueue("nudge.answer", buildJsonObject { put("nudge_id", id); put("action", action) })
     suspend fun chat(text: String) = enqueue("chat.message", buildJsonObject { put("text", text) })
@@ -168,6 +193,7 @@ class Repository(private val ctx: Context) {
             "tempus_reward_ledger" to "select=*&order=created_at", "tempus_sync_state" to "select=*",
             "tempus_ai_activity" to "select=*&order=created_at.desc&limit=50",
             "tempus_chat" to "select=*&order=created_at",
+            "tempus_goal_comments" to "select=*&order=created_at",
         )
         for ((t, q) in tables) {
             val rows = api.select(t, q).map { o -> CacheRow(t, (o["id"] ?: o["slug"] ?: o["key"])!!.jsonPrimitive.content, o.toString()) }
@@ -201,6 +227,8 @@ class Repository(private val ctx: Context) {
         val started = mutableMapOf<Long, Long>()
         val comments = rows("tempus_comments") { json.decodeFromJsonElement<RComment>(it) }.toMutableList()
         val chat = rows("tempus_chat") { json.decodeFromJsonElement<RChat>(it) }.sortedBy { ms(it.created_at) }.toMutableList()
+        val goalComments = rows("tempus_goal_comments") { json.decodeFromJsonElement<RGoalComment>(it) }.toMutableList()
+        val goalApplied = mutableMapOf<String, String>()
         val chosen = mutableMapOf<String, String>() // comment id -> option key you tapped (not applied yet)
         val answered = mutableSetOf<String>()
         val pending = outbox.filter { it.state == "LOCAL" || it.state == "UPLOADED" }
@@ -234,6 +262,19 @@ class Repository(private val ctx: Context) {
                 "task.apply" -> applied["pc-${p["comment_id"]!!.jsonPrimitive.content}"] =
                     if (p["discard"]?.jsonPrimitive?.content == "true") "discarded" else "applied"
                 "nudge.answer" -> if (nudge?.id == p["nudge_id"]?.jsonPrimitive?.longOrNull) nudge = null
+                "freetime.accept" -> if (nudge?.id == p["nudge_id"]?.jsonPrimitive?.longOrNull) nudge = null
+                "goal.comment" -> goalComments += RGoalComment("local-${op.id}", p["goal_slug"]!!.jsonPrimitive.content,
+                    p["body"]!!.jsonPrimitive.content, "mobile", null, Instant.ofEpochMilli(op.createdAt).toString())
+                "goal.apply" -> goalApplied["g-${p["comment_id"]!!.jsonPrimitive.content}"] =
+                    if (p["discard"]?.jsonPrimitive?.content == "true") "discarded" else "applied"
+                "task.update" -> p["task_id"]?.jsonPrimitive?.longOrNull?.let { id ->
+                    tasks[id]?.let { t ->
+                        tasks[id] = t.copy(not_before = p["not_before"]?.jsonPrimitive?.contentOrNull,
+                            fixed = p["fixed"]?.jsonPrimitive?.booleanOrNull ?: t.fixed,
+                            importance = p["importance"]?.jsonPrimitive?.intOrNull ?: t.importance,
+                            remind_min = p["remind_min"]?.jsonPrimitive?.intOrNull, alarm = p["alarm"]?.jsonPrimitive?.booleanOrNull ?: t.alarm)
+                    }
+                }
                 "checkin" -> if (p["kind"]?.jsonPrimitive?.content == "review") day = day?.copy(reviewed_today = true)
                 "task.comment" -> p["task_id"]?.jsonPrimitive?.longOrNull?.let { id ->
                     comments += RComment("local-${op.id}", id, p["body"]!!.jsonPrimitive.content, "mobile", "pending",
@@ -255,6 +296,7 @@ class Repository(private val ctx: Context) {
                 applied[c.id]?.let { st -> withPick.copy(change_set = withPick.change_set?.copy(status = st)) } ?: withPick
             },
             nudge = nudge,
+            goalComments = goalComments.map { c -> goalApplied[c.id]?.let { st -> c.copy(change_set = c.change_set?.copy(status = st)) } ?: c },
             day = day,
             chat = chat.map { m -> if (m.id in answered && m.card != null) m.copy(card = m.card.copy(answered = true)) else m },
             activity = rows("tempus_ai_activity") { json.decodeFromJsonElement<RActivity>(it) }.sortedByDescending { it.created_at },

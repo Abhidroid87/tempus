@@ -86,6 +86,11 @@ fun TaskScreen(
             }
             item { TaskHeader(task, snap) }
             item {
+                TimeSettingsCard(task) { nb, fixed, imp, rm, alarm ->
+                    act(if (fixed) "Pinned; your PC moves the rest" else "Saved") { repo.updateTask(task.id, nb, fixed, imp, rm, alarm) }
+                }
+            }
+            item {
                 Text("Conversation", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(top = 8.dp))
                 if (thread.isEmpty()) Text("Tell Tempus anything about this task: what “done” means, what blocks you, " +
