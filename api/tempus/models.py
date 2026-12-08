@@ -250,6 +250,18 @@ class Profile(Base):
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
 
+class RewardEvent(Base):
+    __tablename__ = "reward_events"
+    id: Mapped[str] = mapped_column(primary_key=True)
+    kind: Mapped[str]
+    minutes: Mapped[int]
+    reason: Mapped[str] = mapped_column(default="")
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"))
+    block_id: Mapped[int | None] = mapped_column(ForeignKey("schedule_blocks.id"))
+    source: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
 class LlmCall(Base):
     __tablename__ = "llm_calls"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

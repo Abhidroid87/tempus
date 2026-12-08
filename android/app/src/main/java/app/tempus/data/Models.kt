@@ -1,0 +1,57 @@
+package app.tempus.data
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+
+// Rows of the Supabase mirror the PC pushes (see supabase/migrations). Unknown fields are ignored
+// so the PC can add columns without breaking older phone builds.
+val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
+
+@Serializable data class ChecklistItem(val id: String = "", val title: String = "", val done: Boolean = false)
+
+@Serializable data class RTask(
+    val id: Long, val title: String, val tier: Int = 2, val status: String = "pending", val importance: Int = 3,
+    val estimate_min: Int = 0, val remaining_min: Int = 0, val cognitive_demand: String = "free_time",
+    val deadline: String? = null, val goal_slug: String? = null, val why: String = "", val notes: String = "",
+    val checklist: List<ChecklistItem> = emptyList(), val time_windows_text: String = "any",
+)
+
+@Serializable data class RBlock(
+    val id: Long, val task_id: Long? = null, val title: String, val kind: String, val start_at: String,
+    val end_at: String, val status: String, val tier: Int? = null, val why: String = "",
+)
+
+@Serializable data class RGoal(
+    val slug: String, val title: String, val why: String = "", val kind: String = "habit",
+    val p_hit_target: Double? = null, val ci_lo: Double? = null, val ci_hi: Double? = null, val n: Int = 0,
+)
+
+@Serializable data class Question(val key: String, val question: String, val choices: List<String>? = null, val default: String? = null)
+@Serializable data class OptionPreview(val title: String, val start_at: String, val end_at: String)
+@Serializable data class PlanOption(
+    val key: String, val label: String, val tradeoff: String = "", val recommended: Boolean = false,
+    val preview: List<OptionPreview>? = null,
+)
+@Serializable data class RStrategy(
+    val id: Long, val title: String, val status: String,
+    val questions: List<Question>? = null, val options: List<PlanOption>? = null,
+)
+
+@Serializable data class RComment(val id: String, val task_id: Long, val body: String, val source: String, val intent: String? = null, val created_at: String)
+
+@Serializable data class Suggestion(
+    val title: String, val minutes: Int, val why: String = "", val source: String = "",
+    val task_id: Long? = null, val goal_slug: String? = null,
+)
+@Serializable data class RFreeTime(val id: String, val start_at: String, val end_at: String, val minutes: Int, val suggestions: List<Suggestion> = emptyList())
+
+@Serializable data class RReward(
+    val id: String, val kind: String, val minutes: Int, val reason: String = "", val task_id: Long? = null,
+    val block_id: Long? = null, val source: String = "pc", val created_at: String = "",
+)
+
+@Serializable data class PcState(val state: String = "offline", val last_push: String? = null, val tz: String? = null)
+@Serializable data class RSyncState(val key: String, val value: JsonElement)
+
+@Serializable data class RemoteOutbox(val id: String, val status: String, val result: JsonElement? = null)

@@ -124,6 +124,17 @@ and FastAPI serves `dist/` at `/`; there is no extra runtime container.
 - Dev: `cd web && npm run dev` (proxies `/v1` to 127.0.0.1:8000). Model default: `qwen3:8b`
   (measured: ~1.8x faster and ~0.9 GB less system RAM than qwen3.5:9b on the RTX 3050 laptop).
 
+## Android companion (`android/`, Milestone 3b)
+
+Native Kotlin + Compose, no Flutter. GPL-2.0 because `blocker/` adapts Mindful (references/Mindful).
+- Offline-first: Room `cache` (the PC mirror, JSON per row) + `outbox` (your actions). Screens render
+  mirror + not-yet-applied outbox ops (`Repository.build`). Writes go ONLY to `tempus_mobile_outbox`.
+- Rewards: `RewardRules.kt` must stay identical to `api/tempus/services/rewards.py` (unit tests on both
+  sides pin the numbers). Earn ids are `earn-block-<id>` so offline + PC records never double-count.
+- `FocusPolicy` decides blocking from cached task blocks + unlock time; `BlockerService` (accessibility)
+  enforces it. Never block the Tempus app itself.
+- Build: `cd android && ./gradlew testDebugUnitTest assembleDebug` (JDK 17, SDK 35, versions pinned).
+
 ## Repository layout
 
 ```

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tempus</string>
+    <string name="blocker_label">Tempus focus blocker</string>
+    <string name="blocker_description">Blocks distracting apps and short-video feeds during your Tempus focus blocks, and unlocks them when you spend minutes earned by finishing blocks. Nothing leaves your phone except the actions you take in Tempus.</string>
+</resources>

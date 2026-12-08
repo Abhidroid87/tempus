@@ -117,3 +117,41 @@ def test_comment_waits_for_the_model_instead_of_guessing(client, tmp_path, relay
     out = run_sync(relay_on)
     assert out["deferred"][0]["id"] == "op-9"
     assert relay_on.tables["tempus_mobile_outbox"]["op-9"]["status"] == "pending"
+
+
+def test_rewards_ledger_earns_once_per_completed_block_and_records_spends(client, tmp_path, relay_on):
+    seed(tmp_path)
+    from tempus.services.rewards import earned_minutes
+
+    assert earned_minutes(50, 60) == 12 and earned_minutes(20, 60) == 0 and earned_minutes(30, 30) == 6
+    assert earned_minutes(200, 200) == 30 and earned_minutes(10, 15) == 5
+    t = client.post("/v1/tasks", json={"title": "Deep work", "estimate_min": 60}).json()["task"]
+    blk = next(b for b in blocks(client) if b["task_id"] == t["id"])
+    # completed offline on the phone (twice delivered!) + a spend with a client id
+    for op_id in ("op-a", "op-a"):
+        relay_on.enqueue(op_id, "task.session", {"task_id": t["id"], "block_id": blk["id"], "started_at": NOW.isoformat(),
+                                                 "ended_at": (NOW + timedelta(minutes=55)).isoformat(), "planned_min": 60,
+                                                 "finished": True})
+    relay_on.enqueue("op-b", "reward.event", {"id": "spend-123", "kind": "spend", "minutes": 5, "reason": "YouTube"}, minute=1)
+    out = run_sync(relay_on)
+    assert {x["id"] for x in out["applied"]} == {"op-a", "op-b"}
+    ledger = relay_on.tables["tempus_reward_ledger"]
+    assert set(ledger) == {f"earn-block-{blk['id']}", "spend-123"}  # one earn for the block, no duplicates
+    assert ledger[f"earn-block-{blk['id']}"]["minutes"] == 12 and ledger["spend-123"]["source"] == "phone"
+    run_sync(relay_on)
+    assert len(relay_on.tables["tempus_reward_ledger"]) == 2  # stable across syncs
+
+
+def test_phone_starts_blocks_and_accepts_free_time(client, tmp_path, relay_on):
+    seed(tmp_path)
+    t = client.post("/v1/tasks", json={"title": "Write", "estimate_min": 30}).json()["task"]
+    blk = next(b for b in blocks(client) if b["task_id"] == t["id"])
+    relay_on.enqueue("op-1", "block.start", {"block_id": blk["id"], "at": NOW.isoformat()})
+    relay_on.enqueue("op-2", "freetime.accept", {"start_at": (NOW + timedelta(hours=5)).isoformat(), "title": "Read Rust book ch.3",
+                                                 "minutes": 40, "why": "Learn Rust"}, minute=1)
+    out = run_sync(relay_on)
+    assert out["applied"][0]["result"]["status"] == "active"
+    assert client.get("/v1/dashboard").json()["current"]["task_id"] == t["id"]
+    filler = next(x for x in client.get("/v1/tasks").json() if x["title"] == "Read Rust book ch.3")
+    assert filler["tier"] == 3 and filler["not_before"] >= (NOW + timedelta(hours=5)).isoformat()[:16]
+    assert "tempus_free_time" in out["pushed"]

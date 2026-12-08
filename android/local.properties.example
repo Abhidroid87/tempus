@@ -1,0 +1,5 @@
+# Copy to local.properties (git-ignored). Android Studio fills sdk.dir for you when you open this folder.
+sdk.dir=/home/abhi/Android/Sdk
+# Optional defaults for the sign-in screen (you can also type them in the app):
+tempus.supabaseUrl=https://YOUR-PROJECT-REF.supabase.co
+tempus.supabaseAnonKey=SUPABASE_ANON_KEY_FROM_TEMPUS_.env

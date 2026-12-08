@@ -23,8 +23,11 @@ from sqlalchemy.orm import Session
 from tempus import graph, llm
 from tempus import windows as tw
 from tempus.config import settings
-from tempus.models import (Anchor, Block, Checkin, Goal, PauseLog, RelayOp, SessionLog, Strategy, Task, TaskComment)
+from tempus.models import (Anchor, Block, Checkin, Goal, PauseLog, RelayOp, RewardEvent, SessionLog, Strategy, Task,
+                           TaskComment)
 from tempus.odds import goal_odds
+from tempus.services import rewards
+from tempus.services.freetime import free_time
 from tempus.services.planner import now_local, replan
 
 log = logging.getLogger(__name__)
@@ -193,6 +196,40 @@ def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
         except llm.LlmUnavailable as e:
             raise Deferred(str(e)) from e
         return {"strategy_id": st.id, "status": st.status}
+    if op == "block.start":  # phone started a block while the PC was on (or the start is still current)
+        b = s.get(Block, int(p["block_id"]))
+        at = _at(p, "at", now)
+        if b is None or b.status != "planned" or b.end_at <= now:
+            return {"ignored": "block is not startable any more"}
+        if s.scalar(select(Block).where(Block.status == "active")) is not None:
+            return {"ignored": "another block is active"}
+        length = b.end_at - b.start_at
+        b.status, b.start_at, b.end_at = "active", at, at + length
+        if b.task_id:
+            s.get(Task, b.task_id).status = "in_progress"
+        return {"block_id": b.id, "status": "active"}
+    if op == "freetime.accept":  # a free-time suggestion accepted on the phone
+        start = _at(p, "start_at", now)
+        if p.get("task_id") and (t := s.get(Task, int(p["task_id"]))) is not None:
+            t.not_before = start
+            return {"task_id": t.id, "moved": True}
+        goal = s.scalar(select(Goal).where(Goal.slug == p["goal_slug"])) if p.get("goal_slug") else None
+        minutes = max(10, int(p.get("minutes", 30)))
+        t = Task(title=str(p["title"])[:200], tier=3, importance=3, estimate_min=minutes, remaining_min=minutes,
+                 min_block_min=min(25, minutes), not_before=start, why=p.get("why", ""), source="ai",
+                 goal_id=goal.id if goal else None)
+        s.add(t)
+        s.flush()
+        return {"task_id": t.id}
+    if op == "reward.event":  # spends (earns are derived from completed blocks on the PC)
+        if p.get("kind") not in ("earn", "spend") or int(p.get("minutes", 0)) <= 0:
+            raise ValueError("bad reward event")
+        rid = str(p.get("id") or f"{p['kind']}-{op_id}")
+        if s.get(RewardEvent, rid) is None:
+            s.add(RewardEvent(id=rid, kind=p["kind"], minutes=int(p["minutes"]), reason=p.get("reason", ""),
+                              task_id=p.get("task_id"), block_id=p.get("block_id"), source="phone",
+                              created_at=_at(p, "at", now)))
+        return {"id": rid}
     if op == "checkin":
         s.add(Checkin(day=date.fromisoformat(p.get("day") or now.date().isoformat()), kind="checkin",
                       energy=p.get("energy"), rating=p.get("rating"), note=p.get("note", ""), source="mobile"))
@@ -250,18 +287,21 @@ def mirror_rows(s: Session, now: datetime) -> dict[str, list[dict]]:
                                        "options": st.options, "updated_at": now.isoformat()} for st in strategies],
         "tempus_comments": [{"id": f"pc-{c.id}", "task_id": c.task_id, "body": c.body, "source": c.source,
                              "intent": c.intent, "created_at": c.created_at.isoformat()} for c in comments],
+        "tempus_free_time": [{"id": g["start_at"], **g, "updated_at": now.isoformat()} for g in free_time(s)],
+        "tempus_reward_ledger": rewards.ledger(s),
     }
 
 
 KEYS = {"tempus_tasks": "id", "tempus_blocks": "id", "tempus_goals": "slug", "tempus_pending_strategies": "id",
-        "tempus_comments": "id"}
+        "tempus_comments": "id", "tempus_free_time": "id", "tempus_reward_ledger": "id"}
+HISTORY = {"tempus_comments", "tempus_reward_ledger"}  # append-only on the phone side
 
 
 def push(s: Session, rest: Rest, now: datetime, pc_state: str) -> dict:
     rows = mirror_rows(s, now)
     for table, data in rows.items():
         rest.upsert(table, data, KEYS[table])
-        if table != "tempus_comments":  # comments are history; everything else mirrors current state
+        if table not in HISTORY:  # history tables only grow; everything else mirrors current state
             rest.delete_except(table, KEYS[table], [r[KEYS[table]] for r in data])
     rest.upsert("tempus_sync_state", [{"key": "pc", "value": {
         "state": pc_state, "last_push": now.isoformat(), "tz": settings().tz}, "updated_at": now.isoformat()}], "key")

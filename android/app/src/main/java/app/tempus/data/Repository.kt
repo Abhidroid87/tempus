@@ -1,0 +1,195 @@
+package app.tempus.data
+
+import android.content.Context
+import android.os.Build
+import app.tempus.rewards.RewardRules
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.util.UUID
+
+/** What the screens render: the PC's mirror with your not-yet-applied actions layered on top. */
+data class Snapshot(
+    val tasks: Map<Long, RTask> = emptyMap(),
+    val blocks: List<RBlock> = emptyList(),
+    val goals: List<RGoal> = emptyList(),
+    val strategies: List<RStrategy> = emptyList(),
+    val comments: List<RComment> = emptyList(),
+    val freeTime: List<RFreeTime> = emptyList(),
+    val ledger: List<RReward> = emptyList(),
+    val pc: PcState = PcState(),
+    val pendingOps: Int = 0,
+    val startedAt: Map<Long, Long> = emptyMap(),
+) {
+    val balance: Int get() = ledger.sumOf { if (it.kind == "earn") it.minutes else -it.minutes }
+    fun current(now: Long): RBlock? = blocks.firstOrNull { it.status == "active" }
+        ?: blocks.firstOrNull { it.kind != "routine" && it.status == "planned" && ms(it.start_at) <= now && ms(it.end_at) > now }
+    fun upcoming(now: Long): List<RBlock> = blocks.filter { it.kind != "routine" && it.status == "planned" && ms(it.start_at) > now }
+}
+
+fun ms(iso: String): Long = OffsetDateTime.parse(iso).toInstant().toEpochMilli()
+
+class Repository(private val ctx: Context) {
+    val settings = Settings(ctx)
+    private val dao = TempusDb.get(ctx).dao()
+    private val api = Supabase(settings)
+    private val device = "${Build.MANUFACTURER} ${Build.MODEL}".take(60)
+
+    val snapshot: Flow<Snapshot> = combine(dao.cacheFlow(), dao.outboxFlow()) { cache, outbox -> build(cache, outbox) }
+
+    // ---------------------------------------------------------------- actions (queued, offline-safe)
+    suspend fun start(b: RBlock) = enqueue("block.start", buildJsonObject { put("block_id", b.id); put("at", now()) })
+
+    suspend fun pause(b: RBlock, reason: String, resumeMode: String, note: String, startedAt: Long?) {
+        val done = startedAt?.let { ((System.currentTimeMillis() - it) / 60000).toInt() } ?: 0
+        enqueue("task.pause", buildJsonObject {
+            put("task_id", b.task_id); put("block_id", b.id); put("at", now()); put("minutes_done", done)
+            put("reason", reason); put("resume_mode", resumeMode); put("note", note)
+        })
+    }
+
+    suspend fun complete(b: RBlock, difficulty: String, finished: Boolean, startedAt: Long?) {
+        val started = startedAt ?: ms(b.start_at)
+        val planned = ((ms(b.end_at) - ms(b.start_at)) / 60000).toInt()
+        enqueue("task.session", buildJsonObject {
+            put("task_id", b.task_id); put("block_id", b.id); put("started_at", Instant.ofEpochMilli(started).toString())
+            put("ended_at", now()); put("planned_min", planned); put("difficulty", difficulty); put("finished", finished)
+        })
+    }
+
+    suspend fun addTask(title: String, minutes: Int, notes: String) =
+        enqueue("task.create", buildJsonObject { put("title", title); put("estimate_min", minutes); put("notes", notes) })
+    suspend fun comment(taskId: Long, body: String) = enqueue("task.comment", buildJsonObject { put("task_id", taskId); put("body", body) })
+    suspend fun submitPlan(text: String) = enqueue("plan.submit", buildJsonObject { put("text", text); put("title", text.take(60)) })
+    suspend fun answer(strategyId: Long, answers: Map<String, String>) = enqueue("strategy.answer", buildJsonObject {
+        put("strategy_id", strategyId); put("answers", buildJsonObject { answers.forEach { (k, v) -> put(k, v) } })
+    })
+    suspend fun confirm(strategyId: Long, option: String?) = enqueue("strategy.confirm", buildJsonObject {
+        put("strategy_id", strategyId); if (option == null) put("reject", true) else put("option", option)
+    })
+    suspend fun acceptFreeTime(gap: RFreeTime, s: Suggestion) = enqueue("freetime.accept", buildJsonObject {
+        put("start_at", gap.start_at); put("title", s.title); put("minutes", minOf(s.minutes, gap.minutes)); put("why", s.why)
+        s.task_id?.let { put("task_id", it) }; s.goal_slug?.let { put("goal_slug", it) }
+    })
+
+    /** Spend earned minutes: distractions unlock now (offline), the spend syncs to the PC later. */
+    suspend fun spend(minutes: Int, reason: String) {
+        enqueue("reward.event", buildJsonObject {
+            put("id", "spend-${UUID.randomUUID()}"); put("kind", "spend"); put("minutes", minutes); put("reason", reason); put("at", now())
+        })
+        val base = maxOf(System.currentTimeMillis(), settings.unlockUntil)
+        settings.unlockUntil = base + minutes * 60_000L
+    }
+
+    private suspend fun enqueue(op: String, payload: JsonObject) = withContext(Dispatchers.IO) {
+        dao.enqueue(OutboxOp(UUID.randomUUID().toString(), op, payload.toString(), System.currentTimeMillis()))
+    }
+
+    // ---------------------------------------------------------------- sync
+    suspend fun signIn(email: String, password: String) = withContext(Dispatchers.IO) { api.signIn(email, password) }
+
+    /** Upload queued actions, learn what the PC did with earlier ones, then refresh the mirror. */
+    suspend fun sync() = withContext(Dispatchers.IO) {
+        api.ensureSession()
+        for (op in dao.toUpload()) {
+            api.enqueue(op.id, op.op, json.parseToJsonElement(op.payload), device)
+            dao.mark(op.id, "UPLOADED", null)
+        }
+        val waiting = dao.awaitingPc().map { it.id }
+        if (waiting.isNotEmpty()) {
+            api.select("tempus_mobile_outbox", "select=id,status,result&id=in.(${waiting.joinToString(",")})").forEach { row ->
+                val r = json.decodeFromJsonElement<RemoteOutbox>(row)
+                if (r.status != "pending") dao.mark(r.id, r.status.uppercase(), r.result?.toString())
+            }
+        }
+        val day = 24 * 3600_000L
+        val from = Instant.ofEpochMilli(System.currentTimeMillis() - day).toString()
+        val tables = mapOf(
+            "tempus_tasks" to "select=*", "tempus_blocks" to "select=*&start_at=gte.$from&order=start_at",
+            "tempus_goals" to "select=*", "tempus_pending_strategies" to "select=*",
+            "tempus_comments" to "select=*&order=created_at.desc&limit=200", "tempus_free_time" to "select=*&order=start_at",
+            "tempus_reward_ledger" to "select=*&order=created_at", "tempus_sync_state" to "select=*",
+        )
+        for ((t, q) in tables) {
+            val rows = api.select(t, q).map { o -> CacheRow(t, (o["id"] ?: o["slug"] ?: o["key"])!!.jsonPrimitive.content, o.toString()) }
+            dao.replaceTable(t, rows)
+        }
+        dao.prune(System.currentTimeMillis() - 7 * day)
+        settings.lastSync = System.currentTimeMillis()
+    }
+
+    /** Refresh what the blocker service enforces from the latest snapshot. */
+    fun publishFocusWindows(snap: Snapshot) {
+        settings.focusWindows = snap.blocks.filter { it.kind == "task" && it.status in setOf("planned", "active") }
+            .map { "${if (it.status == "active") minOf(ms(it.start_at), System.currentTimeMillis()) else ms(it.start_at)}|${ms(it.end_at)}|${it.title}" }
+            .toSet()
+    }
+
+    // ---------------------------------------------------------------- snapshot = mirror + pending overlay
+    private fun build(cache: List<CacheRow>, outbox: List<OutboxOp>): Snapshot {
+        fun <T> rows(t: String, f: (JsonObject) -> T) = cache.filter { it.tbl == t }.mapNotNull {
+            runCatching { f(json.parseToJsonElement(it.json).jsonObject) }.getOrNull()
+        }
+        val tasks = rows("tempus_tasks") { json.decodeFromJsonElement<RTask>(it) }.associateBy { it.id }.toMutableMap()
+        val blocks = rows("tempus_blocks") { json.decodeFromJsonElement<RBlock>(it) }.toMutableList()
+        val ledger = rows("tempus_reward_ledger") { json.decodeFromJsonElement<RReward>(it) }.associateBy { it.id }.toMutableMap()
+        val pc = rows("tempus_sync_state") { json.decodeFromJsonElement<RSyncState>(it) }.firstOrNull { it.key == "pc" }
+            ?.let { runCatching { json.decodeFromJsonElement<PcState>(it.value) }.getOrNull() } ?: PcState()
+        val started = mutableMapOf<Long, Long>()
+        val pending = outbox.filter { it.state == "LOCAL" || it.state == "UPLOADED" }
+        for (op in pending) { // show your actions immediately, before the PC has applied them
+            val p = json.parseToJsonElement(op.payload).jsonObject
+            val blockId = p["block_id"]?.jsonPrimitive?.longOrNull
+            fun setBlock(status: String) { blocks.replaceAll { if (it.id == blockId) it.copy(status = status) else it } }
+            when (op.op) {
+                "block.start" -> { setBlock("active"); blockId?.let { started[it] = op.createdAt } }
+                "task.pause" -> setBlock("paused")
+                "task.session" -> {
+                    setBlock("done")
+                    val b = blocks.firstOrNull { it.id == blockId }
+                    val planned = p["planned_min"]?.jsonPrimitive?.int ?: 0
+                    val actual = ((ms(p["ended_at"]!!.jsonPrimitive.content) - ms(p["started_at"]!!.jsonPrimitive.content)) / 60000).toInt()
+                    val earn = RewardRules.earned(actual, planned)
+                    if (b != null && earn > 0) ledger.putIfAbsent(RewardRules.earnId(b.id),
+                        RReward(RewardRules.earnId(b.id), "earn", earn, "Completed a scheduled block", b.task_id, b.id, "phone"))
+                    if (p["finished"]?.jsonPrimitive?.content == "true") p["task_id"]?.jsonPrimitive?.longOrNull?.let { id ->
+                        tasks[id]?.let { tasks[id] = it.copy(status = "done", remaining_min = 0) }
+                    }
+                }
+                "reward.event" -> {
+                    val id = p["id"]!!.jsonPrimitive.content
+                    ledger.putIfAbsent(id, RReward(id, p["kind"]!!.jsonPrimitive.content, p["minutes"]?.jsonPrimitive?.intOrNull ?: 0,
+                        p["reason"]?.jsonPrimitive?.content ?: "", source = "phone"))
+                }
+            }
+        }
+        return Snapshot(
+            tasks = tasks, blocks = blocks.sortedBy { it.start_at },
+            goals = rows("tempus_goals") { json.decodeFromJsonElement<RGoal>(it) },
+            strategies = rows("tempus_pending_strategies") { json.decodeFromJsonElement<RStrategy>(it) }.sortedBy { it.id },
+            comments = rows("tempus_comments") { json.decodeFromJsonElement<RComment>(it) },
+            freeTime = rows("tempus_free_time") { json.decodeFromJsonElement<RFreeTime>(it) }.filter { ms(it.end_at) > System.currentTimeMillis() },
+            ledger = ledger.values.sortedBy { it.created_at }, pc = pc, pendingOps = pending.size, startedAt = started,
+        )
+    }
+
+    private fun now() = Instant.now().toString()
+
+    companion object {
+        @Volatile private var instance: Repository? = null
+        fun get(ctx: Context) = instance ?: synchronized(this) { instance ?: Repository(ctx.applicationContext).also { instance = it } }
+    }
+}
