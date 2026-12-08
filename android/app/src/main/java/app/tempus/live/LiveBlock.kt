@@ -23,9 +23,10 @@ import app.tempus.ui.MainActivity
  * The running block as an ongoing notification: a countdown to the block's end, progress through it,
  * the next unfinished subtask, and Done / Pause / +10 min right in the shade.
  *
- * This is the Android 13-15 form and also what Android 16 shows today. The Android 16 Live Update
- * (status-bar chip, coloured segments per subtask, milestone points via Notification.ProgressStyle)
- * needs compileSdk/targetSdk 36 and is added once that SDK is installed (see android/README.md).
+ * Android 16+: a Live Update (promoted ongoing notification): status-bar countdown chip and a
+ * Notification.ProgressStyle bar with one coloured segment per subtask and a milestone point at
+ * each subtask boundary. Android 13-15 (or when the user turns Live Updates off): the classic
+ * ongoing notification with a countdown and a plain progress bar. Same actions on both.
  * Alarms at block boundaries re-draw it, so it appears and disappears even when the app is closed.
  */
 object LiveBlock {
@@ -87,8 +88,52 @@ object LiveBlock {
             if (b.status == "active") n.addAction(0, "Pause", LiveReceiver.pending(ctx, LiveReceiver.PAUSE, b.id))
             n.addAction(0, "+10 min", LiveReceiver.pending(ctx, LiveReceiver.EXTEND, b.id))
         }
-        try { nm.notify(ID, n.build()) } catch (_: SecurityException) { /* permission revoked meanwhile */ }
+        val built = if (Build.VERSION.SDK_INT >= 36) liveUpdate(ctx, b, task, start, end, total, done, text, open) else n.build()
+        try { nm.notify(ID, built) } catch (_: SecurityException) { /* permission revoked meanwhile */ }
     }
+
+    /** Android 16 Live Update: segments = subtasks in the area colour, points = subtask boundaries. */
+    @androidx.annotation.RequiresApi(36)
+    private fun liveUpdate(
+        ctx: Context, b: RBlock, task: app.tempus.data.RTask?, start: Long, end: Long, total: Int, done: Int,
+        text: String, open: PendingIntent,
+    ): android.app.Notification {
+        val c = Areas.color(task?.area ?: b.area)
+        val argb = android.graphics.Color.argb(255, (c.red * 255).toInt(), (c.green * 255).toInt(), (c.blue * 255).toInt())
+        val faded = android.graphics.Color.argb(110, (c.red * 255).toInt(), (c.green * 255).toInt(), (c.blue * 255).toInt())
+        val steps = task?.checklist.orEmpty()
+        val style = android.app.Notification.ProgressStyle().setStyledByProgress(true).setProgress(done)
+        if (steps.size >= 2) {
+            val each = total / steps.size
+            steps.forEachIndexed { i, st ->
+                val len = if (i == steps.lastIndex) total - each * (steps.size - 1) else each
+                style.addProgressSegment(android.app.Notification.ProgressStyle.Segment(len.coerceAtLeast(1)).setColor(if (st.done) argb else faded))
+                if (i < steps.lastIndex) style.addProgressPoint(android.app.Notification.ProgressStyle.Point(each * (i + 1)).setColor(argb))
+            }
+        } else style.addProgressSegment(android.app.Notification.ProgressStyle.Segment(total).setColor(argb))
+        val bld = android.app.Notification.Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_tempus)
+            .setContentTitle(b.title).setContentText(text)
+            .setOngoing(true).setOnlyAlertOnce(true)
+            .setCategory(android.app.Notification.CATEGORY_PROGRESS)
+            .setVisibility(android.app.Notification.VISIBILITY_PUBLIC)
+            .setWhen(end).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true) // the chip counts down
+            .setStyle(style).setContentIntent(open)
+            .addExtras(android.os.Bundle().apply { putBoolean("android.requestPromotedOngoing", true) })
+        fun act(label: String, action: String) =
+            android.app.Notification.Action.Builder(null as android.graphics.drawable.Icon?, label, LiveReceiver.pending(ctx, action, b.id)).build()
+        if (b.task_id != null) {
+            if (b.status == "planned") bld.addAction(act("Start", LiveReceiver.START))
+            bld.addAction(act("Done", LiveReceiver.DONE))
+            if (b.status == "active") bld.addAction(act("Pause", LiveReceiver.PAUSE))
+            bld.addAction(act("+10 min", LiveReceiver.EXTEND))
+        }
+        return bld.build()
+    }
+
+    /** Whether Android 16 will show it as a Live Update (the user can turn this off per app). */
+    fun liveUpdatesOn(ctx: Context): Boolean = Build.VERSION.SDK_INT >= 36 &&
+        ctx.getSystemService(NotificationManager::class.java).canPostPromotedNotifications()
 
     /** Wake at the next block boundary (start of the next block, or end of this one) to re-draw. */
     private fun scheduleNext(ctx: Context, snap: Snapshot, now: Long) {

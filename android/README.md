@@ -25,9 +25,11 @@ distribute it, ship the source.
 - **Live notification:** while a block runs, the notification bar shows a countdown, progress, the next
   subtask and **Done / Pause / +10 min**. Tempus asks for the notification permission once (Android 13+).
   Alarms at block boundaries make it appear and disappear even when the app is closed.
-- **Android 16 Live Updates** (status-bar chip, coloured subtask segments with `Notification.ProgressStyle`)
-  need `compileSdk`/`targetSdk` 36. That means Android Studio downloading *Android SDK Platform 36*
-  (about 60 MB) on first sync. Not done yet, on purpose: the current build targets 35 and works on 13–16.
+- **Android 16 Live Updates:** on Android 16 the running block is a Live Update: a countdown chip in
+  the status bar and a progress bar split into one coloured segment per subtask, with a point at each
+  boundary. Android 13–15 (or if you turn Live Updates off for Tempus) get the classic ongoing
+  notification with the same buttons. The app compiles against SDK 36: the first sync in Android Studio
+  downloads *Android SDK Platform 36* (about 60 MB) if you don't have it.
 - **Widgets** (long-press the home screen → Widgets → Tempus): **Now** (block, minutes left, Done),
   **Today** (colour strip of the day) and **Earned** (balance + Quick add, which goes to the planning chat).
 

@@ -157,10 +157,11 @@ Native Kotlin + Compose, no Flutter. GPL-2.0 because `blocker/` adapts Mindful (
   enforces it. Never block the Tempus app itself.
 - Life areas (`tempus/areas.py`, `areas.ts`, `Areas.kt`): one hue per area; covers are generated from title +
   area (same algorithm idea on PC and phone). Tasks/goals get an area from you, the model, or `areas.guess()`.
-- `live/LiveBlock.kt`: ongoing notification for the running block (13-16). The Android 16 ProgressStyle
-  Live Update waits for the owner's OK to move compileSdk/targetSdk to 36. `widgets/` = Glance widgets.
+- `live/LiveBlock.kt`: Android 16 Live Update (ProgressStyle segments per subtask, promoted ongoing) with
+  the classic ongoing notification as the 13-15 fallback. compile/targetSdk 36 (AGP 8.7 + suppress flag).
+  `widgets/` = Glance widgets.
   `Repository.refreshSurfaces()` redraws blocker windows, notification and widgets after every change.
-- Build: `cd android && ./gradlew testDebugUnitTest assembleDebug` (JDK 17, SDK 35, versions pinned).
+- Build: `cd android && ./gradlew testDebugUnitTest assembleDebug` (JDK 17, SDK 36, versions pinned).
 
 ## Repository layout
 
