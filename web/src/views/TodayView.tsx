@@ -20,10 +20,10 @@ interface Props {
   day: string; dash: Dashboard; tasks: Record<number, Task>; anchorGoal: Record<number, string>;
   ghost: Ghost[] | null; version: number;
   onChanged: () => void; onEdit: (id: number) => void; onFocus: () => void; clearGhost: () => void; onFill: () => void;
-  onReview: () => void;
+  onReview: () => void; onChat?: (prefill: string) => void;
 }
 
-export function TodayView({ day, dash, tasks, anchorGoal, ghost, version, onChanged, onEdit, onFocus, clearGhost, onFill, onReview }: Props) {
+export function TodayView({ day, dash, tasks, anchorGoal, ghost, version, onChanged, onEdit, onFocus, clearGhost, onFill, onReview, onChat }: Props) {
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [activity, setActivity] = useState<ActivityDay | null>(null);
   const [usage, setUsage] = useState<DailyAnalytics | null>(null);
@@ -69,7 +69,7 @@ export function TodayView({ day, dash, tasks, anchorGoal, ghost, version, onChan
         </div>
       </header>
       {isToday && <YourDay blocks={blocks} version={version} onReview={onReview} onChanged={onChanged} />}
-      {isToday && <NudgeCard version={version} onChanged={onChanged} />}
+      {isToday && <NudgeCard version={version} onChanged={onChanged} onChat={onChat} />}
 
       {usage && (
         <div className="flex h-16 items-end gap-1.5" aria-label="Last 7 days">

@@ -6,6 +6,7 @@ import { Badge, Button, Card, ErrorText, Input, Textarea, TierBadge, cn } from "
 import { TaskOptions } from "../components/TaskOptions";
 import { ChangeSetCard } from "../components/ChangeSetCard";
 import { MicButton } from "../components/MicButton";
+import { MoveCard } from "../components/MoveCard";
 import { PriorityPicker, ReminderPicker, WhenPicker } from "../components/TimeControls";
 import { AreaPicker } from "../components/AreaPicker";
 import { Burst } from "../components/Burst";
@@ -70,6 +71,7 @@ export function TaskPage({ taskId, onEdit, onChanged, onBack }: {
           )}
           {t.evidence.length > 0 && <div className="flex flex-wrap gap-1 pt-1">{t.evidence.map((e) => <Badge key={e}>{e}</Badge>)}</div>}
         </Card>
+        {t.status !== "done" && <MoveCard taskId={t.id} onMoved={() => { void load(); onChanged(); }} />}
         <Knows t={t} onSave={(context) => patch({ context })} />
         <TaskChat t={t} onReply={(r) => setT(r.task)} onChanged={() => { void load(); onChanged(); }} />
       </aside>

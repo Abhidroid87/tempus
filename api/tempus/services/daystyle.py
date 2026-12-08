@@ -128,6 +128,7 @@ def day_plan(s: Session, day: date | None = None) -> dict:
                                                         "tags": last.tags} if last else None,
         "recap": {"done_min": done_min, "blocks_done": sum(1 for x in blocks if x.status == "done"),
                   "blocks_planned": len(blocks), "earned_min": earned},
+        "repeat_offer": repeat_offer(s, day) if (now.hour >= 17 and day == now.date()) else [],
         "reviewed_today": reviewed, "review_due": not reviewed and (now.hour >= 18 or not any(x.end_at > now for x in blocks)),
     }
 
@@ -200,3 +201,41 @@ def update_style(s: Session, values: dict) -> PlanStyle:
                                             "changes": changes}][-60:]
     s.flush()
     return st
+
+
+def repeat_offer(s: Session, day: date | None = None) -> list[dict]:
+    """"Same again tomorrow?": what you chose and finished today (your free-time picks and your own
+    one-off tasks), at the same times tomorrow. Only an offer; nothing is created until you say yes."""
+    from tempus.models import SessionLog
+
+    now = now_local()
+    day = day or now.date()
+    a, b = _day_bounds(day, now.tzinfo)
+    seen, out = set(), []
+    for x in s.scalars(select(SessionLog).where(SessionLog.ended_at >= a, SessionLog.ended_at < b).order_by(SessionLog.started_at)):
+        t = s.get(Task, x.task_id)
+        if t is None or t.id in seen or t.practice or t.strategy_id or t.fixed:
+            continue  # plan steps and meetings aren't routines
+        seen.add(t.id)
+        start = x.started_at.astimezone(now.tzinfo) + timedelta(days=1)
+        out.append({"title": t.title, "minutes": max(15, int(x.actual_min or t.estimate_min)), "area": t.area,
+                    "start_at": start.isoformat(), "label": f"{start:%H:%M} {t.title}"})
+    return out[:8]
+
+
+def repeat(s: Session, items: list[dict]) -> list[int]:
+    """Create tomorrow's copies you kept (flexible Tier 3, starting at the same time)."""
+    from tempus.services.taskchat import log
+
+    ids = []
+    for it in items:
+        start = datetime.fromisoformat(it["start_at"])
+        m = max(10, int(it.get("minutes") or 30))
+        t = Task(title=str(it["title"])[:200], tier=3, importance=3, estimate_min=m, remaining_min=m, min_block_min=min(25, m),
+                 not_before=start, area=it.get("area") or "other", source="ai", why="Same as yesterday (you chose to repeat it)")
+        s.add(t)
+        s.flush()
+        ids.append(t.id)
+    if items:
+        log(s, "planned", f"Repeating {len(items)} thing(s) from today tomorrow: " + ", ".join(i["title"] for i in items[:4]))
+    return ids

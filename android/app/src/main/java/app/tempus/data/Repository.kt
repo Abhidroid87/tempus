@@ -137,6 +137,11 @@ class Repository(private val ctx: Context) {
         put("nudge_id", n.id); put("start_at", maxOf(n.gap_start ?: now(), now())); put("title", s.title); put("minutes", s.minutes)
         put("why", s.why); s.task_id?.let { put("task_id", it) }; s.goal_slug?.let { put("goal_slug", it) }
     })
+    /** "Same again tomorrow": copy what you kept from today's offer. */
+    suspend fun repeatDay(items: List<RepeatItem>) = enqueue("checkin", buildJsonObject {
+        put("kind", "repeat")
+        put("items", kotlinx.serialization.json.JsonArray(items.map { json.encodeToJsonElement(RepeatItem.serializer(), it) }))
+    })
     suspend fun answerNudge(id: Long, action: String) = enqueue("nudge.answer", buildJsonObject { put("nudge_id", id); put("action", action) })
     suspend fun chat(text: String) = enqueue("chat.message", buildJsonObject { put("text", text) })
     suspend fun answerProposal(messageId: String, accept: Boolean, edited: JsonObject? = null) = enqueue("chat.proposal", buildJsonObject {
@@ -275,7 +280,10 @@ class Repository(private val ctx: Context) {
                             remind_min = p["remind_min"]?.jsonPrimitive?.intOrNull, alarm = p["alarm"]?.jsonPrimitive?.booleanOrNull ?: t.alarm)
                     }
                 }
-                "checkin" -> if (p["kind"]?.jsonPrimitive?.content == "review") day = day?.copy(reviewed_today = true)
+                "checkin" -> when (p["kind"]?.jsonPrimitive?.content) {
+                    "review" -> day = day?.copy(reviewed_today = true)
+                    "repeat" -> day = day?.copy(repeat_offer = emptyList())
+                }
                 "task.comment" -> p["task_id"]?.jsonPrimitive?.longOrNull?.let { id ->
                     comments += RComment("local-${op.id}", id, p["body"]!!.jsonPrimitive.content, "mobile", "pending",
                         Instant.ofEpochMilli(op.createdAt).toString())

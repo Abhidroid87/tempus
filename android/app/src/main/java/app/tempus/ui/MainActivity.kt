@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity() {
 /** Requests that arrive from outside the app (notification, widgets) for the screens to act on. */
 object UiRequests {
     val goal = mutableStateOf<String?>(null) // goal page open on the phone
+    val chat = mutableStateOf<String?>(null) // open the Chat tab with this text ready to send
     val pause = mutableStateOf(false)
     val quickAdd = mutableStateOf(false)
     fun take(intent: Intent) {
@@ -145,6 +146,7 @@ private fun Main(repo: Repository, openTask: MutableState<Long?>, onSignedOut: (
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(15_000) } }
+    LaunchedEffect(UiRequests.chat.value) { if (UiRequests.chat.value != null) tab = Tab.Chat }
     LaunchedEffect(snap) { repo.refreshSurfaces() } // blocker, live notification and widgets follow every change
     // Every action is queued locally first, so it works offline; the snackbar says where it stands.
     val act: (String, suspend () -> Unit) -> Unit = { msg, block ->
@@ -249,9 +251,14 @@ private fun EmptyHint(text: String) =
 @Composable
 private fun Today(repo: Repository, snap: Snapshot, now: Long, act: (String, suspend () -> Unit) -> Unit, open: (Long?) -> Unit) {
     NotificationOptIn()
-    snap.day?.let { YourDayCard(it, act) { r, h, t, n -> repo.reviewDay(r, h, t, n) } }
+    snap.day?.let { YourDayCard(it, act, repeat = { items -> repo.repeatDay(items) }) { r, h, t, n -> repo.reviewDay(r, h, t, n) } }
     snap.nudge?.let { n ->
-        NudgeCard(n, onOpenTask = { open(it) }, onUse = { sg -> act("Added to your free time") { repo.useFreeTime(n, sg) } }) { a ->
+        NudgeCard(n, onOpenTask = { open(it) }, onUse = { sg -> act("Added to your free time") { repo.useFreeTime(n, sg) } },
+            onChat = {
+                val until = n.gap_end?.let { " until " + java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(java.time.ZoneId.systemDefault()).format(java.time.Instant.ofEpochMilli(ms(it))) } ?: ""
+                act("Let's plan it in Chat") { repo.answerNudge(n.id, "accepted") }
+                UiRequests.chat.value = "I'm free$until. Help me plan how to use this time well."
+            }) { a ->
             act("Thanks, noted") { repo.answerNudge(n.id, a) }
         }
     }

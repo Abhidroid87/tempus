@@ -1,4 +1,6 @@
 import { Cover } from "../components/Cover";
+import { MoneyChat } from "../components/MoneyChat";
+import { openGoalPage } from "../lib/router";
 import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type uPlot from "uplot";
@@ -49,7 +51,7 @@ export function GoalsFinanceView({ goals, version, onChanged }: { goals: GoalSum
 
       <section className="grid gap-4 lg:grid-cols-2">
         {goals.filter((g) => g.kind === "habit").map((g) => (
-          <Card key={g.slug} className="overflow-hidden">
+          <Card key={g.slug} className="overflow-hidden" interactive onClick={() => openGoalPage(g.slug)}>
             <Cover title={g.title} area={g.area} className="-mx-4 -mt-4 mb-3 h-24 rounded-none" />
             <div className="flex items-baseline justify-between">
               <h3>{g.title}</h3>
@@ -59,6 +61,15 @@ export function GoalsFinanceView({ goals, version, onChanged }: { goals: GoalSum
             <OddsTrend t={trend.find((x) => x.slug === g.slug)} />
           </Card>
         ))}
+      </section>
+
+      <section className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_420px]">
+        <div className="space-y-2">
+          <h3 className="text-lg">Your money, in a conversation</h3>
+          <p className="text-sm text-muted">Say what's happening (eating out a lot, a bill coming, something you want to buy). Tempus asks what it
+            needs, shows what a change does to your savings goals, and logs things only when you press Apply.</p>
+        </div>
+        <MoneyChat onChanged={onChanged} />
       </section>
 
       <section className="space-y-3">

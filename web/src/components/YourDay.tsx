@@ -10,6 +10,7 @@ export interface DayPlan {
   date: string; focus_min: number; blocks: number; tasks: string[]; overloaded: boolean; summary: string;
   since_review: string[]; reviewed_today: boolean; review_due: boolean;
   experiment?: { id: number; task_id: number | null; label: string } | null;
+  repeat_offer?: { title: string; minutes: number; area: string; start_at: string; label: string }[];
   last_review: { day: string; rating: number; tags: string[] } | null;
   style: { break_min: number; max_block_min: number; focus_cap_min: number };
 }
@@ -88,6 +89,7 @@ export function YourDay({ blocks, version, onReview, onChanged }: { blocks: Bloc
         </div>
       )}
 
+      {(plan.repeat_offer?.length ?? 0) > 0 && <RepeatOffer items={plan.repeat_offer!} onDone={() => { onChanged(); void api<DayPlan>("/day/plan").then(setPlan); }} />}
       {edit && <StyleEditor plan={plan} onSaved={(p) => { setPlan(p); setEdit(false); onChanged(); }} />}
     </section>
   );
@@ -109,6 +111,36 @@ function StyleEditor({ plan, onSaved }: { plan: DayPlan; onSaved: (p: DayPlan) =
       {field("max_block_min", "Longest block", 25, 120)}
       {field("focus_cap_min", "Daily focus target", 60, 600)}
       <Button variant="primary" onClick={() => api("/day/style", { method: "PUT", json: v }).then(() => api<DayPlan>("/day/plan").then(onSaved))}>Save</Button>
+    </div>
+  );
+}
+
+// Evening follow-up: keep what worked today for tomorrow, one tick each.
+function RepeatOffer({ items, onDone }: { items: NonNullable<DayPlan["repeat_offer"]>; onDone: () => void }) {
+  const [keep, setKeep] = useState<number[]>(items.map((_, i) => i));
+  const [done, setDone] = useState(false);
+  if (done) return <p className="mt-4 text-xs text-muted">Added to tomorrow ✓</p>;
+  return (
+    <div className="rise mt-5 space-y-2 rounded-xl bg-paper/80 p-3">
+      <p className="text-sm font-medium">Same again tomorrow?</p>
+      <p className="text-xs text-muted">You finished these today. Keep the ones you want at the same time tomorrow.</p>
+      <div className="flex flex-wrap gap-2">
+        {items.map((it, i) => (
+          <label key={i} className={cn("flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs",
+            keep.includes(i) ? "border-accent bg-accent/10 text-accent" : "border-line text-muted")}>
+            <input type="checkbox" className="sr-only" checked={keep.includes(i)}
+              onChange={(e) => setKeep((k) => (e.target.checked ? [...k, i] : k.filter((x) => x !== i)))} />
+            {it.label}
+          </label>
+        ))}
+      </div>
+      <div className="flex gap-2">
+        <Button size="sm" variant="primary" disabled={keep.length === 0}
+          onClick={() => api("/day/repeat", { json: { items: items.filter((_, i) => keep.includes(i)) } }).then(() => { setDone(true); onDone(); })}>
+          Yes, repeat {keep.length}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setDone(true)}>Not tomorrow</Button>
+      </div>
     </div>
   );
 }

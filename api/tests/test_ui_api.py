@@ -696,3 +696,29 @@ def test_money_talk_asks_then_logs_and_advises_with_odds(client, tmp_path, fake_
     assert summ["by_category"]["food_out"] == 3000 and summ["by_necessity"]["waste"] == 3000
     assert any(g["title"] == "Model tokens" for g in client.get("/v1/finance/goals").json())
     assert [m["role"] for m in client.get("/v1/finance/chat").json()] == ["user", "assistant", "user", "assistant"]
+
+
+def test_evening_offers_to_repeat_today_and_free_time_ideas_say_why(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    from tempus.services import planner
+
+    t = client.post("/v1/tasks", json={"title": "Evening run", "estimate_min": 30}).json()["task"]
+    b = next(x for x in client.get("/v1/schedule").json() if x["task_id"] == t["id"])
+    client.post(f"/v1/blocks/{b['id']}/start")
+    client.post(f"/v1/blocks/{b['id']}/complete", json={"difficulty": "easy", "task_finished": True})
+    evening = NOW.replace(hour=19)
+    planner.clock = lambda: evening
+    try:
+        offer = client.get("/v1/day/plan").json()["repeat_offer"]
+        assert [o["title"] for o in offer] == ["Evening run"] and offer[0]["start_at"].startswith((NOW + timedelta(days=1)).date().isoformat())
+        made = client.post("/v1/day/repeat", json={"items": offer}).json()["created"]
+        nt = client.get(f"/v1/tasks/{made[0]}/detail").json()
+        assert nt["title"] == "Evening run" and nt["not_before"].startswith((NOW + timedelta(days=1)).date().isoformat())
+    finally:
+        planner.clock = lambda: NOW
+    fake_llm["profile_summary"] = {"identity": "x", "current_focus": [], "aspirations": [{"title": "Learn Spanish", "why": "travel"}],
+                                   "work_style": "mixed", "preferred_block_min": 50, "peak_hours": "", "low_hours": "", "pitfalls": [],
+                                   "availability": [{"days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "start": "09:00", "end": "12:00"}]}
+    client.put("/v1/profile", json={"answers": {"doing": "dev"}})
+    ideas = client.get("/v1/suggestions/free-time").json()[0]["suggestions"]
+    assert any(i["why"] == "you said you want to learn Spanish (travel)" for i in ideas)

@@ -31,7 +31,8 @@ private fun hours(m: Int) = if (m >= 60) "${m / 60}h${if (m % 60 > 0) " ${m % 60
 /** Today as Tempus planned it, shaped by your last review; in the evening it asks how the day felt. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun YourDayCard(day: DayInfo, act: (String, suspend () -> Unit) -> Unit, review: suspend (Int, String?, List<String>, String) -> Unit) {
+fun YourDayCard(day: DayInfo, act: (String, suspend () -> Unit) -> Unit, repeat: suspend (List<app.tempus.data.RepeatItem>) -> Unit = {},
+                review: suspend (Int, String?, List<String>, String) -> Unit) {
     var sheet by remember { mutableStateOf(false) }
     val accent = MaterialTheme.colorScheme.primary
     val fill by animateFloatAsState((day.focus_min.toFloat() / day.style.focus_cap_min).coerceIn(0f, 1f), tween(900), label = "focus")
@@ -64,6 +65,17 @@ fun YourDayCard(day: DayInfo, act: (String, suspend () -> Unit) -> Unit, review:
                 border = androidx.compose.foundation.BorderStroke(1.dp, GoalColor.copy(alpha = 0.5f))) {
                 Text("🧪 ${e.label}", Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall)
             }
+        }
+        if (day.repeat_offer.isNotEmpty()) {
+            val keep = remember(day.repeat_offer) { mutableStateListOf<Int>().apply { addAll(day.repeat_offer.indices) } }
+            Text("Same again tomorrow?", style = MaterialTheme.typography.titleSmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                day.repeat_offer.forEachIndexed { i, it -> FilterChip(i in keep, { if (i in keep) keep.remove(i) else keep.add(i) }, label = { Text(it.label) }) }
+            }
+            Button(enabled = keep.isNotEmpty(), onClick = {
+                val items = day.repeat_offer.filterIndexed { i, _ -> i in keep }
+                act("Added to tomorrow") { repeat(items) }
+            }) { Text("Yes, repeat ${keep.size}") }
         }
         if (day.reviewed_today) Text("Reviewed. Tomorrow is shaped by it.", style = MaterialTheme.typography.labelMedium)
         else if (day.review_due) Button(onClick = { sheet = true }, Modifier.fillMaxWidth()) { Text("How did today go?") }
@@ -116,7 +128,8 @@ private fun ReviewSheet(onDismiss: () -> Unit, onSend: (Int, String?, List<Strin
 /** A detector noticed something (a task keeps sliding, or drift / frequent pausing). One card, never a popup. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun NudgeCard(n: app.tempus.data.RNudge, onOpenTask: (Long) -> Unit, onUse: (app.tempus.data.Suggestion) -> Unit = {}, onAnswer: (String) -> Unit) {
+fun NudgeCard(n: app.tempus.data.RNudge, onOpenTask: (Long) -> Unit, onUse: (app.tempus.data.Suggestion) -> Unit = {},
+              onChat: () -> Unit = {}, onAnswer: (String) -> Unit) {
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -134,6 +147,7 @@ fun NudgeCard(n: app.tempus.data.RNudge, onOpenTask: (Long) -> Unit, onUse: (app
             if (n.kind != "freetime" && n.evidence.isNotBlank()) Text("Noticed: ${n.evidence}", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (n.kind == "freetime") Button(onClick = onChat) { Text("Let's plan it together") }
                 n.task_id?.let { id -> Button(onClick = { onAnswer("accepted"); onOpenTask(id) }) { Text("Talk it through") } }
                 TextButton(onClick = { onAnswer("not_now") }) { Text("Not now") }
                 if (n.kind != "freetime") TextButton(onClick = { onAnswer("wrong") }) { Text("That's wrong") }

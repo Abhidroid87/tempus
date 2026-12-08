@@ -230,6 +230,24 @@ def day_plan(day: date | None = None, s: Session = Depends(get_session)):
     return out
 
 
+class RepeatIn(BaseModel):
+    items: list[dict]
+
+
+@router.post("/day/repeat")
+def day_repeat(body: RepeatIn, s: Session = Depends(get_session)):
+    """"Same again tomorrow": copy what you kept from today's offer to tomorrow."""
+    from tempus.routers.common import project_after_plan
+    from tempus.services import daystyle
+    from tempus.services.planner import replan
+
+    ids = daystyle.repeat(s, body.items)
+    replan(s, trigger="manual", reason="repeat today tomorrow")
+    s.commit()
+    project_after_plan(s)
+    return {"created": ids}
+
+
 class StyleIn(BaseModel):
     break_min: int | None = Field(None, ge=0, le=30)
     max_block_min: int | None = Field(None, ge=25, le=120)

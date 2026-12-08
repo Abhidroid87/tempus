@@ -5,11 +5,14 @@ import { openTaskPage } from "../lib/router";
 import { Button } from "./ui";
 
 interface Idea { title: string; minutes: number; why?: string; source?: string }
-interface Nudge { id: number; kind: "avoidance" | "drift" | "freetime"; task_id: number | null; message: string; evidence: string; suggestions?: Idea[] }
+interface Nudge {
+  id: number; kind: "avoidance" | "drift" | "freetime"; task_id: number | null; message: string; evidence: string; suggestions?: Idea[];
+  gap_start?: string | null; gap_end?: string | null;
+}
 
 // The two detectors (avoidance, mid-block drift / frequent pausing) speak here, at most once every 45
 // minutes. A tinted card, never a modal; every nudge can be waved off or corrected.
-export function NudgeCard({ version, onChanged }: { version: number; onChanged: () => void }) {
+export function NudgeCard({ version, onChanged, onChat }: { version: number; onChanged: () => void; onChat?: (prefill: string) => void }) {
   const [n, setN] = useState<Nudge | null>(null);
   useEffect(() => { api<{ nudge: Nudge | null }>("/nudges/current").then((r) => setN(r.nudge)).catch(() => undefined); }, [version]);
   if (!n) return null;
@@ -37,6 +40,12 @@ export function NudgeCard({ version, onChanged }: { version: number; onChanged: 
         )}
         <div className="flex flex-wrap gap-2">
           {n.kind === "avoidance" && n.task_id && <Button size="sm" variant="primary" onClick={shrink}><Scissors size={13} /> 10-min starter step</Button>}
+          {n.kind === "freetime" && onChat && (
+            <Button size="sm" variant="soft" onClick={() => {
+              void answer("accepted");
+              onChat(`I'm free${n.gap_end ? ` until ${new Date(n.gap_end).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}. Help me plan how to use this time well.`);
+            }}><MessageCircle size={13} /> Let's plan it together</Button>
+          )}
           {n.task_id && <Button size="sm" variant="soft" onClick={() => { void answer("accepted"); openTaskPage(n.task_id!); }}><MessageCircle size={13} /> Talk it through</Button>}
           <Button size="sm" variant="ghost" onClick={() => answer("not_now")}>Not now</Button>
           {n.kind !== "freetime" && <Button size="sm" variant="ghost" onClick={() => answer("wrong")}>That's wrong</Button>}

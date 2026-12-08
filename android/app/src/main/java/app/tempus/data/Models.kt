@@ -84,7 +84,9 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
     val date: String = "", val focus_min: Int = 0, val blocks: Int = 0, val summary: String = "", val overloaded: Boolean = false,
     val since_review: List<String> = emptyList(), val reviewed_today: Boolean = false, val review_due: Boolean = false,
     val style: DayStyle = DayStyle(), val recap: DayRecap? = null, val experiment: RExperiment? = null,
+    val repeat_offer: List<RepeatItem> = emptyList(),
 )
+@Serializable data class RepeatItem(val title: String, val minutes: Int = 30, val area: String = "other", val start_at: String, val label: String = "")
 @Serializable data class DayRecap(val done_min: Int = 0, val blocks_done: Int = 0, val blocks_planned: Int = 0, val earned_min: Int = 0)
 
 @Serializable data class PcState(val state: String = "offline", val last_push: String? = null, val tz: String? = null)

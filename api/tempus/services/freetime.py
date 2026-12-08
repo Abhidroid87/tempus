@@ -51,17 +51,23 @@ def suggestions(s: Session, minutes: int) -> list[dict]:
                                                 GoalJournal.next_ideas != "").order_by(GoalJournal.entry_date.desc()).limit(1))
         if j:
             step = j.next_ideas.strip().splitlines()[0].lstrip("-• ").strip()[:120]
-            out.append({"title": f"{g.title}: {step}", "minutes": min(minutes, 45), "why": f"The next step you wrote in your journal. {g.why}".strip(),
-                        "source": "journal", "goal_slug": g.slug})
+            out.append({"title": f"{g.title}: {step}", "minutes": min(minutes, 45),
+                        "why": f"the next step you wrote for “{g.title}”", "source": "journal", "goal_slug": g.slug})
     for t in s.scalars(select(Task).where(Task.status == "pending", Task.remaining_min > 0)
                        .order_by(Task.tier, Task.importance.desc()).limit(3)):
-        out.append({"title": t.title, "minutes": min(minutes, t.remaining_min), "why": t.why or "Waiting in your backlog with no slot yet.",
-                    "source": "backlog", "task_id": t.id})
+        from tempus.models import Strategy
+
+        plan = s.get(Strategy, t.strategy_id) if t.strategy_id else None
+        goal = s.get(Goal, t.goal_id) if t.goal_id else None
+        why = (f"the next step of your plan “{plan.title}”" if plan else f"moves “{goal.title}” forward" if goal
+               else (t.why or "it's waiting in your backlog with no slot yet"))
+        out.append({"title": t.title, "minutes": min(minutes, t.remaining_min), "why": why, "source": "backlog", "task_id": t.id})
     prof = s.get(Profile, 1)
     titles = {t.lower() for t in s.scalars(select(Task.title).where(Task.status.not_in(("done", "dropped"))))}
     for a in (prof.summary.get("aspirations", []) if prof and prof.summary else []):
         if not any(a["title"].lower() in t for t in titles):
-            out.append({"title": f"Work on: {a['title']}", "minutes": min(minutes, 60), "why": a.get("why", ""), "source": "profile"})
+            out.append({"title": f"Work on: {a['title']}", "minutes": min(minutes, 60), "source": "profile",
+                        "why": f"you said you want to {a['title'][0].lower() + a['title'][1:]}" + (f" ({a['why']})" if a.get("why") else "")})
     return out[:4]
 
 

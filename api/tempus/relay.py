@@ -314,6 +314,10 @@ def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
 
         replan(s, trigger="relay", reason="day review from phone")
         return out
+    if op == "checkin" and p.get("kind") == "repeat":  # "same again tomorrow" from the phone
+        from tempus.services import daystyle
+
+        return {"created": daystyle.repeat(s, list(p.get("items") or []))}
     if op == "checkin":
         s.add(Checkin(day=date.fromisoformat(p.get("day") or now.date().isoformat()), kind="checkin",
                       energy=p.get("energy"), rating=p.get("rating"), note=p.get("note", ""), source="mobile"))

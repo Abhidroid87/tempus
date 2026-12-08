@@ -15,7 +15,8 @@ export function ChangeSetCard({ taskId, applyPath, commentId, cs, area, onApplie
   const [busy, setBusy] = useState(false);
   const send = (discard: boolean) => {
     setBusy(true);
-    api(applyPath ?? `/tasks/${taskId}/chat/apply`, { json: { comment_id: commentId, rows: picked, discard } })
+    const idKey = applyPath === "/finance/chat/apply" ? "message_id" : "comment_id";
+    api(applyPath ?? `/tasks/${taskId}/chat/apply`, { json: { [idKey]: commentId, rows: picked, discard } })
       .then(() => { setStatus(discard ? "discarded" : "applied"); onApplied(); }).finally(() => setBusy(false));
   };
   const c = areaColor(area);

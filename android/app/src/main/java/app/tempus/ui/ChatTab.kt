@@ -35,7 +35,8 @@ import kotlinx.serialization.json.put
  */
 @Composable
 fun ChatTab(repo: Repository, snap: Snapshot, act: (String, suspend () -> Unit) -> Unit) {
-    var text by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf(UiRequests.chat.value ?: "") }
+    LaunchedEffect(Unit) { UiRequests.chat.value = null }
     val list = rememberLazyListState()
     val msgs = snap.chat
     LaunchedEffect(msgs.size) { if (msgs.isNotEmpty()) list.animateScrollToItem(msgs.size - 1) }
