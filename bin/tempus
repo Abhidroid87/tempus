@@ -501,6 +501,13 @@ sb() {
 # bin/sbjson.py unwraps both (the result shape varies between commands and releases).
 sb_json() { sb "$@" --output-format json 2>/dev/null; }
 sbj() { python3 "$ROOT/bin/sbjson.py" "$@"; }
+# Prompt for a key without echoing it; reject masked/garbled pastes (bullets, spaces, non-ASCII).
+read_key() {
+  local k; read -rsp "$1: " k </dev/tty; echo >&2
+  k="${k//[$'\t\r\n ']}"
+  sbj usable "$k" || { warn "That doesn't look like a real key (masked or contains odd characters)."; return 1; }
+  printf '%s' "$k"
+}
 
 supabase_setup() {
   load_env
@@ -556,7 +563,12 @@ supabase_setup() {
   # 4. Keys: prefer the new secret/publishable keys, fall back to legacy service_role/anon.
   local keys; keys=$(sb_json projects api-keys --project-ref "$ref" | sbj keys) || die "Could not read API keys"
   local service anon; service=$(sed -n 1p <<<"$keys"); anon=$(sed -n 2p <<<"$keys")
-  [[ -n "$service" ]] || die "Could not read the service key (Dashboard -> Settings -> API keys)"
+  if [[ -z "$service" ]]; then
+    # Only a masked secret key was available (and no legacy service_role key): ask for the real one.
+    warn "Supabase only showed a masked secret key. Open Dashboard -> Project Settings -> API Keys,"
+    warn "press Reveal on the secret key, copy it, and paste it here (input hidden)."
+    service=$(read_key "Secret key") || die "No usable service key"
+  fi
   set_env SUPABASE_URL "https://$ref.supabase.co"
   set_env SUPABASE_SERVICE_KEY "$service"
   set_env SUPABASE_ANON_KEY "$anon"
@@ -573,12 +585,27 @@ supabase_setup() {
   say "Phone access later: create your phone login under Authentication -> Users, then: tempus supabase owner you@example.com"
 }
 
+# Replace the relay's service key by hand (e.g. setup stored a masked one). Keeps everything else.
+supabase_key() {
+  load_env
+  [[ -n "${SUPABASE_URL:-}" ]] || die "Relay not set up yet: run tempus supabase setup"
+  say "Dashboard -> Project Settings -> API Keys -> Secret keys -> Reveal -> copy (or the legacy service_role key)."
+  local k; k=$(read_key "Secret key") || die "Key not changed"
+  set_env SUPABASE_SERVICE_KEY "$k"
+  say "Service key updated in .env (value not shown)"
+  if running tempus-api; then
+    dc up -d --wait --force-recreate tempus-api >/dev/null   # containers read .env only when created
+    cmd_sync
+  fi
+}
+
 cmd_supabase() {
   case "${1:-setup}" in
     setup) supabase_setup ;;
     owner) load_env; [[ -n "${2:-}" ]] || die "usage: tempus supabase owner EMAIL"; dc exec -T tempus-api python -m tempus.relay owner "$2" ;;
     status) load_env; [[ -n "${SUPABASE_URL:-}" ]] && say "relay: $SUPABASE_URL (project ${SUPABASE_PROJECT_REF:-?})" || say "relay: not configured (tempus supabase setup)" ;;
-    *) die "usage: tempus supabase setup|owner EMAIL|status" ;;
+    key) supabase_key ;;
+    *) die "usage: tempus supabase setup|owner EMAIL|status|key" ;;
   esac
 }
 
@@ -586,10 +613,21 @@ cmd_sync() {
   load_env
   [[ -n "${SUPABASE_URL:-}" ]] || { say "Supabase relay not configured; skipping (tempus supabase setup)"; return 0; }
   running tempus-api || die "Tempus is not running. Run: tempus up"
-  curl -sf -X POST -H "X-Tempus-Key: $TEMPUS_API_KEY" \
-    "http://127.0.0.1:${TEMPUS_API_PORT:-8000}/v1/relay/sync?pc_state=${1:-online}" |
-    python3 -c 'import json,sys; r=json.load(sys.stdin); print("relay:", {k: (len(v) if isinstance(v, list) else v) for k, v in r.items() if k != "plan"})' ||
-    warn "relay sync failed (tempus logs tempus-api)"
+  local body
+  body=$(curl -s -X POST -H "X-Tempus-Key: $TEMPUS_API_KEY" -w '\n%{http_code}' \
+    "http://127.0.0.1:${TEMPUS_API_PORT:-8000}/v1/relay/sync?pc_state=${1:-online}") || { warn "relay sync: API not reachable"; return 0; }
+  # Never crash `up`/`down` on a sync problem: show the server's reason instead of a JSON traceback.
+  python3 -c '
+import json, sys
+raw, _, code = sys.argv[1].rpartition("\n")
+try:
+    r = json.loads(raw)
+except ValueError:
+    sys.exit(f"relay sync failed (HTTP {code}): {raw[:300] or \"empty reply\"}")
+if code != "200":
+    sys.exit(f"relay sync failed (HTTP {code}): {r.get(\"detail\", r)}")
+print("relay:", {k: (len(v) if isinstance(v, list) else v) for k, v in r.items() if k != "plan"})
+' "$body" || warn "see: tempus logs tempus-api"
 }
 
 cmd_ui() {

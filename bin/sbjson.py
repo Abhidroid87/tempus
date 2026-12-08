@@ -8,6 +8,7 @@ shape differs per command and has moved between releases (bare list, {"projects"
 the first list of records that carries the fields we need.
 
 usage: sbjson.py projects | org | ref | healthy REF | keys      (CLI JSON on stdin)
+       sbjson.py usable KEY                                   (exit 0 if KEY is a real, unmasked key)
 """
 from __future__ import annotations
 
@@ -54,12 +55,19 @@ def records(doc: object, *any_of: str) -> list[dict]:
     return []
 
 
+def usable(key: str) -> bool:
+    """A real key is plain printable ASCII with no masking characters."""
+    return bool(key) and key.isascii() and key.isprintable() and "*" not in key and " " not in key
+
+
 def ref_of(p: dict) -> str:
     return str(p.get("ref") or p.get("project_ref") or p.get("id") or "")
 
 
 def main() -> None:
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "usable":
+        sys.exit(0 if len(sys.argv) > 2 and usable(sys.argv[2]) else 1)
     doc = load()
     if cmd == "projects":
         for p in records(doc, "ref", "id"):
@@ -82,7 +90,9 @@ def main() -> None:
         service, anon = [], []
         for k in records(doc, "api_key", "name"):
             kind, name, key = str(k.get("type") or "").lower(), str(k.get("name") or "").lower(), k.get("api_key") or ""
-            if not key:
+            # Secret keys come back MASKED from the CLI/management API ("sb_secret_abcde••••"):
+            # a masked value is useless as a credential, so skip it and fall back to the legacy key.
+            if not usable(key):
                 continue
             if kind == "secret" or name == "service_role":
                 service.append((kind == "secret", key))  # prefer the new sb_secret_ key

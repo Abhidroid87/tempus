@@ -59,6 +59,15 @@ def test_disabled_without_keys(client):
     assert client.post("/v1/relay/sync").json()["enabled"] is False
 
 
+def test_masked_service_key_gives_a_clear_error_not_a_crash(client, monkeypatch):
+    from tempus.config import settings
+
+    monkeypatch.setattr(settings(), "supabase_url", "https://example.supabase.co")
+    monkeypatch.setattr(settings(), "supabase_service_key", "sb_secret_abcde" + "\u2022" * 26)  # CLI's masked preview
+    r = client.post("/v1/relay/sync")
+    assert r.status_code == 502 and "tempus supabase key" in r.json()["detail"]
+
+
 def test_push_mirrors_plan_and_marks_pc_state(client, tmp_path, relay_on):
     seed(tmp_path)
     t = client.post("/v1/tasks", json={"title": "Write report", "estimate_min": 60, "time_windows": "Mon-Fri 9-17"}).json()

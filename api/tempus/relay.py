@@ -51,6 +51,10 @@ class Rest:
     def __init__(self) -> None:
         cfg = settings()
         key = cfg.supabase_service_key
+        if not (key.isascii() and key.isprintable()):
+            # e.g. a masked "sb_secret_abcde••••" copied from the CLI/dashboard preview
+            raise RelayError("SUPABASE_SERVICE_KEY is masked or garbled (non-ASCII characters). "
+                             "Fix it with: tempus supabase key")
         headers = {"apikey": key, "Content-Type": "application/json"}
         if key.startswith("eyJ"):  # legacy service_role JWT; new sb_secret_ keys go in apikey only
             headers["Authorization"] = f"Bearer {key}"
@@ -367,9 +371,12 @@ def make_owner(email: str) -> str:
 if __name__ == "__main__":  # python -m tempus.relay sync|owner EMAIL
     from tempus.db import SessionLocal
 
-    if sys.argv[1:2] == ["owner"]:
-        print(f"owner set: {make_owner(sys.argv[2])}")
-    else:
-        with SessionLocal() as session:
-            out = sync(session, pc_state=sys.argv[2] if len(sys.argv) > 2 else "online")
-            print({k: (len(v) if isinstance(v, list) else v) for k, v in out.items() if k != "plan"})
+    try:
+        if sys.argv[1:2] == ["owner"]:
+            print(f"owner set: {make_owner(sys.argv[2])}")
+        else:
+            with SessionLocal() as session:
+                out = sync(session, pc_state=sys.argv[2] if len(sys.argv) > 2 else "online")
+                print({k: (len(v) if isinstance(v, list) else v) for k, v in out.items() if k != "plan"})
+    except RelayError as e:
+        sys.exit(f"relay: {e}")
