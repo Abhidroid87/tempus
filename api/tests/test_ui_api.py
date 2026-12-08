@@ -377,3 +377,40 @@ def test_stuck_on_a_task_gets_asked_why_then_concrete_options_that_apply_on_tap(
     ai = [c for c in out["task"]["comments"] if c["source"] == "ai"][-1]
     assert [o.get("chosen") for o in ai["options"]] == [True, False]
     assert client.post(f"/v1/tasks/{t['id']}/chat/option", json={"comment_id": r["comment_id"], "key": "zz"}).status_code == 409
+
+
+def test_day_plan_explains_itself_and_reviews_reshape_tomorrow(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    for title in ("Write report", "Read paper"):
+        client.post("/v1/tasks", json={"title": title, "estimate_min": 120})
+    plan = client.get("/v1/day/plan").json()
+    assert plan["focus_min"] > 0 and "breaks between them" in plan["summary"] and plan["style"]["break_min"] == 10
+    blocks = sorted((b for b in client.get("/v1/schedule").json() if b["task_id"]), key=lambda b: b["start_at"])
+    assert all(b2["start_at"] >= b1["end_at"] for b1, b2 in zip(blocks, blocks[1:]))  # no overlap; gaps from style
+
+    fake_llm["day_review"] = {"tags": ["few_breaks"], "about_me": "I think better after a short walk.",
+                              "reply": "A stressful day with too few pauses; let's give you more air tomorrow."}
+    fake_llm["nightly_subtasks"] = {"subtasks": [], "plateau": False, "plateau_note": ""}
+    r = client.post("/v1/review/shutdown", json={"rating": 2, "energy": 2, "helpful": "somewhat",
+                                                 "tags": ["stressed"], "note": "felt rushed, barely any breaks"}).json()
+    learned = r["learned"]
+    assert set(learned["tags"]) == {"stressed", "few_breaks"}
+    assert learned["style"]["break_min"] == 20 and learned["style"]["focus_cap_min"] == 270
+    assert any("breaks between blocks 10 → 20" in c for c in learned["changes"])
+    assert learned["saved_about_you"] == "I think better after a short walk."
+    acts = client.get("/v1/ai/activity").json()
+    assert any(a["summary"].startswith("Adjusted your days") for a in acts)
+    assert any("Saved to your profile" in a["summary"] for a in acts)
+    assert client.get("/v1/ai/memory").json()["profile"]["in_your_words"] == ["I think better after a short walk."]
+
+    blocks = sorted((b for b in client.get("/v1/schedule").json() if b["task_id"]), key=lambda b: b["start_at"])
+    from datetime import datetime as dt
+    gaps = [(dt.fromisoformat(b2["start_at"]) - dt.fromisoformat(b1["end_at"])).total_seconds() / 60
+            for b1, b2 in zip(blocks, blocks[1:]) if b1["start_at"][:10] == b2["start_at"][:10]]
+    assert all(g >= 20 for g in gaps)  # the next replan honours the new breaks
+
+    tomorrow = client.get("/v1/day/plan", params={"day": (NOW + timedelta(days=1)).date().isoformat()}).json()
+    assert tomorrow["since_review"] and tomorrow["last_review"]["rating"] == 2
+
+    s = client.put("/v1/day/style", json={"focus_cap_min": 240}).json()
+    assert s["focus_cap_min"] == 240 and s["history"][-1]["because"] == "you changed it"

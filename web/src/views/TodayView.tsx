@@ -1,3 +1,4 @@
+import { YourDay } from "../components/YourDay";
 import { CalendarPlus, Coffee } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { ActivityDay, Block, DailyAnalytics, Dashboard, Ghost, Task } from "../api";
@@ -18,9 +19,10 @@ interface Props {
   day: string; dash: Dashboard; tasks: Record<number, Task>; anchorGoal: Record<number, string>;
   ghost: Ghost[] | null; version: number;
   onChanged: () => void; onEdit: (id: number) => void; onFocus: () => void; clearGhost: () => void; onFill: () => void;
+  onReview: () => void;
 }
 
-export function TodayView({ day, dash, tasks, anchorGoal, ghost, version, onChanged, onEdit, onFocus, clearGhost, onFill }: Props) {
+export function TodayView({ day, dash, tasks, anchorGoal, ghost, version, onChanged, onEdit, onFocus, clearGhost, onFill, onReview }: Props) {
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [activity, setActivity] = useState<ActivityDay | null>(null);
   const [usage, setUsage] = useState<DailyAnalytics | null>(null);
@@ -65,6 +67,7 @@ export function TodayView({ day, dash, tasks, anchorGoal, ghost, version, onChan
           <PeriodNav day={day} onDay={(d) => go("today", d)} />
         </div>
       </header>
+      {isToday && <YourDay blocks={blocks} version={version} onReview={onReview} onChanged={onChanged} />}
 
       {usage && (
         <div className="flex h-16 items-end gap-1.5" aria-label="Last 7 days">

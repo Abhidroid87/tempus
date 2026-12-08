@@ -123,6 +123,12 @@ guided end-of-day review (`/v1/review/shutdown` runs the nightly review early).
   removed from the UI (the Obsidian projection stays).
 - **Phone planning chat**: relay ops `chat.message` / `chat.proposal` run the same `chat.handle` on the PC;
   `tempus_chat` mirrors the last 40 messages.
+- **Your day** (`services/daystyle.py`, `plan_style` table): `/v1/day/plan` describes today's plan in words;
+  the end-of-day review (`/v1/review/shutdown`, phone op `checkin` with kind=review) takes rating, "did the
+  plan help", tags and your words, and nudges three bounded knobs: `break_min` (a CP-SAT gap between task
+  blocks, never next to routines), `max_block_min` (caps block size) and `focus_cap_min` (day-fill budget +
+  overload warning). Every change is logged with its reason in `plan_style.history` and `ai_activity`.
+- **`tempus reset`**: backs up DB, vault and anchors.yaml, then empties everything (and the Supabase mirror).
 - **Profile interview is adaptive** (`/v1/profile/interview`): the model picks each next question from the
   transcript; `/v1/profile/reset` forgets everything. Fixed `QUESTIONS` are only the offline fallback.
 
@@ -215,7 +221,7 @@ API docs: http://127.0.0.1:8765/docs. Every `/v1` route needs the `X-Tempus-Key`
 ## Known gaps / next steps
 
 - Idempotency keys on writes, and API versioning beyond `/v1`: needed before Android (Phase 2).
-- Lenient mode is modelled as smaller blocks plus spreading tasks across days. Explicit recovery breaks
-  (`lenient_break_min`) are not yet in the CP-SAT model.
+- Lenient mode is modelled as smaller blocks plus spreading tasks across days. Recovery breaks between task
+  blocks are now in the CP-SAT model (`SolveInput.break_min`, from `plan_style`).
 - Evidence-based coaching (similar past sessions through pgvector) is not exposed yet. The data is already
   collected in `session_logs`, `pause_logs` and the embeddings.

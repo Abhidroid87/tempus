@@ -128,3 +128,15 @@ def test_time_window_too_small_for_tier1_reports_conflict():
     t = TaskSpec(1, tier=1, remaining_min=120, max_block_min=120, deadline=at(22), windows=((at(18), at(19)),))
     out = solve(base_input([t]))
     assert out.status == "conflict"
+
+
+def test_break_gap_spaces_task_blocks_but_not_routines():
+    tasks = [TaskSpec(i, tier=2, remaining_min=60, max_block_min=60) for i in range(1, 4)]
+    res = solve(base_input(tasks, break_min=15))
+    ordered = sorted((c for c in res.chunks if c.task_id), key=lambda c: c.start)
+    assert len(ordered) == 3
+    assert all((b.start - a.end) >= timedelta(minutes=15) for a, b in zip(ordered, ordered[1:]))
+    # a block may still end right at lunch (lunch is already a break)
+    tight = solve(base_input([TaskSpec(9, tier=2, remaining_min=240, max_block_min=60)], break_min=15,
+                             fixed=[FixedBlock("lunch", at(10), at(11)), FixedBlock("sleep", at(23), at(7, day=1))]))
+    assert any(c.end == at(10) for c in tight.chunks)

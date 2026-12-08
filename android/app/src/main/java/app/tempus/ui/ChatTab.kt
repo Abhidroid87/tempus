@@ -20,7 +20,7 @@ import app.tempus.data.Snapshot
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * Plan by talking: "I want to learn piano", "renew my passport this week". Your messages queue on the
+ * Plan by talking: "I want to learn Spanish", "renew my passport this week". Your messages queue on the
  * phone; when your PC is on, its model answers one question at a time and proposes something you
  * confirm here. Task-specific talk lives on each task's page.
  */
@@ -38,7 +38,7 @@ fun ChatTab(repo: Repository, snap: Snapshot, act: (String, suspend () -> Unit) 
                     Text("Plan with Tempus", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Text("Tell it what you want to do. It asks what it needs, one question at a time, and sets it up after you confirm. " +
                         "Answers arrive when your PC is on.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    listOf("I want to learn piano", "Add a slot for gym on weekday mornings", "Plan my portfolio site by Friday").forEach {
+                    listOf("I want to learn Spanish", "Add a slot for gym on weekday mornings", "Plan my portfolio site by Friday").forEach {
                         SuggestionChip(onClick = { text = it }, label = { Text(it) })
                     }
                 }

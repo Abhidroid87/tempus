@@ -159,6 +159,7 @@ def test_planning_on_a_free_day_proposes_filling_the_rest_from_profile_and_backl
         "peak_hours": "09:00-12:00", "low_hours": "after 16:00", "pitfalls": ["phone", "YouTube"],
         "availability": [{"days": ["mon", "tue", "wed", "thu", "fri"], "start": "09:00", "end": "17:00"}]}
     client.put("/v1/profile", json={"answers": {"doing": "dev"}})
+    client.put("/v1/day/style", json={"focus_cap_min": 600})  # a long-day target, so the fill isn't capped here
     client.put(f"/v1/goals/piano/journal/{NOW.date().isoformat()}", json={"did_today": "scales", "next_ideas": "Hanon 4 at 80 bpm"})
     backlog = client.post("/v1/tasks", params={"replan_now": "false"},
                           json={"title": "Refactor billing module", "estimate_min": 90, "cognitive_demand": "fresh_mind"}).json()["task"]
@@ -173,6 +174,11 @@ def test_planning_on_a_free_day_proposes_filling_the_rest_from_profile_and_backl
     assert fill["fill_min"] >= fill["free_min"] * 0.5        # actually fills the day...
     assert fill["fill_min"] <= fill["free_min"] * 0.8 + 50   # ...but keeps real rest
     assert any("phone" in reason for reason in fill["reasons"])  # explains it against your derailers
+    client.put("/v1/day/style", json={"focus_cap_min": 180})  # a lighter target (e.g. after "too much" reviews)...
+    light = client.post("/v1/day-fill/propose").json()
+    planned = client.get("/v1/day/plan").json()["focus_min"]
+    assert light["fill_min"] <= max(0, 180 - planned) + 5  # ...fills only up to it
+    client.put("/v1/day/style", json={"focus_cap_min": 600})
     late_fresh = [i for i in fill["items"] if i["fresh_mind"] and i["start_at"][11:13] >= "16"]
     assert not late_fresh  # fresh-mind work kept out of low-energy hours (after 16:00)
     assert all(i["planned_start"] for i in fill["items"])  # each item has a real slot (solver dry-run)

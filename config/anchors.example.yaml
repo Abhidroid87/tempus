@@ -2,16 +2,16 @@
 # kind: routine -> silent, fixed, never shown as a task (sleep, meals, hygiene)
 # kind: goal    -> recurring long-term slot; may slide by flex_min to make room
 # days: 0=Mon ... 6=Sun
-goals:
-  - slug: piano
-    title: Play piano fluently
-    why: I am someone who makes music every day.
-    target_rate: 0.8 # want to hit 80% of piano anchors
+# Long-term goals are easiest to add by talking to Tempus in Chat ("I want to learn guitar"); it
+# proposes a slot from your profile. You can also list them here, e.g.:
+#   goals:
+#     - { slug: running, title: Run a 10k, why: Feel strong, target_rate: 0.8 }
+#   anchors:
+#     - { kind: goal, goal: running, title: Run, start: "07:00", duration_min: 40, flex_min: 60, days: [0,2,4] }
+goals: []
 
 anchors:
   - { kind: routine, title: Sleep, start: "23:00", duration_min: 480, days: [0,1,2,3,4,5,6] }
   - { kind: routine, title: Morning routine, start: "07:00", duration_min: 30, days: [0,1,2,3,4,5,6] }
   - { kind: routine, title: Lunch, start: "13:00", duration_min: 45, days: [0,1,2,3,4,5,6] }
   - { kind: routine, title: Dinner, start: "20:00", duration_min: 45, days: [0,1,2,3,4,5,6] }
-  - { kind: goal, goal: piano, title: Piano practice, start: "18:30", duration_min: 30, flex_min: 60, days: [0,1,2,3,4,5,6],
-      why: Daily reps compound; skipping a day costs more than 30 minutes. }

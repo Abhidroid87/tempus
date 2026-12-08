@@ -12,6 +12,7 @@
 #   tempus batch              run the on-demand PyMC calibration job once
 #   tempus n8n-import         (re)import + publish n8n workflows from n8n/workflows/
 #   tempus backup             pg_dump now (also done by `down`)
+#   tempus reset              start over: back up, then delete all your data (asks you to type 'reset')
 #   tempus psql               open psql inside the Postgres container
 #   tempus doctor             verify .env, health, API auth, n8n->API, API->Ollama (live), ActivityWatch
 #   tempus graph              install Obsidian graph colours + re-project the whole vault graph
@@ -318,6 +319,39 @@ cmd_backup() {
   dc exec -T postgres pg_dump -U "$POSTGRES_USER" -d tempus -Fc > "$f"
   say "DB backup: $f"
   ls -1t "$BACKUP_DIR"/tempus-*.dump 2>/dev/null | tail -n +15 | xargs -r rm -f # keep 14
+}
+
+# ---------------------------------------------------------------- reset (start over)
+# Everything you entered goes: tasks, goals, anchors, profile, chat, AI memory, rewards, the vault's
+# notes and journals, and (if the relay is set up) the Supabase mirror the phone reads. Backups first.
+cmd_reset() {
+  load_env
+  running postgres || die "Start Tempus first (tempus up): the reset needs the database running"
+  local ts vault; ts=$(date +%F_%H%M%S); vault="${TEMPUS_VAULT_HOST_PATH:-$HOME/Documents/Tempus}"
+  cat >&2 <<MSG
+This deletes ALL your Tempus data and starts fresh:
+  - every task, goal, anchor, plan, profile answer, chat, AI memory and reward
+  - the vault's notes and journals in $vault (.obsidian settings and vault git history are kept)
+  - your config/anchors.yaml (replaced by a blank one)
+  - the Supabase copy your phone reads${SUPABASE_URL:+ ($SUPABASE_URL)}
+Backups are written to $BACKUP_DIR first.
+MSG
+  local answer; read -rp "Type 'reset' to continue: " answer </dev/tty
+  [[ "$answer" == "reset" ]] || die "Nothing changed"
+  cmd_backup
+  mkdir -p "$BACKUP_DIR"
+  if [[ -d "$vault" ]]; then
+    tar -czf "$BACKUP_DIR/vault-$ts.tar.gz" -C "$vault" . && say "Vault backup: $BACKUP_DIR/vault-$ts.tar.gz"
+    find "$vault" -mindepth 1 -maxdepth 1 ! -name .obsidian ! -name .git -exec rm -rf -- {} +
+    cp -r "$ROOT/vault-template/." "$vault/"
+  fi
+  if [[ -f "$ROOT/config/anchors.yaml" ]]; then
+    cp "$ROOT/config/anchors.yaml" "$BACKUP_DIR/anchors-$ts.yaml"
+    cp "$ROOT/config/anchors.example.yaml" "$ROOT/config/anchors.yaml"
+  fi
+  dc exec -T tempus-api python -m tempus.reset ${SUPABASE_URL:+--remote}
+  say "Fresh start. Open the dashboard (tempus ui) and Chat will interview you again."
+  say "On the phone: Settings -> Apps -> Tempus -> Storage -> Clear data, then sign in again."
 }
 
 # ---------------------------------------------------------------- status
@@ -654,6 +688,7 @@ case "${1:-}" in
   batch) shift; cmd_batch "$@" ;;
   n8n-import) shift; cmd_n8n_import "$@" ;;
   backup) shift; cmd_backup "$@" ;;
+  reset) shift; cmd_reset "$@" ;;
   psql) shift; cmd_psql "$@" ;;
   doctor) shift; cmd_doctor "$@" ;;
   model) shift; cmd_model "$@" ;;

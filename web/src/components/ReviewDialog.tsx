@@ -1,10 +1,10 @@
 import { Moon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, hm, mins } from "../api";
-import { Button, Choice, Dialog, ErrorText, Textarea } from "./ui";
+import { Button, Choice, Dialog, ErrorText, Textarea, cn } from "./ui";
 
 // Guided end-of-day review: 1) what happened, 2) journals, 3) rate the day -> runs the nightly
-// review now and shows tomorrow. Like Sunsama's "shutdown", but the plan comes from the solver.
+// review now and shows tomorrow. How the day felt reshapes tomorrow (breaks, block length, focus target). Like Sunsama's "shutdown", but the plan comes from the solver.
 interface Day {
   planned_min: number; done_min: number;
   done: { title: string; actual_min: number; difficulty: string }[];
@@ -13,6 +13,12 @@ interface Day {
   goals: { slug: string; title: string }[];
 }
 
+const TAGS: [string, string][] = [
+  ["good_pace", "Good pace"], ["too_much", "Too much work"], ["stressed", "Stressful"], ["few_breaks", "Not enough breaks"],
+  ["many_breaks", "Too many breaks"], ["blocks_too_long", "Blocks too long"], ["blocks_too_short", "Blocks too short"],
+  ["too_little", "Could do more"],
+];
+
 export function ReviewDialog({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {
   const [step, setStep] = useState(0);
   const [day, setDay] = useState<Day | null>(null);
@@ -20,7 +26,12 @@ export function ReviewDialog({ open, onClose, onDone }: { open: boolean; onClose
   const [rating, setRating] = useState("3");
   const [energy, setEnergy] = useState("3");
   const [note, setNote] = useState("");
-  const [result, setResult] = useState<{ tomorrow: { title: string; start_at: string }[]; subtasks: { title: string }[] } | null>(null);
+  const [helpful, setHelpful] = useState<"yes" | "somewhat" | "no" | null>(null);
+  const [tags, setTags] = useState<string[]>([]);
+  const [result, setResult] = useState<{
+    tomorrow: { title: string; start_at: string }[]; subtasks: { title: string }[];
+    learned?: { changes: string[]; reply: string; saved_about_you: string };
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -37,7 +48,7 @@ export function ReviewDialog({ open, onClose, onDone }: { open: boolean; onClose
     setBusy(true); setError(null);
     try {
       const r = await api<typeof result>("/review/shutdown", { json: {
-        rating: Number(rating), energy: Number(energy), note,
+        rating: Number(rating), energy: Number(energy), note, helpful, tags,
         journals: Object.entries(journals).map(([slug, j]) => ({ slug, ...j })),
       } });
       setResult(r); setStep(3); onDone();
@@ -76,9 +87,28 @@ export function ReviewDialog({ open, onClose, onDone }: { open: boolean; onClose
       )}
       {step === 2 && (
         <div className="space-y-3">
-          <p className="text-sm">How was the day?</p><Choice value={rating} options={scale} onChange={setRating} />
+          <p className="text-sm">How did today feel?</p>
+          <div className="flex gap-1.5">
+            {["😣", "🙁", "😐", "🙂", "😄"].map((f, i) => (
+              <button key={f} onClick={() => setRating(String(i + 1))} aria-label={`${i + 1} of 5`}
+                className={cn("flex-1 rounded-aw border py-1.5 text-xl transition", rating === String(i + 1) ? "border-accent bg-accent/10 scale-105" : "border-line hover:bg-hover")}>{f}</button>
+            ))}
+          </div>
+          <p className="text-sm">Did the plan help?</p>
+          <div className="flex gap-1.5">
+            {(["yes", "somewhat", "no"] as const).map((h) => (
+              <button key={h} onClick={() => setHelpful(h)} className={cn("flex-1 rounded-aw border px-2 py-1.5 text-sm capitalize", helpful === h ? "border-accent bg-accent/10" : "border-line hover:bg-hover")}>{h}</button>
+            ))}
+          </div>
+          <p className="text-sm">Anything about how it was shaped?</p>
+          <div className="flex flex-wrap gap-1.5">
+            {TAGS.map(([k, label]) => (
+              <button key={k} onClick={() => setTags((t) => (t.includes(k) ? t.filter((x) => x !== k) : [...t, k]))}
+                className={cn("rounded-full border px-2.5 py-1 text-xs", tags.includes(k) ? "border-accent bg-accent text-paper" : "border-line hover:bg-hover")}>{label}</button>
+            ))}
+          </div>
           <p className="text-sm">Energy?</p><Choice value={energy} options={scale} onChange={setEnergy} />
-          <Textarea placeholder="Anything to remember (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+          <Textarea placeholder="In your own words: what made it hard or easy? Tempus reads this and adjusts." value={note} onChange={(e) => setNote(e.target.value)} />
           <ErrorText error={error} />
           <div className="flex gap-2">
             <Button onClick={() => setStep(1)}>Back</Button>
@@ -88,6 +118,15 @@ export function ReviewDialog({ open, onClose, onDone }: { open: boolean; onClose
       )}
       {step === 3 && result && (
         <div className="space-y-3 text-sm">
+          {result.learned && (
+            <div className="space-y-1.5 rounded-aw bg-wash p-3">
+              <p>{result.learned.reply}</p>
+              {result.learned.changes.length > 0 && (
+                <ul className="space-y-0.5">{result.learned.changes.map((c) => <li key={c} className="text-xs">↻ {c}</li>)}</ul>
+              )}
+              {result.learned.saved_about_you && <p className="text-xs text-muted">Saved to your profile: “{result.learned.saved_about_you}”</p>}
+            </div>
+          )}
           <p className="font-medium">Tomorrow</p>
           <ul className="space-y-1">{result.tomorrow.map((t, i) => <li key={i}><span className="text-muted">{hm(t.start_at)}</span> {t.title}</li>)}</ul>
           {result.subtasks.length > 0 && <p className="text-muted">New practice from your journals: {result.subtasks.map((s) => s.title).join(" · ")}</p>}

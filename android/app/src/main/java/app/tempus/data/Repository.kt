@@ -30,6 +30,7 @@ data class Snapshot(
     val comments: List<RComment> = emptyList(),
     val activity: List<RActivity> = emptyList(),
     val chat: List<RChat> = emptyList(),
+    val day: DayInfo? = null,
     val freeTime: List<RFreeTime> = emptyList(),
     val ledger: List<RReward> = emptyList(),
     val pc: PcState = PcState(),
@@ -44,7 +45,7 @@ data class Snapshot(
     fun openTasks(): List<RTask> = tasks.values.filter { it.status !in setOf("done", "dropped") && !it.practice }
         .sortedWith(compareBy({ it.tier }, { -it.importance }))
 
-    /** Lessons you're working on inside a goal (e.g. a song for piano): subtasks of every slot of that goal. */
+    /** Lessons you're working on inside a goal (e.g. one chapter of a course): subtasks of every slot of that goal. */
     fun practiceFor(b: RBlock): List<RTask> = if (b.goal_slug == null) emptyList()
         else tasks.values.filter { it.practice && it.goal_slug == b.goal_slug && it.status !in setOf("done", "dropped") }
         fun upcoming(now: Long): List<RBlock> = blocks.filter { it.kind != "routine" && it.status == "planned" && ms(it.start_at) > now }
@@ -85,6 +86,11 @@ class Repository(private val ctx: Context) {
     suspend fun comment(taskId: Long, body: String) = enqueue("task.comment", buildJsonObject { put("task_id", taskId); put("body", body) })
     suspend fun chooseOption(taskId: Long, commentId: String, key: String) = enqueue("task.option", buildJsonObject {
         put("task_id", taskId); put("comment_id", commentId.removePrefix("pc-").toLong()); put("key", key)
+    })
+    /** End-of-day review: how it felt, whether the plan helped, quick tags, your words. Reshapes tomorrow. */
+    suspend fun reviewDay(rating: Int, helpful: String?, tags: List<String>, note: String) = enqueue("checkin", buildJsonObject {
+        put("kind", "review"); put("rating", rating); helpful?.let { put("helpful", it) }; put("note", note)
+        put("tags", kotlinx.serialization.json.JsonArray(tags.map { kotlinx.serialization.json.JsonPrimitive(it) }))
     })
     suspend fun chat(text: String) = enqueue("chat.message", buildJsonObject { put("text", text) })
     suspend fun answerProposal(messageId: String, accept: Boolean) = enqueue("chat.proposal", buildJsonObject {
@@ -165,8 +171,10 @@ class Repository(private val ctx: Context) {
         val tasks = rows("tempus_tasks") { json.decodeFromJsonElement<RTask>(it) }.associateBy { it.id }.toMutableMap()
         val blocks = rows("tempus_blocks") { json.decodeFromJsonElement<RBlock>(it) }.toMutableList()
         val ledger = rows("tempus_reward_ledger") { json.decodeFromJsonElement<RReward>(it) }.associateBy { it.id }.toMutableMap()
-        val pc = rows("tempus_sync_state") { json.decodeFromJsonElement<RSyncState>(it) }.firstOrNull { it.key == "pc" }
+        val state = rows("tempus_sync_state") { json.decodeFromJsonElement<RSyncState>(it) }
+        val pc = state.firstOrNull { it.key == "pc" }
             ?.let { runCatching { json.decodeFromJsonElement<PcState>(it.value) }.getOrNull() } ?: PcState()
+        var day = state.firstOrNull { it.key == "day" }?.let { runCatching { json.decodeFromJsonElement<DayInfo>(it.value) }.getOrNull() }
         val started = mutableMapOf<Long, Long>()
         val comments = rows("tempus_comments") { json.decodeFromJsonElement<RComment>(it) }.toMutableList()
         val chat = rows("tempus_chat") { json.decodeFromJsonElement<RChat>(it) }.sortedBy { ms(it.created_at) }.toMutableList()
@@ -196,6 +204,7 @@ class Repository(private val ctx: Context) {
                 "chat.message" -> chat += RChat("local-${op.id}", "user", p["text"]!!.jsonPrimitive.content, null,
                     Instant.ofEpochMilli(op.createdAt).toString())
                 "chat.proposal" -> answered += "chat-${p["message_id"]!!.jsonPrimitive.content}"
+                "checkin" -> if (p["kind"]?.jsonPrimitive?.content == "review") day = day?.copy(reviewed_today = true)
                 "task.comment" -> p["task_id"]?.jsonPrimitive?.longOrNull?.let { id ->
                     comments += RComment("local-${op.id}", id, p["body"]!!.jsonPrimitive.content, "mobile", "pending",
                         Instant.ofEpochMilli(op.createdAt).toString())
@@ -214,6 +223,7 @@ class Repository(private val ctx: Context) {
             comments = comments.map { c ->
                 chosen[c.id]?.let { k -> c.copy(options = c.options?.map { it.copy(chosen = it.key == k) }) } ?: c
             },
+            day = day,
             chat = chat.map { m -> if (m.id in answered && m.card != null) m.copy(card = m.card.copy(answered = true)) else m },
             activity = rows("tempus_ai_activity") { json.decodeFromJsonElement<RActivity>(it) }.sortedByDescending { it.created_at },
             freeTime = rows("tempus_free_time") { json.decodeFromJsonElement<RFreeTime>(it) }.filter { ms(it.end_at) > System.currentTimeMillis() },

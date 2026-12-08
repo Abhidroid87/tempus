@@ -112,7 +112,7 @@ export function GoalSlot({ block, slug, onChanged }: { block: Block; slug?: stri
   );
 }
 
-// A lesson inside a goal (e.g. one song for piano): tell it how it went after each slot; "Learned it" closes it.
+// A lesson inside a goal (e.g. one chapter of a course): tell it how it went after each slot; "Learned it" closes it.
 function PracticeRow({ item, onChanged }: { item: PracticeItem; onChanged: () => void }) {
   const [note, setNote] = useState("");
   const [open, setOpen] = useState(false);

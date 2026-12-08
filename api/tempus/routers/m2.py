@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tempus.db import get_session
-from tempus.models import Checkin, Goal, Transaction
+from tempus.models import Goal, Transaction
 from tempus.services import analytics, finance, kgraph, journal
 from tempus.services.planner import now_local
 from tempus.services.review import nightly
@@ -144,6 +144,8 @@ class ShutdownIn(BaseModel):
     rating: int = Field(ge=1, le=5)
     energy: int = Field(ge=1, le=5)
     note: str = ""
+    helpful: Literal["yes", "somewhat", "no"] | None = None
+    tags: list[str] = []
     journals: list[JournalEntry] = []
     use_llm: bool = True
 
@@ -152,8 +154,10 @@ class ShutdownIn(BaseModel):
 def shutdown(body: ShutdownIn, s: Session = Depends(get_session)):
     """The guided shutdown: rate the day, write journals, then run the nightly review now
     (close out the day, plan tomorrow) instead of waiting for 22:30."""
+    from tempus.services import daystyle
+
     today = now_local().date()
-    s.add(Checkin(day=today, kind="shutdown", rating=body.rating, energy=body.energy, note=body.note))
+    learned = daystyle.review(s, today, body.rating, body.helpful, body.tags, body.note, body.energy, use_llm=body.use_llm)
     for j in body.journals:
         if j.did_today.strip() or j.next_ideas.strip():
             journal.write_journal(s, j.slug, today, j.did_today, j.next_ideas)
@@ -161,7 +165,36 @@ def shutdown(body: ShutdownIn, s: Session = Depends(get_session)):
     report = nightly(s, use_llm=body.use_llm)
     s.commit()
     return {"tomorrow": analytics.day_review(s, date.fromordinal(today.toordinal() + 1))["tomorrow"],
-            "subtasks": report["subtasks"], "plateaus": report["plateaus"]}
+            "subtasks": report["subtasks"], "plateaus": report["plateaus"], "learned": learned}
+
+
+# ------------------------------------------------------------------ your day: plan + how it should feel
+@router.get("/day/plan")
+def day_plan(day: date | None = None, s: Session = Depends(get_session)):
+    from tempus.services import daystyle
+
+    out = daystyle.day_plan(s, day)
+    s.commit()
+    return out
+
+
+class StyleIn(BaseModel):
+    break_min: int | None = Field(None, ge=0, le=30)
+    max_block_min: int | None = Field(None, ge=25, le=120)
+    focus_cap_min: int | None = Field(None, ge=60, le=600)
+
+
+@router.put("/day/style")
+def day_style(body: StyleIn, s: Session = Depends(get_session)):
+    from tempus.routers.common import project_after_plan
+    from tempus.services import daystyle
+    from tempus.services.planner import replan
+
+    st = daystyle.update_style(s, body.model_dump(exclude_none=True))
+    replan(s, trigger="manual", reason="day style changed")
+    s.commit()
+    project_after_plan(s)
+    return daystyle.style_dict(st)
 
 
 # ------------------------------------------------------------------ anti-idle day strategy

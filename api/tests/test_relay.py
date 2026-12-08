@@ -197,3 +197,17 @@ def test_phone_plans_by_chat_and_taps_task_options(client, tmp_path, relay_on, f
     relay_on.enqueue("c-5", "task.option", {"task_id": task["id"], "comment_id": int(ai["id"].split("-")[1]), "key": "o1"}, minute=4)
     out = run_sync(relay_on)
     assert out["applied"][0]["result"]["summary"].startswith("Moved “Renew passport”")
+
+
+def test_phone_day_review_reshapes_the_plan_and_the_day_summary_reaches_the_phone(client, tmp_path, relay_on):
+    seed(tmp_path)
+    client.post("/v1/tasks", json={"title": "Write report", "estimate_min": 120})
+    run_sync(relay_on)
+    day = relay_on.tables["tempus_sync_state"]["day"]["value"]
+    assert day["focus_min"] > 0 and day["style"]["break_min"] == 10 and not day["reviewed_today"]
+    relay_on.enqueue("r-1", "checkin", {"kind": "review", "rating": 2, "helpful": "no", "tags": ["too_much", "few_breaks"],
+                                         "note": "", "energy": 2})
+    out = run_sync(relay_on)
+    assert out["applied"][0]["result"]["style"] == {**out["applied"][0]["result"]["style"], "break_min": 15, "focus_cap_min": 270}
+    day = relay_on.tables["tempus_sync_state"]["day"]["value"]
+    assert day["reviewed_today"] and day["style"]["break_min"] == 15

@@ -84,11 +84,27 @@ def propose(s: Session, hours: int | None = None) -> dict:
     if hours is None:  # the rest of today
         midnight = datetime.combine(now.date() + timedelta(days=1), time(0, 0), now.tzinfo)
         hours = max(1, int((midnight - now).total_seconds() // 3600) + 1)
-    free = [(a, b) for a, b in gaps(s, hours) if (b - a).total_seconds() >= MIN_GAP * 60]
+    from tempus.models import Block
+    from tempus.services import daystyle
+
+    style = daystyle.get(s)
+    cap, rest_gap = style.focus_cap_min, style.break_min  # leave your break length between items
+    # a gap that touches a task block starts/ends a break's length away from it (the solver insists)
+    task_edges = list(s.scalars(select(Block).where(Block.task_id.is_not(None), Block.status.in_(("planned", "active")),
+                                                    Block.end_at >= now - timedelta(days=1))))
+    ends = {b.end_at for b in task_edges}
+    starts = {b.start_at for b in task_edges}
+    free = []
+    for a, b in gaps(s, hours):
+        a = a + timedelta(minutes=rest_gap) if a in ends else a
+        b = b - timedelta(minutes=rest_gap) if b in starts else b
+        if (b - a).total_seconds() >= MIN_GAP * 60:
+            free.append((a, b))
     total_free = sum(int((b - a).total_seconds() // 60) for a, b in free)
     block = int(sm.get("preferred_block_min") or 50)
     peak, low = _hour_range(sm.get("peak_hours")), _hour_range(sm.get("low_hours"))
-    budget = total_free * (1 - REST_SHARE)
+    room = max(0, cap - daystyle.focus_minutes(s, now.date()))
+    budget = min(total_free * (1 - REST_SHARE), room)
     pool, uses, items = candidates(s, sm), {}, []
 
     for a, b in free:
@@ -104,20 +120,21 @@ def propose(s: Session, hours: int | None = None) -> dict:
             # unplaced backlog first, then variety (least used), fresh-mind work preferred in peak hours
             fits.sort(key=lambda c: (c["source"] != "backlog", uses.get(c["key"], 0), not (c["fresh"] and _in(peak, cur))))
             c = fits[0]
-            m = max(MIN_GAP, min(c["minutes"], room, block, int(budget)))
+            m = max(MIN_GAP, min(c["minutes"], room, block, style.max_block_min, int(budget)))
             m -= m % 5
             n = uses[c["key"]] = uses.get(c["key"], 0) + 1
             items.append({**{k: v for k, v in c.items() if k != "fresh"}, "key": f"{c['key']}#{n}",
                           "title": c["title"] + (f" (session {n})" if n > 1 else ""), "fresh_mind": c["fresh"], "minutes": m,
                           "gap_start": a.isoformat(), "gap_end": b.isoformat(), "start_at": cur.isoformat()})
             budget -= m
-            cur += timedelta(minutes=m + (BUFFER_MIN if m >= BUFFER_AFTER else 0))
+            cur += timedelta(minutes=m + max(rest_gap, BUFFER_MIN if m >= BUFFER_AFTER else 0))
 
     filled = sum(i["minutes"] for i in items)
     reasons = []
     if items:
         reasons.append(f"You have {total_free} min free inside your hours; this uses {filled} min and keeps "
                        f"{total_free - filled} min as real rest.")
+        reasons.append(f"It stays within your daily focus target of {cap} min, which your reviews adjust.")
         if sm.get("pitfalls"):
             reasons.append(f"Unstructured stretches are where {', '.join(sm['pitfalls'][:2])} tend to win, "
                            "so each gap gets one clear thing to do.")

@@ -171,6 +171,10 @@ def replan(
     for b in planned:
         if b.task_id is not None:
             prev_starts[b.task_id].append(b.start_at)
+    from tempus.models import PlanStyle
+
+    style = s.get(PlanStyle, 1)  # learned from your day reviews (services/daystyle.py)
+    block_cap = style.max_block_min if style else 10_000
     specs: list[TaskSpec] = []
     for t in tasks.values():
         rem = t.remaining_min - (running_left if active is not None and active.task_id == t.id and not preempt else 0)
@@ -181,7 +185,8 @@ def replan(
             not_before = now + timedelta(minutes=5)
         specs.append(TaskSpec(
             task_id=t.id, tier=t.tier, remaining_min=rem, importance=t.importance, deadline=t.deadline,
-            not_before=not_before, max_block_min=t.max_block_min, min_block_min=t.min_block_min,
+            not_before=not_before, max_block_min=max(t.min_block_min, min(t.max_block_min, block_cap)),
+            min_block_min=t.min_block_min,
             fresh_mind=t.cognitive_demand == "fresh_mind",
             depends_on=tuple(d for d in deps.get(t.id, []) if d in tasks),
             previous_starts=tuple(prev_starts.get(t.id, ())),
@@ -199,6 +204,7 @@ def replan(
     result = solve(SolveInput(
         now=now, horizon_end=horizon_end, tasks=specs, fixed=merge(fixed), flex_anchors=flex,
         fresh_windows=fresh, workers=cfg.solver_workers, time_limit_s=cfg.solver_time_limit_s,
+        break_min=style.break_min if style else 0,
     ))
     if result.status == "infeasible":
         raise PlanError("solver found no plan; check anchors for overlaps or an impossible pinned block")

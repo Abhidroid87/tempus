@@ -71,7 +71,7 @@ export function ChatDrawer({ open, onClose, onChanged, onGhost, interviewRequest
       )}
       <div className={cn("flex-1 space-y-3 overflow-y-auto p-4", interview && "hidden")}>
         {msgs.length === 0 && (
-          <p className="text-sm text-muted">Just talk: “I want to learn piano”, “I want to learn Clair de Lune”, “Ship my portfolio by Friday”.</p>
+          <p className="text-sm text-muted">Just talk: “I want to learn Spanish”, “Plan my portfolio site by Friday”, “Call the bank tomorrow”.</p>
         )}
         {msgs.map((m) => (
           <div key={m.id} className={cn("max-w-[92%] rounded-lg px-3 py-2 text-sm", m.role === "user" ? "ml-auto bg-ink text-paper" : "bg-wash")}>

@@ -76,6 +76,9 @@ class SolveInput:
     stability_weight: int = 6  # per slot moved, x importance
     preserve_order: bool = True  # previously planned chunks keep their relative order (domino, no leapfrog)
     relax_tier1: bool = False  # diagnostic re-solve when Tier 1 is infeasible
+    # Recovery gap between two task blocks (learned from your day reviews). Routines don't need one:
+    # ending right before lunch or sleep is fine, so the gap only spaces task blocks from each other.
+    break_min: int = 0
 
 
 @dataclass(frozen=True)
@@ -172,6 +175,8 @@ def solve(inp: SolveInput) -> SolveResult:
 
     task_chunks: dict[int, list] = {}
     previously_planned: list[tuple[int, object, int, object]] = []  # (prev_slot, start, size, present)
+    gap = -(-max(0, inp.break_min) // SLOT_MIN)  # slots, rounded up
+    spaced: list = []
     for t in inp.tasks:
         sizes = [s // SLOT_MIN for s in split_minutes(t.remaining_min, t.min_block_min, t.max_block_min)]
         lb = max(0, to_slot(t.not_before)) if t.not_before else 0
@@ -197,6 +202,9 @@ def solve(inp: SolveInput) -> SolveResult:
                 intervals.append(
                     m.new_optional_interval_var(start, size, start + size, present, f"iv_{t.task_id}_{k}")
                 )
+                if gap:
+                    spaced.append(m.new_optional_interval_var(start, size + gap, start + size + gap, present,
+                                                              f"sp_{t.task_id}_{k}"))
             chunks.append((start, size, present))
             imp = max(1, t.importance)
             if not mandatory:
@@ -245,6 +253,8 @@ def solve(inp: SolveInput) -> SolveResult:
                 m.add(s1 >= s0 + z0).only_enforce_if([p0, p1])
 
     m.add_no_overlap(intervals)
+    if len(spaced) > 1:
+        m.add_no_overlap(spaced)
     m.minimize(sum(objective))
 
     solver = cp_model.CpSolver()

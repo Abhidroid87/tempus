@@ -190,6 +190,17 @@ class Fact(Base):
     source_id: Mapped[str | None]
 
 
+class PlanStyle(Base):
+    """How your days should be shaped; adjusted from your end-of-day reviews (services/daystyle.py)."""
+    __tablename__ = "plan_style"
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, default=1)
+    break_min: Mapped[int] = mapped_column(default=10)
+    max_block_min: Mapped[int] = mapped_column(default=90)
+    focus_cap_min: Mapped[int] = mapped_column(default=300)
+    history: Mapped[list[Any]] = mapped_column(default=list)
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
 class AiActivity(Base):
     """What the AI did on its own, shown as notifications instead of a chat log."""
     __tablename__ = "ai_activity"
@@ -244,6 +255,9 @@ class Checkin(Base):
     energy: Mapped[int | None] = mapped_column(SmallInteger)
     note: Mapped[str] = mapped_column(default="")
     source: Mapped[str] = mapped_column(default="pc")
+    helpful: Mapped[str | None]
+    tags: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    adjustments: Mapped[dict[str, Any] | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 

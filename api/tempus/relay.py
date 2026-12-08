@@ -251,6 +251,16 @@ def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
                               task_id=p.get("task_id"), block_id=p.get("block_id"), source="phone",
                               created_at=_at(p, "at", now)))
         return {"id": rid}
+    if op == "checkin" and p.get("kind") == "review":  # end-of-day review from the phone
+        from tempus.services import daystyle
+
+        out = daystyle.review(s, date.fromisoformat(p.get("day") or now.date().isoformat()), int(p.get("rating") or 3),
+                              p.get("helpful"), list(p.get("tags") or []), str(p.get("note") or ""), p.get("energy"),
+                              source="mobile")
+        from tempus.services.planner import replan
+
+        replan(s, trigger="relay", reason="day review from phone")
+        return out
     if op == "checkin":
         s.add(Checkin(day=date.fromisoformat(p.get("day") or now.date().isoformat()), kind="checkin",
                       energy=p.get("energy"), rating=p.get("rating"), note=p.get("note", ""), source="mobile"))
@@ -335,8 +345,11 @@ def push(s: Session, rest: Rest, now: datetime, pc_state: str) -> dict:
         rest.upsert(table, data, KEYS[table])
         if table not in HISTORY:  # history tables only grow; everything else mirrors current state
             rest.delete_except(table, KEYS[table], [r[KEYS[table]] for r in data])
+    from tempus.services import daystyle
+
     rest.upsert("tempus_sync_state", [{"key": "pc", "value": {
-        "state": pc_state, "last_push": now.isoformat(), "tz": settings().tz}, "updated_at": now.isoformat()}], "key")
+        "state": pc_state, "last_push": now.isoformat(), "tz": settings().tz}, "updated_at": now.isoformat()},
+        {"key": "day", "value": daystyle.day_plan(s), "updated_at": now.isoformat()}], "key")
     return {t: len(d) for t, d in rows.items()}
 
 

@@ -62,6 +62,13 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
 
 @Serializable data class RActivity(val id: String, val kind: String, val summary: String, val task_id: Long? = null, val created_at: String = "")
 
+@Serializable data class DayStyle(val break_min: Int = 10, val max_block_min: Int = 90, val focus_cap_min: Int = 300)
+@Serializable data class DayInfo(
+    val date: String = "", val focus_min: Int = 0, val blocks: Int = 0, val summary: String = "", val overloaded: Boolean = false,
+    val since_review: List<String> = emptyList(), val reviewed_today: Boolean = false, val review_due: Boolean = false,
+    val style: DayStyle = DayStyle(),
+)
+
 @Serializable data class PcState(val state: String = "offline", val last_push: String? = null, val tz: String? = null)
 @Serializable data class RSyncState(val key: String, val value: JsonElement)
 

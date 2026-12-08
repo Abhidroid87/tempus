@@ -219,6 +219,7 @@ private fun EmptyHint(text: String) =
 // ------------------------------------------------------------------------------------ Today
 @Composable
 private fun Today(repo: Repository, snap: Snapshot, now: Long, act: (String, suspend () -> Unit) -> Unit, open: (Long?) -> Unit) {
+    snap.day?.let { YourDayCard(it, act) { r, h, t, n -> repo.reviewDay(r, h, t, n) } }
     val cur = snap.current(now)
     if (cur == null) {
         Card(Modifier.fillMaxWidth()) {
