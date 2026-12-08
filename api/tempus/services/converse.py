@@ -43,6 +43,7 @@ SCHEMA = {
         "target": {"type": "string"},
         "until": {"type": "string"},
         "area": {"type": "string", "enum": ["work", "learning", "health", "home", "money", "people", "other"]},
+        "steps": {"type": "array", "items": {"type": "string"}},
     },
     "required": ["reply", "ready", "kind", "title", "why", "goal_slug", "days", "start", "minutes", "deadline",
                  "time_windows", "target", "until"],
@@ -64,6 +65,8 @@ Decide yourself what they are describing; never ask them to classify it:
 - "drop" / "defer": they want to remove or postpone something existing (put its name in target; until for defer).
 - "question": anything else; answer it in reply with ready=false.
 area: the life area it belongs to (work, learning, health, home, money, people, other).
+steps: for a task or goal_item, 3-7 short concrete steps you both can agree on; the first is a starter
+that takes under 10 minutes (e.g. "Open last year's report"). [] for other kinds.
 Only ask about what is missing AND matters. If something is obvious, assume it and mention it.
 Set ready=true only when you have enough to set it up. Leave unknown fields "" / 0 / []. JSON only."""
 
@@ -84,7 +87,12 @@ def _history(s: Session) -> list[ChatMessage]:
 def _context(s: Session) -> str:
     now = now_local()
     goals = list(s.scalars(select(Goal).where(Goal.status == "active")))
+    from tempus.services.retention import memories
+
     lines = [f"Now: {now:%A %Y-%m-%d %H:%M}", profile_context(s) or "No profile yet."]
+    past = memories(s, limit=8)
+    if past:
+        lines.append("What happened with similar work before (use it for estimates and approach):\n- " + "\n- ".join(past))
     if goals:
         lines.append("Their existing goals:")
         for g in goals:
@@ -108,7 +116,45 @@ def proposal_from(s: Session, r: dict) -> dict | None:
         from tempus.areas import AREAS, guess
 
         out["area"] = r.get("area") if r.get("area") in AREAS and r.get("area") != "other" else guess(out["title"])
+        if out["kind"] in ("task", "goal_item"):
+            out["steps"] = [x.strip()[:120] for x in r.get("steps") or [] if x and x.strip()][:7]
+            out["estimate_hint"] = estimate_hint(s, out["area"])
     return out
+
+
+def estimate_hint(s: Session, area: str) -> str | None:
+    """How your estimates usually go in this area (finished tasks with sessions), as a plain sentence."""
+    from sqlalchemy import func
+
+    from tempus.models import SessionLog
+
+    rows = s.execute(select(Task.estimate_min, func.sum(SessionLog.actual_min)).join(SessionLog, SessionLog.task_id == Task.id)
+                     .where(Task.area == area, Task.status == "done").group_by(Task.id, Task.estimate_min)
+                     .order_by(Task.id.desc()).limit(8)).all()
+    if len(rows) < 3:
+        return None
+    ratio = sum(a for _, a in rows) / max(1, sum(e for e, _ in rows))
+    if abs(ratio - 1) < 0.1:
+        return f"Your last {len(rows)} {area} tasks took about as long as planned."
+    return (f"Your last {len(rows)} {area} tasks took about {round(abs(ratio - 1) * 100)}% "
+            f"{'longer' if ratio > 1 else 'less'} than planned.")
+
+
+STEPS_SCHEMA = {"type": "object", "properties": {"steps": {"type": "array", "items": {"type": "string"}}},
+                "required": ["steps"]}
+GRANULARITY = {"coarse": "2-3 big steps", "normal": "4-6 steps", "fine": "6-9 small steps of 10-20 minutes"}
+
+
+def regenerate_steps(s: Session, p: dict, granularity: str) -> list[str]:
+    """Re-cut the draft's steps coarser or finer (the Coarse / Normal / Fine control)."""
+    out = llm.complete_json(
+        "draft_steps",
+        "Break one task into concrete steps a person can tick off. The first step is a starter that takes "
+        "under 10 minutes. Short imperative phrases. JSON only.",
+        f"Task: {p['title']}\nWhy: {p.get('why') or '-'}\nTime: about {p.get('minutes') or '?'} min\n"
+        f"Granularity: {GRANULARITY.get(granularity, GRANULARITY['normal'])}",
+        STEPS_SCHEMA, temperature=0.3)
+    return [x.strip()[:120] for x in out.get("steps") or [] if x and x.strip()][:9]
 
 
 def _proposal(s: Session, r: dict) -> dict | None:
@@ -140,6 +186,13 @@ def _proposal(s: Session, r: dict) -> dict | None:
     return None
 
 
+def _checklist(p: dict) -> list[dict]:
+    """The steps you agreed on in the draft become the task's subtasks."""
+    from uuid import uuid4 as _id
+
+    return [{"id": _id().hex[:8], "title": x.strip()[:120], "done": False} for x in p.get("steps") or [] if x and x.strip()][:12]
+
+
 def apply(s: Session, p: dict, run_strategy=None) -> str:
     """Create what the confirmed proposal describes; returns a one-line summary."""
     now = now_local()
@@ -162,6 +215,7 @@ def apply(s: Session, p: dict, run_strategy=None) -> str:
         g = s.scalar(select(Goal).where(Goal.slug == p["goal_slug"]))
         deadline = datetime.combine(date.fromisoformat(p["deadline"]), time(22, 0), zone) if p.get("deadline") else None
         s.add(Task(title=p["title"][:200], tier=3, importance=3, estimate_min=60, remaining_min=60, goal_id=g.id,
+                   checklist=_checklist(p), area=p.get("area") or g.area,
                    practice=True, deadline=deadline, why=p.get("why") or g.why, source="user"))
         s.flush()
         when = f" by {deadline:%a %d %b}" if deadline else ""
@@ -171,7 +225,7 @@ def apply(s: Session, p: dict, run_strategy=None) -> str:
         deadline = datetime.combine(date.fromisoformat(p["deadline"]), time(22, 0), zone) if p.get("deadline") else None
         minutes = int(p["minutes"])
         s.add(Task(title=p["title"][:200], tier=2, estimate_min=minutes, remaining_min=minutes, min_block_min=min(25, minutes),
-                   area=p.get("area") or "other",
+                   area=p.get("area") or "other", checklist=_checklist(p),
                    deadline=deadline, why=p.get("why", ""), time_windows=tw.parse(p["time_windows"]) if p.get("time_windows") else None))
         s.flush()
         out = replan(s, trigger="insert", reason=f"chat task {p['title']}")

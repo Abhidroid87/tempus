@@ -91,6 +91,9 @@ def nightly(s: Session, now: datetime | None = None, use_llm: bool = True) -> di
         vault.ensure_journal(goal, tomorrow)
 
     assert_friction_patterns(s, now)
+    from tempus.services import retention
+
+    report["retention"] = retention.run(s)  # compact > 3 months, delete > 6 months (lessons kept)
     report["plan"] = replan(s, trigger="nightly", reason="nightly review", now=now).summary()
     report["projected"] = len(graph.project(s, now, scope="full"))
     if use_llm:

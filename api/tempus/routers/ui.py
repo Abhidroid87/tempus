@@ -73,7 +73,7 @@ def task_detail(s: Session, t: Task) -> dict:
         "goal": {"slug": goal.slug, "title": goal.title, "why": goal.why} if goal else None,
         "strategy": {"id": strategy.id, "title": strategy.title} if strategy else None,
         "comments": [{"id": c.id, "body": c.body, "source": c.source, "intent": c.intent, "options": c.options,
-                      "created_at": c.created_at.isoformat()} for c in comments],
+                      "change_set": c.change_set, "created_at": c.created_at.isoformat()} for c in comments],
         "context": t.context or {},
         "upcoming": [_block_out(s, b) for b in upcoming],
         "evidence": evidence(s, t),
@@ -144,10 +144,9 @@ def add_comment(task_id: int, body: CommentIn, s: Session = Depends(get_session)
 
 @router.post("/tasks/{task_id}/chat")
 def task_chat(task_id: int, body: CommentIn, s: Session = Depends(get_session)):
-    """Talk with the AI inside one task: it answers in context, asks for missing context one question
-    at a time, and applies clear requests (later / drop / done / urgent / break it down)."""
+    """Talk with the AI inside one task. It answers in context and asks for missing context one question
+    at a time; any edit it suggests comes back as a change set to Apply (nothing changes silently)."""
     from tempus.services import taskchat
-    from tempus.services.planner import replan
 
     t = s.get(Task, task_id)
     if t is None:
@@ -156,8 +155,31 @@ def task_chat(task_id: int, body: CommentIn, s: Session = Depends(get_session)):
         out = taskchat.reply(s, t, body.body, source="pc")
     except LlmUnavailable as e:
         raise HTTPException(503, f"local model unavailable: {e}") from e
+    s.commit()
+    return {**out, "task": task_detail(s, s.get(Task, task_id))}
+
+
+class ApplyIn(BaseModel):
+    comment_id: int
+    rows: list[str] | None = None  # None = all rows
+    discard: bool = False
+
+
+@router.post("/tasks/{task_id}/chat/apply")
+def task_chat_apply(task_id: int, body: ApplyIn, s: Session = Depends(get_session)):
+    """Apply (or discard) the change set the AI proposed in the task chat, then replan if needed."""
+    from tempus.services import taskchat
+    from tempus.services.planner import replan
+
+    t = s.get(Task, task_id)
+    if t is None:
+        raise HTTPException(404, "task not found")
+    try:
+        out = taskchat.apply_changes(s, t, body.comment_id, body.rows, body.discard)
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
     if out["replan"]:
-        replan(s, trigger="manual", reason=f"task chat: {out['intent']}")
+        replan(s, trigger="manual", reason=f"task chat changes applied: {t.title}")
     s.commit()
     project_after_plan(s)
     return {**out, "task": task_detail(s, s.get(Task, task_id))}
@@ -217,8 +239,14 @@ def ai_memory(s: Session = Depends(get_session)):
 
     p = s.get(profile.Profile, 1)
     tasks = s.scalars(select(Task).where(Task.status.not_in(("done", "dropped"))).order_by(Task.id))
+    from tempus.models import Memory
+    from tempus.services import experiments
+
     return {"profile": p.summary if p else {},
-            "tasks": [{"id": t.id, "title": t.title, "context": t.context} for t in tasks if t.context]}
+            "tasks": [{"id": t.id, "title": t.title, "context": {k: v for k, v in t.context.items() if not k.startswith("_")}}
+                      for t in tasks if any(not k.startswith("_") for k in (t.context or {}))],
+            "experiments": experiments.history(s),
+            "memories": [m.text for m in s.scalars(select(Memory).order_by(Memory.id.desc()).limit(30))]}
 
 
 class VerifyIn(BaseModel):
@@ -296,6 +324,139 @@ def chat_proposal(body: ProposalIn, request: Request, s: Session = Depends(get_s
     s.commit()
     project_after_plan(s)
     return [{"id": msg.id, "role": msg.role, "content": msg.content, "card": msg.card, "created_at": msg.created_at.isoformat()}]
+
+
+class DraftIn(BaseModel):
+    proposal: dict
+    granularity: Literal["coarse", "normal", "fine"] = "normal"
+
+
+@router.post("/chat/draft/steps")
+def draft_steps(body: DraftIn, s: Session = Depends(get_session)):
+    """Re-cut a draft's steps coarser or finer (nothing is saved)."""
+    from tempus.services import converse
+
+    try:
+        return {"steps": converse.regenerate_steps(s, body.proposal, body.granularity)}
+    except LlmUnavailable as e:
+        raise HTTPException(503, f"local model unavailable: {e}") from e
+
+
+@router.post("/chat/draft/preview")
+def draft_preview(body: DraftIn, s: Session = Depends(get_session)):
+    """Where an edited draft would land (dry-run solver, nothing saved)."""
+    from tempus.services import converse
+
+    out = converse.preview(s, body.proposal)
+    s.rollback()
+    return {"preview": out}
+
+
+@router.get("/nudges/current")
+def nudge_current(s: Session = Depends(get_session)):
+    from tempus.services import detectors
+
+    out = detectors.as_dict(detectors.current(s))
+    s.commit()
+    return {"nudge": out}
+
+
+class NudgeIn(BaseModel):
+    action: Literal["accepted", "not_now", "wrong", "muted"]
+
+
+@router.post("/nudges/{nudge_id}")
+def nudge_answer(nudge_id: int, body: NudgeIn, s: Session = Depends(get_session)):
+    from tempus.services import detectors
+
+    try:
+        n = detectors.answer(s, nudge_id, body.action)
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+    s.commit()
+    return detectors.as_dict(n)
+
+
+@router.get("/detectors")
+def detector_settings(s: Session = Depends(get_session)):
+    from tempus.services import detectors
+
+    out = [{"kind": p.kind, "enabled": p.enabled, "sensitivity": p.sensitivity} for p in detectors.prefs(s).values()]
+    s.commit()
+    return out
+
+
+class DetectorIn(BaseModel):
+    enabled: bool | None = None
+    sensitivity: float | None = Field(None, ge=0.5, le=3.0)
+
+
+@router.put("/detectors/{kind}")
+def detector_update(kind: Literal["avoidance", "drift"], body: DetectorIn, s: Session = Depends(get_session)):
+    from tempus.services import detectors
+
+    p = detectors.prefs(s)[kind]
+    if body.enabled is not None:
+        p.enabled = body.enabled
+    if body.sensitivity is not None:
+        p.sensitivity = body.sensitivity
+    s.commit()
+    return {"kind": p.kind, "enabled": p.enabled, "sensitivity": p.sensitivity}
+
+
+@router.get("/tasks/board")
+def task_board(s: Session = Depends(get_session)):
+    """All tasks as tiles, by lane: now (running/scheduled today), next (scheduled later), later (no slot
+    yet), waiting (something blocks it), done (this week). Each tile: progress, next block, one flag."""
+    from sqlalchemy import func
+
+    now = now_local()
+    end_today = now.replace(hour=23, minute=59)
+    nxt = {}
+    for b in s.scalars(select(Block).where(Block.task_id.is_not(None), Block.status.in_(("planned", "active")))
+                       .order_by(Block.start_at)):
+        nxt.setdefault(b.task_id, b)
+    defers = dict(s.execute(select(TaskComment.task_id, func.count()).where(TaskComment.intent == "defer",
+                                                                             TaskComment.source != "ai")
+                            .group_by(TaskComment.task_id)).all())
+    lanes: dict[str, list] = {"now": [], "next": [], "later": [], "waiting": [], "done": []}
+    week = now - timedelta(days=7)
+    for t in s.scalars(select(Task).where(Task.practice.is_(False)).order_by(Task.tier, Task.importance.desc(), Task.id)):
+        b = nxt.get(t.id)
+        steps = t.checklist or []
+        tile = {**TaskOut.model_validate(t).model_dump(mode="json"),
+                "steps_done": sum(1 for c in steps if c.get("done")), "steps": len(steps),
+                "next_block": _block_out(s, b) if b else None,
+                "flag": (f"Postponed {defers[t.id]}×" if defers.get(t.id, 0) >= 2 else
+                         (f"Waiting: {t.context['blocker']}" if (t.context or {}).get("blocker") else
+                          ("Overdue" if t.deadline and t.deadline < now and t.status not in ("done", "dropped") else None)))}
+        if t.status == "done":
+            if (t.completed_at or now) >= week:
+                lanes["done"].append(tile)
+        elif t.status == "dropped":
+            continue
+        elif (t.context or {}).get("blocker"):
+            lanes["waiting"].append(tile)
+        elif b is not None and (b.status == "active" or b.start_at <= end_today):
+            lanes["now"].append(tile)
+        elif b is not None:
+            lanes["next"].append(tile)
+        else:
+            lanes["later"].append(tile)
+    return lanes
+
+
+@router.get("/tasks/history")
+def task_history(s: Session = Depends(get_session)):
+    """Finished and dropped tasks, newest first (older than 3 months they're compacted, 6 months removed;
+    what Tempus learned from them stays in its memory)."""
+    from tempus.models import Memory
+
+    rows = s.scalars(select(Task).where(Task.status.in_(("done", "dropped"))).order_by(Task.completed_at.desc().nulls_last()).limit(200))
+    return {"tasks": [{**TaskOut.model_validate(t).model_dump(mode="json"), "completed_at": t.completed_at.isoformat() if t.completed_at else None,
+                       "outcome": (t.context or {}).get("_outcome")} for t in rows],
+            "memories": [{"text": m.text, "area": m.area, "created_at": m.created_at.isoformat()}
+                         for m in s.scalars(select(Memory).order_by(Memory.id.desc()).limit(50))]}
 
 
 class InterviewIn(BaseModel):

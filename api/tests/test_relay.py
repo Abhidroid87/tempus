@@ -83,7 +83,8 @@ def test_phone_ops_apply_once_then_replan_and_ack(client, tmp_path, relay_on, fa
     seed(tmp_path)
     a = client.post("/v1/tasks", json={"title": "Read paper", "estimate_min": 60}).json()["task"]
     b = client.post("/v1/tasks", json={"title": "Email landlord", "estimate_min": 15}).json()["task"]
-    fake_llm["task_chat"] = {"reply": "Okay, tomorrow then.", "intent": "defer", "defer_until": "", "learned": [], "add_subtasks": []}
+    fake_llm["task_chat"] = {"reply": "Okay, tomorrow then.", "intent": "defer", "defer_until": "", "learned": [], "add_subtasks": [],
+                             "options": []}
     relay_on.enqueue("op-1", "task.session", {"task_id": a["id"], "started_at": (NOW - timedelta(hours=2)).isoformat(),
                                               "ended_at": (NOW - timedelta(hours=1)).isoformat(),
                                               "difficulty": "hard", "finished": True})
@@ -99,15 +100,19 @@ def test_phone_ops_apply_once_then_replan_and_ack(client, tmp_path, relay_on, fa
 
     tasks = {t["title"]: t for t in client.get("/v1/tasks", params={"status": "done"}).json()}
     assert "Read paper" in tasks
+    ai = next(c for c in relay_on.tables["tempus_comments"].values() if c["source"] == "ai")
+    relay_on.enqueue("op-5", "task.apply", {"task_id": b["id"], "comment_id": int(ai["id"].split("-")[1])}, minute=4)
+    run_sync(relay_on)  # you pressed Apply on the phone
+    assert any("Move it to" in a["summary"] for a in relay_on.tables["tempus_ai_activity"].values())
     landlord = next(t for t in client.get("/v1/tasks").json() if t["title"] == "Email landlord")
     assert landlord["not_before"] and landlord["not_before"] >= (NOW + timedelta(days=1)).date().isoformat()
     assert all(x["task_id"] != b["id"] or x["start_at"] >= (NOW + timedelta(days=1)).date().isoformat()
                for x in blocks(client, 0))
     assert any(r["title"] == "Trek" for r in relay_on.tables["tempus_pending_strategies"].values())
     assert any(c["intent"] == "defer" for c in relay_on.tables["tempus_comments"].values())
-    # the phone sees the AI's answer in that task's thread, and a notification of what it changed
-    assert any(c["source"] == "ai" and c["body"] == "Okay, tomorrow then." for c in relay_on.tables["tempus_comments"].values())
-    assert any("Moved “Email landlord”" in a["summary"] for a in relay_on.tables["tempus_ai_activity"].values())
+    # the phone sees the AI's answer in that task's thread, with the change proposed (not applied yet)
+    ai = next(c for c in relay_on.tables["tempus_comments"].values() if c["source"] == "ai" and c["body"] == "Okay, tomorrow then.")
+    assert ai["change_set"]["rows"][0]["field"] == "not_before"
 
     # A remote ack that never arrived must not re-apply the op on the next sync.
     outbox["op-1"]["status"] = "pending"

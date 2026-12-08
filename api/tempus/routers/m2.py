@@ -171,10 +171,19 @@ def shutdown(body: ShutdownIn, s: Session = Depends(get_session)):
 # ------------------------------------------------------------------ your day: plan + how it should feel
 @router.get("/day/plan")
 def day_plan(day: date | None = None, s: Session = Depends(get_session)):
-    from tempus.services import daystyle
+    from tempus.routers.common import project_after_plan
+    from tempus.services import daystyle, experiments
+    from tempus.services.planner import replan
 
+    if day is None or day == now_local().date():
+        had = experiments.today(s)
+        e = experiments.run(s)  # at most one a day; restores yesterday's
+        if e is not None and had is None:
+            replan(s, trigger="manual", reason="today's experiment")
     out = daystyle.day_plan(s, day)
+    out["experiment"] = experiments.today(s)
     s.commit()
+    project_after_plan(s)
     return out
 
 

@@ -331,31 +331,42 @@ def test_pause_dialog_sees_the_track_record(client, tmp_path):
     assert p["pattern"] and "paused it 3×, mostly “lost focus”" in p["insights"][0] and p["advice"] is None
 
 
-def test_task_chat_answers_in_context_learns_and_breaks_it_down(client, tmp_path, fake_llm):
+def test_task_chat_proposes_changes_and_only_applies_them_on_apply(client, tmp_path, fake_llm):
     seed(tmp_path)
     t = client.post("/v1/tasks", json={"title": "Portfolio site", "estimate_min": 180}).json()["task"]
     fake_llm["task_chat"] = {"reply": "Good. What does done look like: live on a domain, or just a draft?", "intent": "note",
-                             "defer_until": "", "learned": [{"key": "needs", "value": "3 case studies"}], "add_subtasks": []}
+                             "defer_until": "", "learned": [{"key": "needs", "value": "3 case studies"}], "add_subtasks": [], "options": []}
     r = client.post(f"/v1/tasks/{t['id']}/chat", json={"body": "I need to show 3 case studies"}).json()
-    assert r["reply"].endswith("draft?") and r["task"]["context"] == {"needs": "3 case studies"}
+    assert r["reply"].endswith("draft?") and r["task"]["context"] == {}  # nothing silent, even a fact to remember
+    assert r["change_set"]["rows"][0]["label"] == "Remember: needs = 3 case studies"
     assert [c["source"] for c in r["task"]["comments"]] == ["pc", "ai"]
+    r = client.post(f"/v1/tasks/{t['id']}/chat/apply", json={"comment_id": r["comment_id"]}).json()
+    assert r["task"]["context"] == {"needs": "3 case studies"}
 
-    fake_llm["task_chat"] = {"reply": "Split into three steps.", "intent": "refine", "defer_until": "",
+    fake_llm["task_chat"] = {"reply": "Split into three steps.", "intent": "refine", "defer_until": "", "options": [],
                              "learned": [{"key": "done_when", "value": "live on my domain"}],
                              "add_subtasks": ["Pick template", "Write case study 1", "Deploy"]}
     r = client.post(f"/v1/tasks/{t['id']}/chat", json={"body": "live on my domain. break it down please"}).json()
+    rows = r["change_set"]["rows"]
+    assert [x["field"] for x in rows] == ["checklist_add", "context"]
+    r = client.post(f"/v1/tasks/{t['id']}/chat/apply", json={"comment_id": r["comment_id"], "rows": [rows[0]["id"]]}).json()
     assert [c["title"] for c in r["task"]["checklist"]] == ["Pick template", "Write case study 1", "Deploy"]
-    assert r["task"]["context"] == {"needs": "3 case studies", "done_when": "live on my domain"}
+    assert r["task"]["context"] == {"needs": "3 case studies"}  # you only applied the steps
+    assert client.post(f"/v1/tasks/{t['id']}/chat/apply", json={"comment_id": r["task"]["comments"][-1]["id"]}).status_code == 409
     acts = client.get("/v1/ai/activity").json()
-    assert any("Added 3 subtask" in a["summary"] for a in acts) and any(a["kind"] == "learned" for a in acts)
-    assert all(not a["seen"] for a in acts)
+    assert any("Add 3 steps" in a["summary"] and "you applied it" in a["summary"] for a in acts)
     client.post("/v1/ai/activity/seen")
     assert all(a["seen"] for a in client.get("/v1/ai/activity").json())
     mem = client.get("/v1/ai/memory").json()
-    assert mem["tasks"][0]["context"]["done_when"] == "live on my domain"
+    assert mem["tasks"][0]["context"]["needs"] == "3 case studies"
 
-    fake_llm["task_chat"] = {"reply": "Moved to tomorrow.", "intent": "defer", "defer_until": "", "learned": [], "add_subtasks": []}
+    fake_llm["task_chat"] = {"reply": "Want me to move it to tomorrow?", "intent": "defer", "defer_until": "", "learned": [],
+                             "add_subtasks": [], "options": []}
     r = client.post(f"/v1/tasks/{t['id']}/chat", json={"body": "not today, too tired"}).json()
+    assert r["task"]["not_before"] is None  # proposed only
+    cs = r["change_set"]
+    assert cs["rows"][0]["field"] == "not_before" and cs["consequence"]  # with a before/after preview
+    r = client.post(f"/v1/tasks/{t['id']}/chat/apply", json={"comment_id": r["comment_id"]}).json()
     assert r["task"]["not_before"] >= (NOW + timedelta(days=1)).date().isoformat()
 
 
@@ -441,3 +452,95 @@ def test_plus_ten_minutes_extends_the_running_block_and_dominoes_the_rest(client
     assert after >= before
     assert client.get(f"/v1/tasks/{t['id']}/detail").json()["estimate_min"] == 60
     assert client.post(f"/v1/blocks/{blk['id'] + 999}/extend", json={"minutes": 10}).status_code in (404, 409)
+
+
+def test_draft_card_steps_become_subtasks_and_can_be_recut(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    base = {"reply": "", "ready": True, "kind": "task", "title": "Write grant intro", "why": "Funding", "goal_slug": "",
+            "days": [], "start": "", "minutes": 100, "deadline": "", "time_windows": "", "target": "", "until": "",
+            "area": "work", "steps": ["Open last year's intro (10 min)", "Outline 3 points", "Write the draft", "Send to Ana"]}
+    fake_llm["converse"] = base
+    card = client.post("/v1/chat", json={"message": "write the grant intro before Thursday"}).json()[0]["card"]
+    p = card["proposal"]
+    assert p["steps"][0].startswith("Open last year's") and p["area"] == "work"
+    fake_llm["draft_steps"] = {"steps": ["Open the call text", "Write it", "Send it"]}
+    assert client.post("/v1/chat/draft/steps", json={"proposal": p, "granularity": "coarse"}).json()["steps"] == [
+        "Open the call text", "Write it", "Send it"]
+    edited = {**p, "minutes": 120, "steps": [*p["steps"][:3], "Email it to Ana"]}
+    assert client.post("/v1/chat/draft/preview", json={"proposal": edited}).json()["preview"]["after"]
+    client.post("/v1/chat/proposal", json={"proposal": edited})
+    t = next(x for x in client.get("/v1/tasks").json() if x["title"] == "Write grant intro")
+    assert t["estimate_min"] == 120 and [c["title"] for c in t["checklist"]][-1] == "Email it to Ana"
+
+
+def test_detectors_nudge_rarely_and_listen_to_that_is_wrong(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    t = client.post("/v1/tasks", json={"title": "Do taxes", "estimate_min": 60}).json()["task"]
+    assert client.get("/v1/nudges/current").json()["nudge"] is None
+    for _ in range(3):
+        client.post("/v1/chat/change", json={"action": "defer", "kind": "task", "id": t["id"], "reason": "Not the right time"})
+    n = client.get("/v1/nudges/current").json()["nudge"]
+    assert n["kind"] == "avoidance" and n["task_id"] == t["id"] and "postponed 3×" in n["evidence"]
+    assert client.get("/v1/nudges/current").json()["nudge"]["id"] == n["id"]  # the same one until you answer
+    client.post(f"/v1/nudges/{n['id']}", json={"action": "wrong"})
+    assert client.get("/v1/nudges/current").json()["nudge"] is None  # 45-min gap + that task is quiet now
+    d = {x["kind"]: x for x in client.get("/v1/detectors").json()}
+    assert d["avoidance"]["sensitivity"] == 1.2 and d["drift"]["enabled"]
+    client.put("/v1/detectors/drift", json={"enabled": False})
+    assert not {x["kind"]: x for x in client.get("/v1/detectors").json()}["drift"]["enabled"]
+
+
+def test_one_labelled_experiment_a_day_never_on_hard_deadlines(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    hard = client.post("/v1/tasks", json={"title": "File tax return", "estimate_min": 90, "tier": 1,
+                                          "deadline": (NOW + timedelta(days=1)).isoformat()}).json()["task"]
+    soft = client.post("/v1/tasks", json={"title": "Write essay", "estimate_min": 120}).json()["task"]
+    for tid in (hard["id"], soft["id"]):
+        for _ in range(2):
+            client.post("/v1/chat/change", json={"action": "defer", "kind": "task", "id": tid, "reason": "Too tired / low energy"})
+    for tid in (hard["id"], soft["id"]):
+        client.patch(f"/v1/tasks/{tid}", json={"not_before": None})
+    e = client.get("/v1/day/plan").json()["experiment"]
+    assert e and e["task_id"] == soft["id"] and e["label"].startswith("Experiment:")
+    assert client.get("/v1/day/plan").json()["experiment"]["id"] == e["id"]  # still one
+    window = {"end": (NOW + timedelta(days=3)).isoformat()}  # the earlier postpones placed it from tomorrow on
+    blocks = [b for b in client.get("/v1/schedule", params=window).json() if b["task_id"] == soft["id"]]
+    from datetime import datetime as dt
+    assert blocks and all((dt.fromisoformat(b["end_at"]) - dt.fromisoformat(b["start_at"])).total_seconds() <= 25 * 60 for b in blocks)
+    assert client.get("/v1/ai/memory").json()["experiments"][0]["label"] == e["label"]
+
+
+def test_old_history_is_compacted_then_removed_but_the_lesson_stays(client, tmp_path):
+    seed(tmp_path)
+    from sqlalchemy import update
+
+    from tempus.db import SessionLocal
+    from tempus.models import Task
+    from tempus.services import retention
+
+    old = client.post("/v1/tasks", json={"title": "Quarterly report", "estimate_min": 120, "notes": "draft in docs"}).json()["task"]
+    older = client.post("/v1/tasks", json={"title": "Old essay", "estimate_min": 60}).json()["task"]
+    client.post(f"/v1/tasks/{old['id']}/comments", json={"body": "half way"})
+    with SessionLocal() as s:
+        s.execute(update(Task).where(Task.id == old["id"]).values(status="done", completed_at=NOW - timedelta(days=100)))
+        s.execute(update(Task).where(Task.id == older["id"]).values(status="done", completed_at=NOW - timedelta(days=200)))
+        s.commit()
+        out = retention.run(s)
+        s.commit()
+    assert out == {"compacted": 1, "deleted": 1}
+    hist = client.get("/v1/tasks/history").json()
+    kept = next(t for t in hist["tasks"] if t["title"] == "Quarterly report")
+    assert kept["notes"] == "" and kept["outcome"]["estimate_min"] == 120
+    assert not any(t["title"] == "Old essay" for t in hist["tasks"])
+    assert any("Old essay" in m["text"] for m in hist["memories"])
+    assert client.get(f"/v1/tasks/{old['id']}/detail").json()["comments"] == []
+
+
+def test_task_board_lanes(client, tmp_path):
+    seed(tmp_path)
+    a = client.post("/v1/tasks", json={"title": "Write report", "estimate_min": 50}).json()["task"]
+    b = client.post("/v1/tasks", json={"title": "Read paper", "estimate_min": 600, "time_windows": "Sat 08:00-09:00"},
+                    params={"replan_now": "false"}).json()["task"]
+    board = client.get("/v1/tasks/board").json()
+    assert any(x["id"] == a["id"] and x["next_block"] for x in board["now"] + board["next"])
+    assert any(x["id"] == b["id"] for x in board["later"] + board["next"])

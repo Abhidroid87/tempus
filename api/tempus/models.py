@@ -203,6 +203,48 @@ class PlanStyle(Base):
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
 
+class DetectorPref(Base):
+    __tablename__ = "detector_prefs"
+    kind: Mapped[str] = mapped_column(primary_key=True)
+    enabled: Mapped[bool] = mapped_column(default=True)
+    sensitivity: Mapped[float] = mapped_column(default=1.0)
+
+
+class Nudge(Base):
+    __tablename__ = "nudges"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    kind: Mapped[str]
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"))
+    block_id: Mapped[int | None] = mapped_column(BigInteger)
+    message: Mapped[str]
+    evidence: Mapped[str] = mapped_column(default="")
+    status: Mapped[str] = mapped_column(default="shown")
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Experiment(Base):
+    __tablename__ = "experiments"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    day: Mapped[date]
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id", ondelete="SET NULL"))
+    kind: Mapped[str]
+    label: Mapped[str]
+    original: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    outcome: Mapped[str | None]
+    reverted: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Memory(Base):
+    __tablename__ = "memories"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    area: Mapped[str] = mapped_column(default="other")
+    kind: Mapped[str] = mapped_column(default="approach")
+    text: Mapped[str]
+    source: Mapped[str] = mapped_column(default="")
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
 class AiActivity(Base):
     """What the AI did on its own, shown as notifications instead of a chat log."""
     __tablename__ = "ai_activity"
@@ -222,6 +264,7 @@ class TaskComment(Base):
     source: Mapped[str] = mapped_column(default="pc")
     intent: Mapped[str | None]
     options: Mapped[list[Any] | None]  # choices the AI offered in this reply
+    change_set: Mapped[dict[str, Any] | None]  # edits the side bot proposes; applied only on "Apply"
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 

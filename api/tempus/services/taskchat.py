@@ -1,8 +1,8 @@
 """A conversation inside one task, from the PC task page or the phone. The model answers you in
-context (the task, its subtasks, what it already learned, your profile, your track record), asks
-for ONE missing piece of context at a time, and acts on clear requests (postpone, drop, done, more
-urgent, new subtasks). What it learns is kept on the task (`tasks.context`) and every change it
-makes is logged to `ai_activity`, so you see what it did without reading the whole thread.
+context (the task, its subtasks, what it already learned, your profile, your track record) and asks
+for ONE missing piece of context at a time. It never edits silently: clear requests (postpone, drop,
+done, more urgent, new subtasks, a fact to remember) come back as a change set with a before/after
+preview, applied only when you press Apply. Applied changes are logged to `ai_activity`.
 """
 from __future__ import annotations
 
@@ -87,7 +87,8 @@ def _prompt(s: Session, t: Task, body: str) -> str:
         f"Goal: {goal.title}" if goal else "",
         f"Notes: {t.notes[:600]}" if t.notes else "",
         "Subtasks: " + "; ".join(f"[{'x' if c.get('done') else ' '}] {c.get('title')}" for c in t.checklist or []) if t.checklist else "",
-        "Known about this task: " + ("; ".join(f"{k}: {v}" for k, v in (t.context or {}).items()) or "nothing yet"),
+        "Known about this task: " + ("; ".join(f"{k}: {v}" for k, v in (t.context or {}).items() if not k.startswith("_")) or "nothing yet"),
+        _past(s, t),
         f"Track record: paused {pauses}x" if pauses else "",
         _today(s, now),
         "Conversation so far:",
@@ -112,57 +113,142 @@ def _today(s: Session, now: datetime) -> str:
             f"Sharpest hours: {sm.get('peak_hours') or '?'}; low-energy hours: {sm.get('low_hours') or '?'}.")
 
 
+def _past(s: Session, t: Task) -> str:
+    from tempus.services.retention import memories
+
+    past = memories(s, area=t.area, limit=5)
+    return ("Similar work before: " + " | ".join(past)) if past else ""
+
+
 def log(s: Session, kind: str, summary: str, task_id: int | None = None) -> None:
     s.add(AiActivity(kind=kind, summary=summary[:400], task_id=task_id))
 
 
 def reply(s: Session, t: Task, body: str, source: str = "pc") -> dict:
-    """Store your message, get the model's answer, apply what it understood. Raises LlmUnavailable
-    before anything is stored, so the phone's op can simply be retried later."""
+    """Store your message and the model's answer. Anything that would change the task (move it, drop
+    it, finish it, raise it, add steps, remember a fact) comes back as a proposed change set with a
+    before/after preview; nothing changes until you press Apply (`apply_changes`). Raises
+    LlmUnavailable before anything is stored, so the phone's op can simply be retried later."""
     now = now_local()
     out = llm.complete_json("task_chat", SYSTEM, _prompt(s, t, body), SCHEMA, temperature=0.3)
     intent = out.get("intent") or "note"
     s.add(TaskComment(task_id=t.id, body=body.strip(), source=source, intent=intent))
     s.flush()
-    changes: list[str] = []
+    rows: list[dict] = []
     if intent == "defer":
         try:
             day = date.fromisoformat(out.get("defer_until") or "")
         except ValueError:
             day = now.date() + timedelta(days=1)
-        t.not_before = datetime.combine(max(day, now.date() + timedelta(days=1)), time(0, 0), settings().zone)
-        changes.append(f"moved “{t.title}” to {t.not_before:%a %d %b}")
+        until = datetime.combine(max(day, now.date() + timedelta(days=1)), time(0, 0), settings().zone)
+        rows.append({"field": "not_before", "from": t.not_before.isoformat() if t.not_before else None,
+                     "to": until.isoformat(), "label": f"Move it to {until:%a %d %b} or later"})
     elif intent == "drop":
-        t.status = "dropped"
-        changes.append(f"dropped “{t.title}”")
+        rows.append({"field": "status", "from": t.status, "to": "dropped", "label": "Remove this task"})
     elif intent == "raise_priority":
-        t.importance = min(5, t.importance + 1)
-        changes.append(f"raised the priority of “{t.title}”")
+        rows.append({"field": "importance", "from": t.importance, "to": min(5, t.importance + 1),
+                     "label": f"Make it more urgent ({t.importance} → {min(5, t.importance + 1)})"})
     elif intent == "done":
-        t.remaining_min, t.status, t.completed_at = 0, "done", now
-        changes.append(f"marked “{t.title}” done")
-    learned = {str(x["key"]).strip()[:40]: str(x["value"]).strip()[:300]
-               for x in out.get("learned") or [] if x.get("key") and x.get("value")}
-    if learned:
-        t.context = {**(t.context or {}), **learned}
-        log(s, "learned", f"Learned about “{t.title}”: " + "; ".join(f"{k} = {v}" for k, v in learned.items()), t.id)
+        rows.append({"field": "status", "from": t.status, "to": "done", "label": "Mark it done"})
     steps = [x.strip()[:120] for x in out.get("add_subtasks") or [] if x and x.strip()][:8]
+    have = {c.get("title") for c in t.checklist or []}
+    steps = [x for x in steps if x not in have]
     if steps:
-        have = {c.get("title") for c in t.checklist or []}
-        t.checklist = [*(t.checklist or []), *({"id": uuid.uuid4().hex[:8], "title": x, "done": False}
-                                               for x in steps if x not in have)]
-        changes.append(f"added {len(steps)} subtask(s) to “{t.title}”")
-    for c in changes:
-        log(s, "changed", c[0].upper() + c[1:], t.id)
+        rows.append({"field": "checklist_add", "to": steps, "label": f"Add {len(steps)} step{'s' if len(steps) > 1 else ''}: "
+                     + " · ".join(steps)})
+    for x in out.get("learned") or []:
+        if x.get("key") and x.get("value"):
+            k, v = str(x["key"]).strip()[:40], str(x["value"]).strip()[:300]
+            if (t.context or {}).get(k) != v:
+                rows.append({"field": "context", "key": k, "to": v, "label": f"Remember: {k.replace('_', ' ')} = {v}"})
+    for i, r in enumerate(rows):
+        r["id"] = f"r{i + 1}"
+    change_set = {"status": "proposed", "rows": rows, **_preview(s, t, rows)} if rows else None
     options = [{**o, "key": f"o{i + 1}"} for i, o in enumerate(out.get("options") or [])
                if o.get("label") and o.get("kind")][:3] or None
     answer = TaskComment(task_id=t.id, body=(out.get("reply") or "Noted.").strip(), source="ai", intent=intent,
-                         options=options)
+                         options=options, change_set=change_set)
     s.add(answer)
     s.flush()
-    return {"intent": intent, "reply": answer.body, "learned": learned, "subtasks_added": steps, "changes": changes,
-            "options": options or [], "comment_id": answer.id,
-            "replan": intent in ("defer", "drop", "done", "raise_priority")}
+    return {"intent": intent, "reply": answer.body, "change_set": change_set, "options": options or [],
+            "comment_id": answer.id}
+
+
+def _apply_rows(s: Session, t: Task, rows: list[dict]) -> list[str]:
+    now = now_local()
+    done: list[str] = []
+    for r in rows:
+        f = r["field"]
+        if f == "not_before":
+            t.not_before = datetime.fromisoformat(r["to"])
+        elif f == "status":
+            t.status = r["to"]
+            if r["to"] == "done":
+                t.remaining_min, t.completed_at = 0, now
+        elif f == "importance":
+            t.importance = int(r["to"])
+        elif f == "checklist_add":
+            have = {c.get("title") for c in t.checklist or []}
+            t.checklist = [*(t.checklist or []), *({"id": uuid.uuid4().hex[:8], "title": x, "done": False}
+                                                   for x in r["to"] if x not in have)]
+        elif f == "context":
+            t.context = {**(t.context or {}), r["key"]: r["to"]}
+        else:
+            continue
+        done.append(r["label"])
+    s.flush()
+    return done
+
+
+def _preview(s: Session, t: Task, rows: list[dict]) -> dict:
+    """Consequence of applying the rows: this task's next blocks before and after (dry run, rolled back)."""
+    from tempus.models import Block
+    from tempus.services.planner import replan
+
+    if not any(r["field"] in ("not_before", "status", "importance") for r in rows):
+        return {"consequence": "", "before": [], "after": []}
+    now = now_local()
+    before = [{"start_at": b.start_at.isoformat(), "end_at": b.end_at.isoformat()}
+              for b in s.scalars(select(Block).where(Block.task_id == t.id, Block.status.in_(("planned", "active")),
+                                                     Block.end_at > now).order_by(Block.start_at).limit(4))]
+    nested = s.begin_nested()
+    try:
+        _apply_rows(s, t, rows)
+        out = replan(s, trigger="manual", dry_run=True)
+        after = [{"start_at": c.start.isoformat(), "end_at": c.end.isoformat()}
+                 for c in sorted(out.chunks, key=lambda c: c.start) if c.task_id == t.id][:4]
+        moved = sum(1 for c in out.chunks if c.task_id not in (None, t.id) and c.start >= now)
+    except Exception:  # noqa: BLE001 - a preview must never block the conversation
+        after, moved = [], 0
+    finally:
+        nested.rollback()
+    if not after and before:
+        text = "Frees its planned time" + (f" ({len(before)} block{'s' if len(before) > 1 else ''})" if before else "") + "."
+    elif after and before and after[0]["start_at"] != before[0]["start_at"]:
+        a, b = datetime.fromisoformat(before[0]["start_at"]), datetime.fromisoformat(after[0]["start_at"])
+        text = f"Next block moves from {a:%a %H:%M} to {b:%a %H:%M}."
+    elif after and not before:
+        text = f"Gets a block at {datetime.fromisoformat(after[0]['start_at']):%a %H:%M}."
+    else:
+        text = "Its schedule stays as it is."
+    return {"consequence": text, "before": before, "after": after}
+
+
+def apply_changes(s: Session, t: Task, comment_id: int, row_ids: list[str] | None = None, discard: bool = False) -> dict:
+    """Apply (all or some of) a proposed change set, or discard it. Logged; the caller replans."""
+    c = s.get(TaskComment, comment_id)
+    cs = c.change_set if c and c.task_id == t.id else None
+    if not cs or cs.get("status") != "proposed":
+        raise ValueError("those changes were already handled")
+    if discard:
+        c.change_set = {**cs, "status": "discarded"}
+        return {"applied": [], "replan": False}
+    rows = [r for r in cs["rows"] if row_ids is None or r["id"] in row_ids]
+    applied = _apply_rows(s, t, rows)
+    c.change_set = {**cs, "status": "applied", "applied": [r["id"] for r in rows]}
+    for label in applied:
+        log(s, "learned" if label.startswith("Remember") else "changed", f"“{t.title}”: {label} (you applied it)", t.id)
+    return {"applied": applied, "replan": any(r["field"] in ("not_before", "status", "importance") for r in rows)}
 
 
 def apply_option(s: Session, t: Task, comment_id: int, key: str, source: str = "pc") -> str:

@@ -153,8 +153,15 @@ def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
             out = taskchat.reply(s, t, str(p["body"])[:4000], source="mobile")
         except llm.LlmUnavailable as e:
             raise Deferred(str(e)) from e
-        return {"task_id": t.id, **{k: out[k] for k in ("intent", "reply", "changes")},
-                "not_before": t.not_before.isoformat() if out["intent"] == "defer" and t.not_before else None}
+        return {"task_id": t.id, "intent": out["intent"], "reply": out["reply"], "proposed": bool(out["change_set"])}
+    if op == "task.apply":  # you pressed Apply (or Discard) on the side bot's proposed changes
+        from tempus.services import taskchat
+
+        t = _task(s, p)
+        try:
+            return taskchat.apply_changes(s, t, int(p["comment_id"]), p.get("rows"), bool(p.get("discard")))
+        except ValueError as e:
+            return {"ignored": str(e)}
     if op == "task.create":
         deadline = _at(p, "deadline", now) if p.get("deadline") else None
         tier = 1 if deadline and p.get("hard_deadline") else int(p.get("tier", 2 if not deadline else 2))
@@ -179,6 +186,13 @@ def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
         except PlanError as e:
             return {"ignored": str(e)}
         return {"block_id": int(p["block_id"]), "minutes": int(p.get("minutes") or 10)}
+    if op == "nudge.answer":  # Not now / That's wrong / Don't detect this / accepted, from the phone
+        from tempus.services import detectors
+
+        try:
+            return detectors.as_dict(detectors.answer(s, int(p["nudge_id"]), str(p["action"])))
+        except ValueError as e:
+            return {"ignored": str(e)}
     if op == "task.option":  # you tapped one of the options the AI offered in a task's chat
         from tempus.services import taskchat
 
@@ -329,7 +343,8 @@ def mirror_rows(s: Session, now: datetime) -> dict[str, list[dict]]:
         "tempus_pending_strategies": [{"id": st.id, "title": st.title, "status": st.status, "questions": st.questions,
                                        "options": st.options, "updated_at": now.isoformat()} for st in strategies],
         "tempus_comments": [{"id": f"pc-{c.id}", "task_id": c.task_id, "body": c.body, "source": c.source,
-                             "intent": c.intent, "options": c.options, "created_at": c.created_at.isoformat()}
+                             "intent": c.intent, "options": c.options, "change_set": c.change_set,
+                             "created_at": c.created_at.isoformat()}
                             for c in comments],
         "tempus_chat": [{"id": f"chat-{m.id}", "role": m.role, "content": m.content, "card": m.card,
                          "created_at": m.created_at.isoformat()}
@@ -354,11 +369,12 @@ def push(s: Session, rest: Rest, now: datetime, pc_state: str) -> dict:
         rest.upsert(table, data, KEYS[table])
         if table not in HISTORY:  # history tables only grow; everything else mirrors current state
             rest.delete_except(table, KEYS[table], [r[KEYS[table]] for r in data])
-    from tempus.services import daystyle
+    from tempus.services import daystyle, detectors, experiments
 
     rest.upsert("tempus_sync_state", [{"key": "pc", "value": {
         "state": pc_state, "last_push": now.isoformat(), "tz": settings().tz}, "updated_at": now.isoformat()},
-        {"key": "day", "value": daystyle.day_plan(s), "updated_at": now.isoformat()}], "key")
+        {"key": "day", "value": {**daystyle.day_plan(s), "experiment": experiments.today(s)}, "updated_at": now.isoformat()},
+        {"key": "nudge", "value": detectors.as_dict(detectors.current(s)), "updated_at": now.isoformat()}], "key")
     return {t: len(d) for t, d in rows.items()}
 
 
