@@ -2,6 +2,7 @@ import { CalendarDays, Loader2, Send, UserRound, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ChatMsg, Option, PatternCheck, Profile, Question, TaskDraft, Verification, WaitingFor } from "../api";
 import { api, hm } from "../api";
+import { DayFill, type DayFillProposal } from "./DayFill";
 import { VerificationPanel } from "./TaskForm";
 import { Button, ErrorText, Input, cn } from "./ui";
 
@@ -102,6 +103,7 @@ function TaskDraftCard({ draft, v, onLocked, onGhost }: {
   draft: Record<string, unknown>; v: Verification; onLocked: () => void; onGhost: (g: Verification["ghost"] | null) => void;
 }) {
   const [state, setState] = useState<"draft" | "locked" | "error">("draft");
+  const [fill, setFill] = useState<DayFillProposal | null>(null);
   return (
     <div className="mt-2 space-y-2">
       <VerificationPanel v={v} />
@@ -109,12 +111,14 @@ function TaskDraftCard({ draft, v, onLocked, onGhost }: {
         <div className="flex gap-2">
           <Button variant="ghost" onClick={() => onGhost(v.ghost)}>Preview on timeline</Button>
           <Button variant="primary" disabled={!v.lockable}
-            onClick={() => api("/tasks", { json: draft }).then(() => { setState("locked"); onGhost(null); onLocked(); }).catch(() => setState("error"))}>
+            onClick={() => api<{ day_fill?: DayFillProposal }>("/tasks?propose_fill=true", { json: draft })
+              .then((r) => { setState("locked"); setFill(r.day_fill ?? null); onGhost(null); onLocked(); }).catch(() => setState("error"))}>
             Lock in
           </Button>
         </div>
       )}
       {state === "locked" && <p className="text-xs text-muted">Locked and scheduled.</p>}
+      {state === "locked" && fill && <DayFill proposal={fill} onDone={onLocked} compact />}
       {state === "error" && <p className="text-xs text-tier1">Couldn't lock it; the plan may have changed. Ask again.</p>}
     </div>
   );
@@ -124,6 +128,7 @@ function StrategyCard({ strategyId, initial, onChanged, onGhost }: {
   strategyId: number; initial: WaitingFor | null; onChanged: () => void; onGhost: (g: Verification["ghost"] | null) => void;
 }) {
   const [waiting, setWaiting] = useState<WaitingFor | null>(initial);
+  const [fill, setFill] = useState<DayFillProposal | null>(null);
   const [status, setStatus] = useState<string>("negotiating");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -136,8 +141,8 @@ function StrategyCard({ strategyId, initial, onChanged, onGhost }: {
   async function step(path: "answer" | "confirm", body: unknown) {
     setBusy(true); setError(null);
     try {
-      const r = await api<{ strategy: { status: string }; waiting_for: WaitingFor | null }>(`/strategies/${strategyId}/${path}`, { json: body });
-      setStatus(r.strategy.status); setWaiting(r.waiting_for);
+      const r = await api<{ strategy: { status: string }; waiting_for: WaitingFor | null; result?: { day_fill?: DayFillProposal } }>(`/strategies/${strategyId}/${path}`, { json: body });
+      setStatus(r.strategy.status); setWaiting(r.waiting_for); setFill(r.result?.day_fill ?? null);
       if (r.strategy.status === "locked") onChanged();
     } catch (e) {
       setError((e as Error).message);
@@ -146,7 +151,9 @@ function StrategyCard({ strategyId, initial, onChanged, onGhost }: {
     }
   }
 
-  if (status === "locked") return <p className="mt-2 text-xs font-medium">Locked into your schedule ✓</p>;
+  if (status === "locked") return (
+    <div><p className="mt-2 text-xs font-medium">Locked into your schedule ✓</p>{fill && <DayFill proposal={fill} onDone={onChanged} compact />}</div>
+  );
   if (status === "rejected") return <p className="mt-2 text-xs text-muted">Rejected; nothing was scheduled.</p>;
   if (!waiting) return null;
   return (

@@ -60,7 +60,7 @@ def list_anchors(s: Session = Depends(get_session)):
 
 
 @router.post("/tasks")
-def create_task(body: TaskIn, replan_now: bool = True, s: Session = Depends(get_session)):
+def create_task(body: TaskIn, replan_now: bool = True, propose_fill: bool = False, s: Session = Depends(get_session)):
     goal = goal_by_slug(s, body.goal_slug)
     t = Task(
         title=body.title, tier=body.tier, importance=body.importance, estimate_min=body.estimate_min,
@@ -78,7 +78,13 @@ def create_task(body: TaskIn, replan_now: bool = True, s: Session = Depends(get_
     plan = replan(s, trigger="insert", reason=f"new task {t.id}", new_task_id=t.id).summary() if replan_now else None
     s.commit()
     project_after_plan(s)
-    return {"task": TaskOut.model_validate(t), "plan": plan}
+    out = {"task": TaskOut.model_validate(t), "plan": plan}
+    if propose_fill:  # anti-idle: offer to use the rest of the day too (proposal only, nothing locked)
+        from tempus.services import dayfill
+
+        out["day_fill"] = dayfill.propose(s)
+        s.rollback()
+    return out
 
 
 @router.get("/tasks", response_model=list[TaskOut])

@@ -4,6 +4,7 @@ import type { Dashboard, Ghost, Task, TaskDetail } from "./api";
 import { ApiError, api, captureKeyFromUrl, clearKey, getKey, pct, setKey } from "./api";
 import { ChatDrawer } from "./components/ChatDrawer";
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
+import { DayFillDialog } from "./components/DayFill";
 import { DriftNudge } from "./components/DriftNudge";
 import { CompleteDialog, PauseDialog } from "./components/FocusCard";
 import { FocusMode } from "./components/FocusMode";
@@ -42,6 +43,7 @@ export function App() {
   const [dialog, setDialog] = useState<"pause" | "done" | null>(null);
   const [interviewReq, setInterviewReq] = useState(0);
   const [chatPrefill, setChatPrefill] = useState<string | undefined>();
+  const [fillOpen, setFillOpen] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -81,6 +83,7 @@ export function App() {
     ...(current?.status === "active" && current.task_id ? [{ id: "pause", group: "Do", label: "Pause current task", run: () => setDialog("pause") }] : []),
     ...(current ? [{ id: "done", group: "Do", label: "Complete current block", run: () => setDialog("done") }] : []),
     { id: "review", group: "Do", label: "End-of-day review", run: () => setReview(true) },
+    { id: "fill", group: "Do", label: "Fill my free time (profile-based day strategy)", run: () => setFillOpen(true) },
     { id: "profile", group: "Settings", label: "Edit my profile (what I do, want, why, how I work)", run: () => { setChat(true); setInterviewReq((n) => n + 1); } },
     { id: "today", group: "Go to", label: "Jump to today", run: () => go("today", isoDay(new Date())) },
     { id: "theme", group: "Settings", label: "Toggle theme (light / dark / system)", run: () => { cycleTheme(); } },
@@ -104,7 +107,7 @@ export function App() {
         <div className="mx-auto max-w-7xl p-5">
           <ErrorText error={error} />
           {view === "today" && <TodayView day={day} dash={dash} tasks={tasks} anchorGoal={anchorGoal} ghost={ghost} version={version}
-            onChanged={refresh} onEdit={openTask} onFocus={() => setFocus(true)} clearGhost={() => setGhost(null)} />}
+            onChanged={refresh} onEdit={openTask} onFocus={() => setFocus(true)} clearGhost={() => setGhost(null)} onFill={() => setFillOpen(true)} />}
           {view === "calendar" && <CalendarView day={day} tasks={tasks} version={version} onChanged={refresh} onEdit={openTask} />}
           {view === "plans" && <PlansView tasks={tasks} version={version} onChanged={refresh} onEdit={openTask} onChat={() => setChat(true)} />}
           <Suspense fallback={<p className="text-sm text-muted">Loading view…</p>}>
@@ -121,6 +124,7 @@ export function App() {
         interviewRequest={interviewReq} prefill={chatPrefill} />
       <CommandPalette actions={actions} tasks={Object.values(tasks)} onOpenTask={openTask} />
       <ReviewDialog open={review} onClose={() => setReview(false)} onDone={refresh} />
+      <DayFillDialog open={fillOpen} onClose={() => setFillOpen(false)} onDone={refresh} />
       <DriftNudge onChanged={refresh} />
       <FreeTimePrompt onChanged={refresh} onChat={(t) => { setChatPrefill(t); setChat(true); }} />
       {focus && current && (

@@ -149,3 +149,56 @@ def test_end_of_day_review_writes_journal_and_plans_tomorrow(client, tmp_path):
     assert "tomorrow" in r
     j = client.get(f"/v1/goals/piano/journal/{NOW.date().isoformat()}").json()
     assert j["did_today"] == "Hanon 1-3"
+
+
+def test_planning_on_a_free_day_proposes_filling_the_rest_from_profile_and_backlog(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    fake_llm["profile_summary"] = {
+        "identity": "You are a developer.", "current_focus": ["job"], "work_style": "deep_focus", "preferred_block_min": 50,
+        "aspirations": [{"title": "Learn Rust", "why": "systems programming career"}],
+        "peak_hours": "09:00-12:00", "low_hours": "after 16:00", "pitfalls": ["phone", "YouTube"],
+        "availability": [{"days": ["mon", "tue", "wed", "thu", "fri"], "start": "09:00", "end": "17:00"}]}
+    client.put("/v1/profile", json={"answers": {"doing": "dev"}})
+    client.put(f"/v1/goals/piano/journal/{NOW.date().isoformat()}", json={"did_today": "scales", "next_ideas": "Hanon 4 at 80 bpm"})
+    backlog = client.post("/v1/tasks", params={"replan_now": "false"},
+                          json={"title": "Refactor billing module", "estimate_min": 90, "cognitive_demand": "fresh_mind"}).json()["task"]
+
+    r = client.post("/v1/tasks", params={"propose_fill": "true"}, json={"title": "Write client report", "estimate_min": 60}).json()
+    fill = r["day_fill"]
+    assert fill["free_min"] >= 240, fill  # 09:00-17:00 minus lunch and the report: most of the day is free
+    sources = {i["source"] for i in fill["items"]}
+    assert {"journal", "profile"} <= sources
+    # the backlog task was placed into today by the same replan; the proposal fills what's left around it
+    assert any(b["task_id"] == backlog["id"] for b in blocks(client))
+    assert fill["fill_min"] >= fill["free_min"] * 0.5        # actually fills the day...
+    assert fill["fill_min"] <= fill["free_min"] * 0.8 + 50   # ...but keeps real rest
+    assert any("phone" in reason for reason in fill["reasons"])  # explains it against your derailers
+    late_fresh = [i for i in fill["items"] if i["fresh_mind"] and i["start_at"][11:13] >= "16"]
+    assert not late_fresh  # fresh-mind work kept out of low-energy hours (after 16:00)
+    assert all(i["planned_start"] for i in fill["items"])  # each item has a real slot (solver dry-run)
+    assert len(client.get("/v1/tasks").json()) == 2  # proposal only: nothing new was created
+    unplaced = client.post("/v1/tasks", params={"replan_now": "false"}, json={"title": "Read paper", "estimate_min": 40}).json()["task"]
+    again = client.post("/v1/day-fill/propose").json()
+    assert any(i.get("task_id") == unplaced["id"] and i["source"] == "backlog" for i in again["items"])  # unplaced work comes first
+
+    items = [i for i in again["items"] if i.get("task_id") != unplaced["id"]]
+    done = client.post("/v1/day-fill/confirm", json={"items": [*items[:-1], {**items[-1], "accepted": False}]}).json()
+    assert done["locked"] == len(items) - 1
+    tasks = client.get("/v1/tasks").json()
+    fillers = [t for t in tasks if t["source"] == "ai"]
+    assert fillers and all(t["tier"] == 3 for t in fillers)  # never pushes real work
+    today = [b for b in blocks(client) if b["task_id"]]
+    assert {b["task_id"] for b in today} >= {t["id"] for t in fillers}  # they landed today
+
+
+def test_strategy_lock_includes_a_day_fill_proposal(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    fake_llm["strategy_extract"] = {"title": "Essay", "summary": "s", "why": "w", "questions": [], "time_windows": [],
+                                    "tasks": [{"title": "Outline", "estimate_min": 30, "cognitive_demand": "free_time", "depends_on": [], "why": ""}]}
+    client.put(f"/v1/goals/piano/journal/{NOW.date().isoformat()}", json={"did_today": "x", "next_ideas": "Hanon 5"})
+    sid = client.post("/v1/strategies", json={"raw_input": "essay"}).json()["strategy"]["id"]
+    client.post(f"/v1/strategies/{sid}/answer", json={"answers": {"deadline": "", "start": "", "cognitive_demand": "mixed", "mode": "lenient", "goal": ""}})
+    r = client.post(f"/v1/strategies/{sid}/confirm", json={"option": "A"}).json()
+    assert r["strategy"]["status"] == "locked"
+    fill = r["result"]["day_fill"]
+    assert fill["free_min"] > 0 and any("Hanon 5" in i["title"] for i in fill["items"])

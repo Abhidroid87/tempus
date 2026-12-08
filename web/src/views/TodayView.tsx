@@ -1,4 +1,4 @@
-import { Coffee } from "lucide-react";
+import { CalendarPlus, Coffee } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { ActivityDay, Block, DailyAnalytics, Dashboard, Ghost, Task } from "../api";
 import { api, mins } from "../api";
@@ -8,7 +8,7 @@ import { FocusCard } from "../components/FocusCard";
 import { PeriodNav } from "../components/PeriodNav";
 import { GoalSlot } from "../components/SlotsGrid";
 import { TaskRow } from "../components/TaskRow";
-import { Card, ErrorText, cn } from "../components/ui";
+import { Button, Card, ErrorText, cn } from "../components/ui";
 import { addDays, go, isoDay } from "../lib/router";
 
 // Today, laid out like ActivityWatch's Activity page: heading + muted metadata, period controls,
@@ -17,10 +17,10 @@ import { addDays, go, isoDay } from "../lib/router";
 interface Props {
   day: string; dash: Dashboard; tasks: Record<number, Task>; anchorGoal: Record<number, string>;
   ghost: Ghost[] | null; version: number;
-  onChanged: () => void; onEdit: (id: number) => void; onFocus: () => void; clearGhost: () => void;
+  onChanged: () => void; onEdit: (id: number) => void; onFocus: () => void; clearGhost: () => void; onFill: () => void;
 }
 
-export function TodayView({ day, dash, tasks, anchorGoal, ghost, version, onChanged, onEdit, onFocus, clearGhost }: Props) {
+export function TodayView({ day, dash, tasks, anchorGoal, ghost, version, onChanged, onEdit, onFocus, clearGhost, onFill }: Props) {
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [activity, setActivity] = useState<ActivityDay | null>(null);
   const [usage, setUsage] = useState<DailyAnalytics | null>(null);
@@ -60,7 +60,10 @@ export function TodayView({ day, dash, tasks, anchorGoal, ghost, version, onChan
             {activity?.available ? mins(Math.round(pcMin)) : "ActivityWatch off"} · <b>Model</b> {dash.model}
           </p>
         </div>
-        <PeriodNav day={day} onDay={(d) => go("today", d)} />
+        <div className="flex flex-wrap items-center gap-2">
+          {isToday && <Button onClick={onFill}><CalendarPlus size={14} /> Fill my free time</Button>}
+          <PeriodNav day={day} onDay={(d) => go("today", d)} />
+        </div>
       </header>
 
       {usage && (

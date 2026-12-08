@@ -162,3 +162,28 @@ def shutdown(body: ShutdownIn, s: Session = Depends(get_session)):
     s.commit()
     return {"tomorrow": analytics.day_review(s, date.fromordinal(today.toordinal() + 1))["tomorrow"],
             "subtasks": report["subtasks"], "plateaus": report["plateaus"]}
+
+
+# ------------------------------------------------------------------ anti-idle day strategy
+@router.post("/day-fill/propose")
+def day_fill_propose(hours: int | None = None, s: Session = Depends(get_session)):
+    from tempus.services import dayfill
+
+    out = dayfill.propose(s, hours)
+    s.rollback()
+    return out
+
+
+class DayFillIn(BaseModel):
+    items: list[dict]
+
+
+@router.post("/day-fill/confirm")
+def day_fill_confirm(body: DayFillIn, s: Session = Depends(get_session)):
+    from tempus.routers.common import project_after_plan
+    from tempus.services import dayfill
+
+    out = dayfill.confirm(s, body.items)
+    s.commit()
+    project_after_plan(s)
+    return out

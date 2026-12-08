@@ -40,10 +40,15 @@ def _run(request: Request, s: Session, st: Strategy, payload) -> dict:
         s.commit()
     except OSError:
         s.rollback()
+    result = state.get("result")
     if st.status == "locked":
         project_after_plan(s)
+        from tempus.services import dayfill
+
+        result = {**(result or {}), "day_fill": dayfill.propose(s)}  # proposal only; you confirm it
+        s.rollback()
     return {"strategy": StrategyOut.model_validate(st), "waiting_for": pending[0].value if pending else None,
-            "result": state.get("result")}
+            "result": result}
 
 
 @router.post("")
