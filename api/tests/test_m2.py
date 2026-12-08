@@ -1,0 +1,151 @@
+"""Milestone 2: finance odds, transaction verification, analytics, drift, graph, shutdown review."""
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+from tests.conftest import NOW
+from tests.test_api_flow import blocks, seed
+
+
+def add_tx(client, day: date, amount: float, direction="expense", category="food", necessity="useful", goal=None):
+    r = client.post("/v1/finance/transactions", json={"occurred_on": day.isoformat(), "amount": amount, "direction": direction,
+                                                      "category": category, "necessity": necessity, "goal_slug": goal})
+    assert r.status_code == 200, r.text
+
+
+def months_back(n: int) -> date:
+    y, m = NOW.year, NOW.month - n
+    while m <= 0:
+        y, m = y - 1, m + 12
+    return date(y, m, 10)
+
+
+def history(client, months=6, income=60000, spend=45000, waste=5000):
+    for i in range(1, months + 1):
+        d = months_back(i)
+        add_tx(client, d, income, "income", "salary")
+        add_tx(client, d, spend - waste, category="rent", necessity="essential")
+        add_tx(client, d, waste, category="delivery", necessity="waste")
+
+
+def test_finance_odds_need_history_and_respond_to_cuts(client, tmp_path):
+    seed(tmp_path)
+    client.post("/v1/finance/goals", json={"slug": "emergency", "title": "Emergency fund", "target_amount": 150000,
+                                           "target_date": (NOW + timedelta(days=270)).date().isoformat(), "saved_amount": 40000})
+    g = client.get("/v1/finance/goals").json()[0]
+    assert g["enough_data"] is False and g["p_hit"] is None  # no fake certainty without data
+
+    history(client)
+    g = client.get("/v1/finance/goals", params={"cut": 5000}).json()[0]
+    assert g["enough_data"] and g["history_months"] == 6 and g["months_left"] == 9
+    assert g["monthly_net_mean"] == 15000 and g["waste_monthly_avg"] == 5000
+    # 40k + 9 x 15k = 175k >= 150k with zero variance -> certain; the cut can only help
+    assert g["p_hit"] == 1.0 and g["p_hit_with_cut"] == 1.0
+    assert len(g["fan"]) == 9 and g["fan"][-1]["p50"] == 175000
+
+
+def test_finance_odds_reflect_variance(client, tmp_path):
+    seed(tmp_path)
+    client.post("/v1/finance/goals", json={"slug": "laptop", "title": "New laptop", "target_amount": 90000,
+                                           "target_date": (NOW + timedelta(days=95)).date().isoformat(), "saved_amount": 30000})
+    for i, net in enumerate([30000, -5000, 25000, 0, 20000, 10000], start=1):
+        add_tx(client, months_back(i), 50000, "income", "salary")
+        add_tx(client, months_back(i), 50000 - net, category="living", necessity="essential")
+    g = client.get("/v1/finance/goals", params={"cut": 10000}).json()[0]
+    assert 0.0 < g["p_hit"] < 1.0
+    assert g["p_hit_with_cut"] > g["p_hit"]
+    assert g["fan"][-1]["p10"] < g["fan"][-1]["p50"] < g["fan"][-1]["p90"]
+
+
+def test_transaction_verification_flags_duplicates_and_goal_impact(client, tmp_path):
+    seed(tmp_path)
+    client.post("/v1/finance/goals", json={"slug": "trip", "title": "Goa trip", "target_amount": 60000,
+                                           "target_date": (NOW + timedelta(days=60)).date().isoformat(), "saved_amount": 20000})
+    for i, net in enumerate([25000, 15000, 20000], start=1):
+        add_tx(client, months_back(i), 40000, "income", "salary")
+        add_tx(client, months_back(i), 40000 - net, category="living", necessity="essential")
+    today = NOW.date().isoformat()
+    add_tx(client, NOW.date(), 799, category="delivery", necessity="waste")
+    v = client.post("/v1/verify/transaction", json={"occurred_on": today, "amount": 799, "category": "delivery",
+                                                    "necessity": "waste"}).json()
+    codes = {c["code"] for c in v["checks"]}
+    assert "duplicate" in codes and "waste" in codes
+    big = client.post("/v1/verify/transaction", json={"occurred_on": today, "amount": 30000, "category": "gadgets",
+                                                      "necessity": "waste"}).json()
+    impact = [c for c in big["checks"] if c["code"] == "goal_impact"]
+    assert impact and "Goa trip" in impact[0]["message"]
+
+
+def test_finance_summary_splits_spending(client, tmp_path):
+    seed(tmp_path)
+    today = NOW.date()
+    add_tx(client, today, 50000, "income", "salary")
+    add_tx(client, today, 20000, category="rent", necessity="essential")
+    add_tx(client, today, 1500, category="delivery", necessity="waste")
+    s = client.get("/v1/finance/summary").json()
+    assert s["income"] == 50000 and s["spend"] == 21500 and s["by_necessity"]["waste"] == 1500
+    assert list(s["by_category"]) == ["rent", "delivery"] and len(s["transactions"]) == 3
+    tid = s["transactions"][0]["id"]
+    assert client.delete(f"/v1/finance/transactions/{tid}").status_code == 200
+
+
+def test_patterns_and_odds_trend(client, tmp_path):
+    seed(tmp_path)
+    t = client.post("/v1/tasks", json={"title": "Deep work", "estimate_min": 60}).json()["task"]
+    blk = next(b for b in blocks(client) if b["task_id"] == t["id"])
+    client.post(f"/v1/blocks/{blk['id']}/start")
+    from tempus.services import planner
+
+    planner.clock = lambda: NOW + timedelta(minutes=25)
+    client.post(f"/v1/blocks/{blk['id']}/pause", json={"resume_mode": "immediate", "reason": "sleepy"})
+    p = client.get("/v1/analytics/patterns").json()
+    assert sum(sum(r) for r in p["pause_heatmap"]["sleepy"]) == 1
+    trend = client.get("/v1/analytics/odds-trend", params={"weeks": 4}).json()
+    assert trend[0]["slug"] == "piano" and len(trend[0]["points"]) == 4
+
+
+def test_daily_analytics_and_drift_use_activitywatch(client, tmp_path, monkeypatch):
+    seed(tmp_path)
+    t = client.post("/v1/tasks", json={"title": "Write report", "estimate_min": 60}).json()["task"]
+    blk = next(b for b in blocks(client) if b["task_id"] == t["id"])
+    client.post(f"/v1/blocks/{blk['id']}/start")
+    from tempus.services import activity, planner
+
+    start = NOW
+    fake = {"available": True, "afk": [], "events": [
+        {"start_at": start.isoformat(), "end_at": (start + timedelta(minutes=20)).isoformat(), "app": "code", "title": "report"},
+        {"start_at": (start + timedelta(minutes=20)).isoformat(), "end_at": (start + timedelta(minutes=35)).isoformat(),
+         "app": "firefox", "title": "YouTube - funny cats"}]}
+    monkeypatch.setattr(activity, "day", lambda d: fake if d == NOW.date() else {"available": True, "events": [], "afk": []})
+    planner.clock = lambda: NOW + timedelta(minutes=40)
+    d = client.get("/v1/activity/drift").json()
+    assert d["drift_min"] == 15 and d["nudge"] and d["top_app"] == "firefox"
+    a = client.get("/v1/analytics/daily", params={"days": 3}).json()
+    assert a["days"][-1]["pc_active_min"] == 35 and a["days"][-1]["distracted_min"] == 15
+    assert a["top_apps"][0]["app"] == "code"
+
+
+def test_knowledge_graph_links_tasks_goals_friction(client, tmp_path):
+    seed(tmp_path)
+    t = client.post("/v1/tasks", json={"title": "Scales", "estimate_min": 30, "goal_slug": "piano"}).json()["task"]
+    blk = next(b for b in blocks(client) if b["task_id"] == t["id"])
+    client.post(f"/v1/blocks/{blk['id']}/start")
+    client.post(f"/v1/blocks/{blk['id']}/pause", json={"resume_mode": "later", "reason": "lost_focus"})
+    g = client.get("/v1/graph").json()
+    ids = {n["id"] for n in g["nodes"]}
+    assert {"goal:piano", f"task:{t['id']}", "friction:lost_focus"} <= ids
+    pairs = {(e["from"], e["to"]) for e in g["edges"]}
+    assert (f"task:{t['id']}", "goal:piano") in pairs and (f"task:{t['id']}", "friction:lost_focus") in pairs
+    assert next(n for n in g["nodes"] if n["id"] == "goal:piano")["path"] == "Goals/piano/piano"
+
+
+def test_end_of_day_review_writes_journal_and_plans_tomorrow(client, tmp_path):
+    seed(tmp_path)
+    client.post("/v1/tasks", json={"title": "Plan Q1", "estimate_min": 60})
+    day = client.get("/v1/review/day").json()
+    assert day["planned_min"] >= 60 and day["goals"][0]["slug"] == "piano"
+    r = client.post("/v1/review/shutdown", json={"rating": 4, "energy": 3, "use_llm": False, "journals": [
+        {"slug": "piano", "did_today": "Hanon 1-3", "next_ideas": "Try 4"}]}).json()
+    assert "tomorrow" in r
+    j = client.get(f"/v1/goals/piano/journal/{NOW.date().isoformat()}").json()
+    assert j["did_today"] == "Hanon 1-3"

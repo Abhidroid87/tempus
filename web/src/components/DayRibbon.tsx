@@ -11,6 +11,16 @@ interface Props {
   activity: ActivityDay | null;
   ghost: Ghost[] | null;
   onSelectTask?: (taskId: number) => void;
+  day?: string;   // YYYY-MM-DD shown (default today)
+  days?: number;  // >1 = multi-day timeblock view
+}
+
+function windowFor(day: string | undefined, days: number): [Date, Date] {
+  const start = day ? new Date(`${day}T00:00:00`) : new Date();
+  start.setHours(days > 1 ? 0 : 6, 0, 0, 0);
+  const end = new Date(start);
+  if (days > 1) end.setDate(end.getDate() + days); else end.setHours(24, 0, 0, 0);
+  return [start, end];
 }
 
 // Scroll to where a draft would land (it may be tomorrow), keeping a little context around it.
@@ -28,7 +38,7 @@ const { Timeline } = vis;
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
-export function DayRibbon({ blocks, tiers, activity, ghost, onSelectTask }: Props) {
+export function DayRibbon({ blocks, tiers, activity, ghost, onSelectTask, day, days = 1 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const tl = useRef<InstanceType<typeof Timeline> | null>(null);
   const items = useRef<DataSetLike>(new DataSet());
@@ -38,13 +48,10 @@ export function DayRibbon({ blocks, tiers, activity, ghost, onSelectTask }: Prop
 
   useEffect(() => {
     if (!host.current) return;
-    const start = new Date();
-    start.setHours(6, 0, 0, 0);
-    const end = new Date(start);
-    end.setHours(24, 0, 0, 0);
+    const [start, end] = windowFor(day, days);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     tl.current = new Timeline(host.current, items.current as any, groups.current as any, {
-      start, end, stack: false, zoomMin: 60 * 60 * 1000, zoomMax: 36 * 60 * 60 * 1000,
+      start, end, stack: false, zoomMin: 60 * 60 * 1000, zoomMax: 10 * 24 * 60 * 60 * 1000,
       margin: { item: { horizontal: 1, vertical: 6 } }, orientation: "top", selectable: true,
       showCurrentTime: true, groupHeightMode: "fixed", maxHeight: 260,
       tooltip: { followMouse: true, overflowMethod: "cap" },
@@ -55,7 +62,12 @@ export function DayRibbon({ blocks, tiers, activity, ghost, onSelectTask }: Prop
       if (id && id.startsWith("p-t")) select.current?.(Number(id.split("-")[2]));
     });
     return () => tl.current?.destroy();
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const [start, end] = windowFor(day, days);
+    tl.current?.setWindow(start, end, { animation: false });
+  }, [day, days]);
 
   useEffect(() => {
     // activity === null means "preview mode": no Actual lane, just Now vs If locked.

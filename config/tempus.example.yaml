@@ -10,3 +10,6 @@ planning:
   default_min_block_min: 25
   # After a "later" pause, the task is not rescheduled sooner than this.
   pause_later_cooldown_min: 60
+  # Drift nudge (at most once per block): minutes in these apps/titles during a task block.
+  distracting: [youtube, netflix, instagram, reddit, twitter, x.com, facebook, whatsapp, telegram, discord, twitch]
+  drift_nudge_min: 10

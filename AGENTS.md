@@ -93,7 +93,24 @@ This file is the contract for every coding session. Read it fully before changin
 - `replan()` is the **only** writer of `planned` blocks. The DB `EXCLUDE` constraint
   `schedule_blocks_no_overlap` enforces zero overlap independently.
 
-## Web UI (Milestone 1)
+## Web UI (Milestones 1 + 2)
+
+Views (hash routes, collapsible sidebar): Today (`#/today/YYYY-MM-DD`), Calendar (week timeblock +
+Kanban, drag = verify then lock), Plans & backlog, Goals & finance (odds trends, Monte Carlo fan with
+"what if I cut X"), Analytics (AW-style usage, top apps, pause heatmap, energy by hour), Knowledge graph
+(vis-network, opens notes via `obsidian://`). Global: Ctrl+K palette (cmdk), Focus mode, drift nudge
+(once per block), free-time prompt (gaps in your profile hours, max every 10 min, snoozable),
+guided end-of-day review (`/v1/review/shutdown` runs the nightly review early).
+- **Design language is borrowed, not invented:** tokens, period controls, top-apps bars and colours
+  follow ActivityWatch's aw-webui (MPL-2.0); task rows and focus ring follow super-productivity (MIT).
+  Both are in `references/` (git-ignored). Check them before adding new UI patterns.
+- **Profile** (`/v1/profile`, `services/profile.py`): fixed interview questions; the model only
+  summarises. `profile.context()` is prepended to plan drafts, chat routing, alignment and nightly
+  practice; `profile.availability()` is the default time window for new work.
+- **Chat intents:** plan (Draft -> Confirm -> Lock), task (asks 7 questions first, then verify),
+  drop/defer (match -> ask WHY -> confirm; the reason is stored as a task comment), question.
+
+## Web UI (Milestone 1 notes)
 
 `web/` is a Vite + React + Tailwind app (shadcn-style components on Radix, `vis-timeline` for the
 day ribbon). The API image builds it in a Node stage (`api/Dockerfile`, build context = repo root)

@@ -242,6 +242,14 @@ class RelayOp(Base):
     processed_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
+class Profile(Base):
+    __tablename__ = "profile"
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, default=1)
+    answers: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    summary: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
 class LlmCall(Base):
     __tablename__ = "llm_calls"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

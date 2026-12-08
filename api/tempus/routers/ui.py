@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import date, timedelta
+from pathlib import Path
+
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -12,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from tempus import graph
 from tempus.config import settings
+from tempus.routers.common import project_after_plan
 from tempus.db import get_session
 from tempus.llm import LlmUnavailable
 from tempus.models import (Anchor, Block, ChatMessage, Goal, PauseLog, SessionLog, Strategy, Task, TaskComment)
@@ -108,6 +112,7 @@ def dashboard(s: Session = Depends(get_session)):
         "goals": goals,
         "pending_strategies": [StrategyOut.model_validate(st).model_dump(mode="json") for st in pending],
         "model": settings().ollama_model,
+        "vault_name": Path(settings().vault_host_path).name if settings().vault_host_path else "Tempus",
     }
 
 
@@ -182,3 +187,91 @@ def chat_send(body: ChatIn, request: Request, s: Session = Depends(get_session))
 @router.get("/activity/day")
 def activity_day(day: date | None = None):
     return activity.day(day or now_local().date())
+
+
+@router.post("/chat/task")
+def chat_task(body: dict, s: Session = Depends(get_session)):
+    """Answers from a task_questions card -> verification card (nothing is scheduled yet)."""
+    msg = chat.answer_task(s, body.get("draft") or {})
+    s.commit()
+    return [{"id": msg.id, "role": msg.role, "content": msg.content, "card": msg.card, "created_at": msg.created_at.isoformat()}]
+
+
+class ProfileIn(BaseModel):
+    answers: dict[str, str]
+
+
+@router.get("/profile")
+def get_profile(s: Session = Depends(get_session)):
+    from tempus.services import profile
+
+    p = s.get(profile.Profile, 1)
+    return {"questions": profile.QUESTIONS, "answers": p.answers if p else {}, "summary": p.summary if p else {},
+            "complete": bool(p and p.summary and not p.summary.get("pending"))}
+
+
+@router.put("/profile")
+def put_profile(body: ProfileIn, s: Session = Depends(get_session)):
+    from tempus.services import profile
+
+    p = profile.save_answers(s, body.answers)
+    s.commit()
+    return {"questions": profile.QUESTIONS, "answers": p.answers, "summary": p.summary,
+            "complete": not p.summary.get("pending")}
+
+
+class ChangeIn(BaseModel):
+    action: Literal["drop", "defer"]
+    kind: Literal["task", "plan"]
+    id: int
+    reason: str = Field(min_length=1, max_length=200)
+    note: str = ""
+    until: str = ""
+
+
+@router.post("/chat/change")
+def chat_change(body: ChangeIn, s: Session = Depends(get_session)):
+    """Confirmed drop/postpone from a change_confirm card: applies it, keeps your reason, replans."""
+    try:
+        msg = chat.apply_change(s, body.action, body.kind, body.id, body.reason, body.note, body.until)
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+    s.commit()
+    project_after_plan(s)
+    return [{"id": msg.id, "role": msg.role, "content": msg.content, "card": msg.card, "created_at": msg.created_at.isoformat()}]
+
+
+@router.get("/suggestions/free-time")
+def free_time(s: Session = Depends(get_session)):
+    from tempus.services.freetime import free_time as find
+
+    return find(s)
+
+
+class AlternativeIn(BaseModel):
+    action: Literal["drop", "defer"]
+    task_id: int
+    key: Literal["split", "peak", "lighter"]
+    reason: str = ""
+
+
+@router.post("/chat/alternative")
+def chat_alternative(body: AlternativeIn, s: Session = Depends(get_session)):
+    try:
+        msg = chat.apply_alternative(s, body.action, body.task_id, body.key, body.reason)
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+    s.commit()
+    project_after_plan(s)
+    return [{"id": msg.id, "role": msg.role, "content": msg.content, "card": msg.card, "created_at": msg.created_at.isoformat()}]
+
+
+@router.get("/tasks/{task_id}/patterns")
+def task_patterns(task_id: int, action: str = "pause", coach: bool = False, s: Session = Depends(get_session)):
+    """Track record shown before pausing (instant, no model call unless coach=true)."""
+    from tempus.services import patterns
+
+    t = s.get(Task, task_id)
+    if t is None:
+        raise HTTPException(404, "task not found")
+    return patterns.check(s, t, action, coach=coach)

@@ -39,6 +39,8 @@ class Settings(BaseSettings):
 
     # ActivityWatch, reached through the host relay that `tempus up` starts on the tempus0 gateway.
     activitywatch_url: str = "http://172.30.0.1:5600"
+    # Host path of the vault (from .env), only used to build obsidian://open links for the browser.
+    vault_host_path: str | None = Field(None, validation_alias=AliasChoices("TEMPUS_VAULT_HOST_PATH"))
     web_dist: Path = Path("/app/web")  # the built dashboard (Docker build stage copies it here)
 
     @property
@@ -62,6 +64,10 @@ class Planning(BaseModel):
     default_max_block_min: int = 90
     default_min_block_min: int = 25
     pause_later_cooldown_min: int = 60
+    # Drift nudge: app names / window-title words that count as distraction during a task block.
+    distracting: list[str] = ["youtube", "netflix", "instagram", "reddit", "twitter", "x.com", "facebook",
+                              "whatsapp", "telegram", "discord", "prime video", "hotstar", "twitch"]
+    drift_nudge_min: int = 10
 
 
 class Preferences(BaseModel):

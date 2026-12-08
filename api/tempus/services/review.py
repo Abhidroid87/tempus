@@ -62,8 +62,11 @@ def nightly(s: Session, now: datetime | None = None, use_llm: bool = True) -> di
         if use_llm and entries and entries[0].entry_date == today:
             journal = "\n\n".join(f"{e.entry_date}:\nDid: {e.did_today}\nNext: {e.next_ideas}" for e in reversed(entries))
             try:
+                from tempus.services.profile import context as profile_context
+
                 out = llm.complete_json("nightly_subtasks", SUBTASK_SYSTEM,
-                                        f"Goal: {goal.title}\nWhy: {goal.why}\n\nJournal:\n{journal}", SUBTASK_SCHEMA)
+                                        f"{profile_context(s)}\nGoal: {goal.title}\nWhy: {goal.why}\n\nJournal:\n{journal}",
+                                        SUBTASK_SCHEMA)
             except llm.LlmUnavailable as e:
                 log.warning("nightly review skipped LLM for %s: %s", goal.slug, e)
                 out = {"subtasks": [], "plateau": False, "plateau_note": ""}

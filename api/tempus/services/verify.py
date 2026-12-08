@@ -36,7 +36,11 @@ def _alignment(s: Session, title: str, why: str, goal_id: int | None) -> dict:
     goals = list(s.scalars(select(Goal).where(Goal.status == "active")))
     if goal_id or not goals:
         return {"checked": False}
+    from tempus.services.profile import context as profile_context
+
     listing = "\n".join(f"- {g.slug}: {g.title} ({g.why})" for g in goals)
+    about = profile_context(s)
+    listing = f"{about}\n\n{listing}" if about else listing
     try:
         out = llm.complete_json("verify_alignment", ALIGN_SYSTEM, f"Goals:\n{listing}\n\nTask: {title}\nWhy: {why}",
                                 ALIGN_SCHEMA)

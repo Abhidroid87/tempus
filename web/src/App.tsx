@@ -1,148 +1,133 @@
-import { MessageSquare, Plus, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { ActivityDay, Block, Dashboard, Ghost, Task } from "./api";
-import { ApiError, api, captureKeyFromUrl, clearKey, getKey, hm, mins, pct, setKey } from "./api";
+import { MessageSquare, Plus } from "lucide-react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import type { Dashboard, Ghost, Task, TaskDetail } from "./api";
+import { ApiError, api, captureKeyFromUrl, clearKey, getKey, pct, setKey } from "./api";
 import { ChatDrawer } from "./components/ChatDrawer";
-import { DayRibbon } from "./components/DayRibbon";
-import { FocusCard } from "./components/FocusCard";
-import { SlotsGrid } from "./components/SlotsGrid";
+import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
+import { DriftNudge } from "./components/DriftNudge";
+import { CompleteDialog, PauseDialog } from "./components/FocusCard";
+import { FocusMode } from "./components/FocusMode";
+import { FreeTimePrompt } from "./components/FreeTimePrompt";
+import { ReviewDialog } from "./components/ReviewDialog";
+import { Sidebar } from "./components/Sidebar";
 import { TaskForm } from "./components/TaskForm";
-import { Button, Card, ErrorText, Input, TierBadge } from "./components/ui";
+import { Button, Card, ErrorText, Input } from "./components/ui";
+import { VIEWS, go, isoDay, useRoute } from "./lib/router";
+import { applyTheme, cycleTheme } from "./lib/theme";
+import { CalendarView } from "./views/CalendarView";
+import { PlansView } from "./views/PlansView";
+import { TodayView } from "./views/TodayView";
+
+// Heavy views (vis-network, uPlot) load only when opened, so Today stays light.
+const AnalyticsView = lazy(() => import("./views/AnalyticsView").then((m) => ({ default: m.AnalyticsView })));
+const GoalsFinanceView = lazy(() => import("./views/GoalsFinanceView").then((m) => ({ default: m.GoalsFinanceView })));
+const GraphView = lazy(() => import("./views/GraphView").then((m) => ({ default: m.GraphView })));
 
 captureKeyFromUrl();
-
-interface State {
-  dash: Dashboard; blocks: Block[]; tasks: Record<number, Task>; activity: ActivityDay; anchorGoal: Record<number, string>;
-}
+applyTheme();
 
 export function App() {
   const [authed, setAuthed] = useState(Boolean(getKey()));
-  const [s, setS] = useState<State | null>(null);
+  const { view, day } = useRoute();
+  const [dash, setDash] = useState<Dashboard | null>(null);
+  const [tasks, setTasks] = useState<Record<number, Task>>({});
+  const [anchorGoal, setAnchorGoal] = useState<Record<number, string>>({});
+  const [version, setVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [ghost, setGhost] = useState<Ghost[] | null>(null);
   const [form, setForm] = useState<{ open: boolean; taskId: number | null }>({ open: false, taskId: null });
   const [chat, setChat] = useState(false);
+  const [review, setReview] = useState(false);
+  const [focus, setFocus] = useState(false);
+  const [dialog, setDialog] = useState<"pause" | "done" | null>(null);
+  const [interviewReq, setInterviewReq] = useState(0);
+  const [chatPrefill, setChatPrefill] = useState<string | undefined>();
 
   const refresh = useCallback(async () => {
     try {
-      const start = new Date(); start.setHours(0, 0, 0, 0);
-      const end = new Date(start); end.setDate(end.getDate() + 1);
-      const q = new URLSearchParams({ start: start.toISOString(), end: end.toISOString(), include_routine: "true" });
-      const [dash, blocks, tasks, activity, goals, anchors] = await Promise.all([
-        api<Dashboard>("/dashboard"), api<Block[]>(`/schedule?${q}`), api<Task[]>("/tasks"),
-        api<ActivityDay>("/activity/day"), api<{ id: number; slug: string }[]>("/goals"),
-        api<{ id: number; goal_id: number | null }[]>("/anchors"),
-      ]);
-      const slugById = Object.fromEntries(goals.map((g) => [g.id, g.slug]));
-      setS({
-        dash, blocks, activity,
-        tasks: Object.fromEntries(tasks.map((t) => [t.id, t])),
-        anchorGoal: Object.fromEntries(anchors.filter((a) => a.goal_id).map((a) => [a.id, slugById[a.goal_id!]])),
-      });
-      setError(null);
+      const [d, t, goals, anchors] = await Promise.all([
+        api<Dashboard>("/dashboard"), api<Task[]>("/tasks"), api<{ id: number; slug: string }[]>("/goals"),
+        api<{ id: number; goal_id: number | null }[]>("/anchors")]);
+      const slug = Object.fromEntries(goals.map((g) => [g.id, g.slug]));
+      setDash(d); setTasks(Object.fromEntries(t.map((x) => [x.id, x])));
+      setAnchorGoal(Object.fromEntries(anchors.filter((a) => a.goal_id).map((a) => [a.id, slug[a.goal_id!]])));
+      setVersion((v) => v + 1); setError(null);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) { clearKey(); setAuthed(false); return; }
       setError((e as Error).message);
     }
   }, []);
 
-  // Refresh every 30 s, but only while the tab is visible: no background load.
+  // 30 s refresh only while the tab is visible: no background load when you're elsewhere.
   useEffect(() => {
     if (!authed) return;
     refresh();
-    const tick = () => document.visibilityState === "visible" && refresh();
+    const tick = () => { if (document.visibilityState === "visible") refresh(); };
     const id = setInterval(tick, 30_000);
     document.addEventListener("visibilitychange", tick);
     return () => { clearInterval(id); document.removeEventListener("visibilitychange", tick); };
   }, [authed, refresh]);
 
-  const tiers = useMemo(() => Object.fromEntries(Object.values(s?.tasks ?? {}).map((t) => [t.id, t.tier])), [s]);
+  const openTask = useCallback((id: number | null) => setForm({ open: true, taskId: id }), []);
+  const current = dash?.current ?? null;
+  const focusTask = dash?.focus && "id" in dash.focus ? (dash.focus as TaskDetail) : null;
+
+  const actions = useMemo<PaletteAction[]>(() => [
+    ...VIEWS.map((v) => ({ id: `go-${v}`, group: "Go to", label: { today: "Today", calendar: "Calendar", plans: "Plans & backlog", goals: "Goals & finance", analytics: "Analytics", graph: "Knowledge graph" }[v], run: () => go(v) })),
+    { id: "add", group: "Do", label: "Add a task", hint: "verified before it's saved", run: () => openTask(null) },
+    { id: "chat", group: "Do", label: "Plan with chat", run: () => setChat(true) },
+    ...(dash?.next[0] && dash.next[0].status === "planned" && !current ? [{ id: "start", group: "Do", label: `Start: ${dash.next[0].title}`, run: () => api(`/blocks/${dash.next[0].id}/start`, { method: "POST" }).then(refresh) }] : []),
+    ...(current ? [{ id: "focus", group: "Do", label: `Focus mode: ${current.title}`, run: () => setFocus(true) }] : []),
+    ...(current?.status === "active" && current.task_id ? [{ id: "pause", group: "Do", label: "Pause current task", run: () => setDialog("pause") }] : []),
+    ...(current ? [{ id: "done", group: "Do", label: "Complete current block", run: () => setDialog("done") }] : []),
+    { id: "review", group: "Do", label: "End-of-day review", run: () => setReview(true) },
+    { id: "profile", group: "Settings", label: "Edit my profile (what I do, want, why, how I work)", run: () => { setChat(true); setInterviewReq((n) => n + 1); } },
+    { id: "today", group: "Go to", label: "Jump to today", run: () => go("today", isoDay(new Date())) },
+    { id: "theme", group: "Settings", label: "Toggle theme (light / dark / system)", run: () => { cycleTheme(); } },
+  ], [dash, current, openTask, refresh]);
 
   if (!authed) return <KeyGate onDone={() => setAuthed(true)} />;
-  if (!s) return <div className="p-8 text-sm text-muted">{error ? <ErrorText error={error} /> : "Loading your day…"}</div>;
-  const { dash } = s;
+  if (!dash) return <div className="p-8 text-sm text-muted">{error ? <ErrorText error={error} /> : "Loading…"}</div>;
 
   return (
-    <div className="mx-auto max-w-7xl space-y-4 p-4 md:p-6">
-      <header className="flex flex-wrap items-center gap-4">
-        <div className="mr-auto">
-          <h1 className="text-2xl font-semibold">{new Date(dash.now).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}</h1>
-          <div className="mt-1 flex items-center gap-2 text-xs text-muted">
-            <div className="h-1.5 w-40 overflow-hidden rounded bg-line">
-              <div className="h-full rounded bg-accent transition-all" style={{ width: pct(dash.today.progress) }} />
-            </div>
-            {mins(dash.today.done_min)} done of {mins(dash.today.planned_min)} planned · model {dash.model}
+    <div className="flex min-h-screen">
+      <Sidebar view={view} onReview={() => setReview(true)} onPalette={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))} />
+      <main className="min-w-0 flex-1">
+        <div className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-wash/90 px-5 py-2 backdrop-blur">
+          <div className="mr-auto flex items-center gap-2 text-xs text-muted">
+            <div className="h-1.5 w-32 overflow-hidden rounded bg-line"><div className="h-full rounded bg-accent" style={{ width: pct(dash.today.progress) }} /></div>
+            today {pct(dash.today.progress)} · {dash.goals.filter((g) => g.kind === "habit").map((g) => `${g.title} ${pct(g.odds.p_hit_target)}`).join(" · ")}
           </div>
+          <Button onClick={() => openTask(null)}><Plus size={14} /> Task</Button>
+          <Button variant="primary" onClick={() => setChat(true)}><MessageSquare size={14} /> Chat</Button>
         </div>
-        {dash.goals.map((g) => (
-          <div key={g.slug} className="rounded-lg border border-line bg-paper px-3 py-1.5 text-xs" title={g.why}>
-            <p className="font-medium">{g.title}</p>
-            <p className="text-muted">
-              P(hit) <b className="text-ink">{pct(g.odds.p_hit_target)}</b> · rate {pct(g.odds.mean)} [{pct(g.odds.ci90[0])}–{pct(g.odds.ci90[1])}] · n={g.odds.n}
-            </p>
-          </div>
-        ))}
-        <Button onClick={refresh} variant="ghost" aria-label="Refresh"><RefreshCw size={14} /></Button>
-        <Button onClick={() => setForm({ open: true, taskId: null })}><Plus size={14} /> Task</Button>
-        <Button variant="primary" onClick={() => setChat(true)}><MessageSquare size={14} /> Chat</Button>
-      </header>
-      <ErrorText error={error} />
-
-      <Card className="p-2">
-        <DayRibbon blocks={s.blocks} tiers={tiers} activity={s.activity} ghost={ghost}
-          onSelectTask={(id) => setForm({ open: true, taskId: id })} />
-        {ghost && (
-          <div className="flex items-center justify-between px-2 pt-1 text-xs text-muted">
-            <span>Dashed lane = the plan if you lock the draft in.</span>
-            <button className="underline" onClick={() => setGhost(null)}>Hide preview</button>
-          </div>
-        )}
-      </Card>
-
-      <div className="grid gap-4 lg:grid-cols-3">
-        <div className="lg:col-span-2">
-          <FocusCard dash={dash} onChanged={refresh} onEdit={(id) => setForm({ open: true, taskId: id })} />
+        <div className="mx-auto max-w-7xl p-5">
+          <ErrorText error={error} />
+          {view === "today" && <TodayView day={day} dash={dash} tasks={tasks} anchorGoal={anchorGoal} ghost={ghost} version={version}
+            onChanged={refresh} onEdit={openTask} onFocus={() => setFocus(true)} clearGhost={() => setGhost(null)} />}
+          {view === "calendar" && <CalendarView day={day} tasks={tasks} version={version} onChanged={refresh} onEdit={openTask} />}
+          {view === "plans" && <PlansView tasks={tasks} version={version} onChanged={refresh} onEdit={openTask} onChat={() => setChat(true)} />}
+          <Suspense fallback={<p className="text-sm text-muted">Loading view…</p>}>
+            {view === "goals" && <GoalsFinanceView goals={dash.goals} version={version} onChanged={refresh} />}
+            {view === "analytics" && <AnalyticsView version={version} />}
+            {view === "graph" && <GraphView vaultName={dash.vault_name} version={version} />}
+          </Suspense>
         </div>
-        <div className="space-y-4">
-          <Card>
-            <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted">Up next</p>
-            <ul className="space-y-1.5 text-sm">
-              {dash.next.map((b) => (
-                <li key={b.id} className="flex items-center gap-2">
-                  <span className="w-16 shrink-0 whitespace-nowrap text-xs text-muted">{hm(b.start_at)}</span>
-                  <span className="truncate">{b.title}</span>
-                  {b.task_id && s.tasks[b.task_id] && <TierBadge tier={s.tasks[b.task_id].tier} />}
-                </li>
-              ))}
-              {dash.next.length === 0 && <li className="text-muted">Nothing else planned.</li>}
-            </ul>
-          </Card>
-          {dash.pending_strategies.length > 0 && (
-            <Card>
-              <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted">Plans waiting for you</p>
-              <ul className="space-y-1 text-sm">
-                {dash.pending_strategies.map((p) => (
-                  <li key={p.id} className="flex justify-between gap-2">
-                    <span className="truncate">{p.title}</span>
-                    <span className="shrink-0 text-xs text-muted">{p.status.replace(/_/g, " ")}</span>
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-2 text-[11px] text-muted">Continue them in Chat, or with `tempus plan --id N`.</p>
-            </Card>
-          )}
-        </div>
-      </div>
+      </main>
 
-      <section>
-        <h2 className="mb-2 text-sm font-semibold">Today's slots</h2>
-        <SlotsGrid blocks={s.blocks} tasks={s.tasks} anchorGoal={s.anchorGoal} onChanged={refresh}
-          onEdit={(id) => setForm({ open: true, taskId: id })} />
-      </section>
-
-      <TaskForm open={form.open} taskId={form.taskId} goals={dash.goals} blocks={s.blocks} tiers={tiers}
+      <TaskForm open={form.open} taskId={form.taskId} goals={dash.goals} blocks={[]} tiers={Object.fromEntries(Object.values(tasks).map((t) => [t.id, t.tier]))}
         onClose={() => setForm({ open: false, taskId: null })} onLocked={refresh} onGhost={setGhost} />
-      <ChatDrawer open={chat} onClose={() => setChat(false)} onChanged={refresh} onGhost={setGhost} />
+      <ChatDrawer open={chat} onClose={() => setChat(false)} onChanged={refresh} onGhost={(g) => { setGhost(g); if (g) go("today"); }}
+        interviewRequest={interviewReq} prefill={chatPrefill} />
+      <CommandPalette actions={actions} tasks={Object.values(tasks)} onOpenTask={openTask} />
+      <ReviewDialog open={review} onClose={() => setReview(false)} onDone={refresh} />
+      <DriftNudge onChanged={refresh} />
+      <FreeTimePrompt onChanged={refresh} onChat={(t) => { setChatPrefill(t); setChat(true); }} />
+      {focus && current && (
+        <FocusMode block={current} task={focusTask} onExit={() => setFocus(false)} onPause={() => setDialog("pause")} onComplete={() => setDialog("done")} />
+      )}
+      {current && <PauseDialog open={dialog === "pause"} block={current} onClose={() => setDialog(null)} onDone={() => { setFocus(false); refresh(); }} />}
+      {current && <CompleteDialog open={dialog === "done"} block={current} onClose={() => setDialog(null)} onDone={() => { setFocus(false); refresh(); }} />}
     </div>
   );
 }
@@ -153,7 +138,7 @@ function KeyGate({ onDone }: { onDone: () => void }) {
   return (
     <div className="mx-auto mt-24 max-w-sm">
       <Card className="space-y-3">
-        <h1 className="text-lg font-semibold">Tempus</h1>
+        <h1 className="text-lg">Tempus</h1>
         <p className="text-sm text-muted">Run <code>tempus ui</code> to open this page already signed in, or paste your API key (TEMPUS_API_KEY in .env).</p>
         <form className="space-y-2" onSubmit={async (e) => {
           e.preventDefault(); setKey(key);

@@ -66,7 +66,7 @@ function TaskTile({ block, task, onEdit, onChanged }: { block: Block; task?: Tas
   );
 }
 
-function GoalSlot({ block, slug, onChanged }: { block: Block; slug?: string; onChanged: () => void }) {
+export function GoalSlot({ block, slug, onChanged }: { block: Block; slug?: string; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   const [j, setJ] = useState<Journal | null>(null);
   const [saved, setSaved] = useState<string | null>(null);

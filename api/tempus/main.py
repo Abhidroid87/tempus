@@ -7,7 +7,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from tempus.config import settings
-from tempus.routers import core, ops, schedule, strategy, ui
+from tempus.routers import core, m2, ops, schedule, strategy, ui
 from tempus.security import require_key
 from tempus.strategy.graph import build
 
@@ -28,7 +28,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Tempus", version="0.1.0", lifespan=lifespan)
 
-for r in (core.router, schedule.router, strategy.router, ops.router, ui.router):
+for r in (core.router, schedule.router, strategy.router, ops.router, ui.router, m2.router):
     app.include_router(r, dependencies=[Depends(require_key)])
 
 

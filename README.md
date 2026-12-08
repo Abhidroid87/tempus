@@ -38,6 +38,13 @@ Open n8n once at http://127.0.0.1:5678 to create the owner account. Open `~/Docu
 tempus up && tempus ui      # http://127.0.0.1:8000 (set TEMPUS_API_PORT=8000 in .env if it still says 8765)
 ```
 
+## Credits
+
+The dashboard's look and several patterns are adapted from open-source projects (kept in `references/`):
+[ActivityWatch aw-webui](https://github.com/ActivityWatch/aw-webui) (MPL-2.0): design tokens, period
+navigation, top-apps bars and colour scheme; [super-productivity](https://github.com/johannesjo/super-productivity)
+(MIT): task rows and the focus-mode progress ring. Built with vis-timeline, vis-network, uPlot and cmdk.
+
 ## Daily loop
 
 ```bash

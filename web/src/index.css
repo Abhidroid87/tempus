@@ -1,40 +1,49 @@
 @import "tailwindcss";
 @import "vis-timeline/styles/vis-timeline-graph2d.min.css";
+@import "@fontsource/varela-round/400.css";
 
-/* Notion-like neutral palette; dark mode follows the OS. */
+/* Design tokens adapted from ActivityWatch's aw-webui (MPL-2.0): slate text, cool off-white page,
+   white 5px-radius containers with a light border, a single blue accent, Varela Round headings. */
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 @theme {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Inter, sans-serif;
-  --color-ink: #1f2328;
-  --color-muted: #6b7280;
-  --color-line: #e7e5e4;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Ubuntu, sans-serif;
+  --font-display: "Varela Round", var(--font-sans);
+  --radius-aw: 5px;
+  --color-ink: rgb(60 66 87);
+  --color-muted: rgb(110 118 140);
+  --color-line: rgb(224 224 224);
   --color-paper: #ffffff;
-  --color-wash: #f7f7f5;
-  --color-accent: #2f6feb;
+  --color-wash: rgb(247 250 252);
+  --color-hover: rgb(240 244 248);
+  --color-accent: rgb(10 120 255);
   --color-tier1: #e5534b;
-  --color-tier2: #2f6feb;
+  --color-tier2: rgb(10 120 255);
   --color-tier3: #8b949e;
   --color-goal: #d4a017;
-  --color-routine: #c9c9c4;
+  --color-routine: #d9dde3;
+  --color-active: #7f6;
+  --color-afk: #eee;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --color-ink: #e6e6e3;
-    --color-muted: #9b9b96;
-    --color-line: #2f2f2c;
-    --color-paper: #191919;
-    --color-wash: #202020;
-    --color-routine: #3a3a37;
-  }
+[data-theme=dark] {
+  --color-ink: rgb(220 224 232);
+  --color-muted: rgb(150 156 172);
+  --color-line: rgb(52 56 66);
+  --color-paper: rgb(30 32 38);
+  --color-wash: rgb(22 24 29);
+  --color-hover: rgb(40 43 51);
+  --color-routine: rgb(62 66 76);
+  --color-afk: rgb(55 58 66);
 }
-html, body { background: var(--color-wash); color: var(--color-ink); }
+html, body { background: var(--color-wash); color: var(--color-ink); -webkit-font-smoothing: antialiased; }
+h1, h2, h3, h4, .font-display { font-family: var(--font-display); }
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 
-/* vis-timeline, themed to match */
+/* vis-timeline themed to the tokens */
 .vis-timeline { border: 0 !important; font-family: var(--font-sans); }
-.vis-panel.vis-left, .vis-panel.vis-center, .vis-panel.vis-top, .vis-panel.vis-bottom { border-color: var(--color-line) !important; }
+.vis-panel.vis-left, .vis-panel.vis-center, .vis-panel.vis-top, .vis-panel.vis-bottom, .vis-labelset .vis-label { border-color: var(--color-line) !important; }
 .vis-time-axis .vis-text, .vis-label .vis-inner { color: var(--color-muted) !important; font-size: 11px; }
 .vis-time-axis .vis-grid.vis-minor, .vis-time-axis .vis-grid.vis-major { border-color: var(--color-line) !important; }
-.vis-labelset .vis-label { border-color: var(--color-line) !important; }
-.vis-item { border-radius: 6px; font-size: 11px; border-width: 0; color: #fff; }
+.vis-item { border-radius: 5px; font-size: 11px; border-width: 0; color: #fff; }
 .vis-item .vis-item-content { padding: 2px 6px; }
 .vis-item.t1 { background: var(--color-tier1); }
 .vis-item.t2 { background: var(--color-tier2); }
@@ -43,8 +52,10 @@ html, body { background: var(--color-wash); color: var(--color-ink); }
 .vis-item.routine { background: var(--color-routine); color: var(--color-muted); }
 .vis-item.done { opacity: .45; }
 .vis-item.active { box-shadow: 0 0 0 2px var(--color-ink); }
-.vis-item.actual { background: #57b05e; }
-.vis-item.afk { background: transparent; border: 1px dashed var(--color-muted); color: var(--color-muted); }
+.vis-item.actual { color: rgb(40 44 60); }
+.vis-item.afk { background: var(--color-afk); color: var(--color-muted); }
 .vis-item.ghost { background: transparent; border: 1.5px dashed var(--color-tier2); color: var(--color-ink); }
 .vis-item.ghost.draft { border-color: var(--color-tier1); background: color-mix(in srgb, var(--color-tier1) 12%, transparent); }
 .vis-current-time { background-color: var(--color-tier1); width: 2px; }
+.vis-tooltip { background: var(--color-paper) !important; color: var(--color-ink) !important; border: 1px solid var(--color-line) !important; border-radius: 5px !important; font-size: 12px !important; }
+.u-legend { font-size: 11px; color: var(--color-muted); }

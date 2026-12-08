@@ -1,0 +1,100 @@
+import { Moon } from "lucide-react";
+import { useEffect, useState } from "react";
+import { api, hm, mins } from "../api";
+import { Button, Choice, Dialog, ErrorText, Textarea } from "./ui";
+
+// Guided end-of-day review: 1) what happened, 2) journals, 3) rate the day -> runs the nightly
+// review now and shows tomorrow. Like Sunsama's "shutdown", but the plan comes from the solver.
+interface Day {
+  planned_min: number; done_min: number;
+  done: { title: string; actual_min: number; difficulty: string }[];
+  unfinished: { title: string; status: string }[];
+  pauses: { title: string; reason: string }[];
+  goals: { slug: string; title: string }[];
+}
+
+export function ReviewDialog({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {
+  const [step, setStep] = useState(0);
+  const [day, setDay] = useState<Day | null>(null);
+  const [journals, setJournals] = useState<Record<string, { did_today: string; next_ideas: string }>>({});
+  const [rating, setRating] = useState("3");
+  const [energy, setEnergy] = useState("3");
+  const [note, setNote] = useState("");
+  const [result, setResult] = useState<{ tomorrow: { title: string; start_at: string }[]; subtasks: { title: string }[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setStep(0); setResult(null); setError(null);
+    api<Day>("/review/day").then((d) => {
+      setDay(d);
+      setJournals(Object.fromEntries(d.goals.map((g) => [g.slug, { did_today: "", next_ideas: "" }])));
+    }).catch((e) => setError(e.message));
+  }, [open]);
+
+  async function finish() {
+    setBusy(true); setError(null);
+    try {
+      const r = await api<typeof result>("/review/shutdown", { json: {
+        rating: Number(rating), energy: Number(energy), note,
+        journals: Object.entries(journals).map(([slug, j]) => ({ slug, ...j })),
+      } });
+      setResult(r); setStep(3); onDone();
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+
+  const scale = ["1", "2", "3", "4", "5"].map((v) => ({ value: v, label: v }));
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()} title="End-of-day review" wide>
+      <ol className="mb-4 flex gap-2 text-xs">
+        {["Your day", "Journals", "Rate & plan", "Tomorrow"].map((s, i) => (
+          <li key={s} className={i === step ? "rounded-aw bg-accent px-2 py-0.5 text-white" : "px-2 py-0.5 text-muted"}>{i + 1}. {s}</li>
+        ))}
+      </ol>
+      {step === 0 && day && (
+        <div className="space-y-3 text-sm">
+          <p><b>{mins(day.done_min)}</b> done of {mins(day.planned_min)} planned.</p>
+          {day.done.length > 0 && <div><p className="font-medium">Done</p><ul className="list-disc pl-5">{day.done.map((x, i) => <li key={i}>{x.title} · {x.actual_min}m · {x.difficulty}</li>)}</ul></div>}
+          {day.unfinished.length > 0 && <div><p className="font-medium">Not finished (the planner will move these)</p><ul className="list-disc pl-5 text-muted">{day.unfinished.map((x, i) => <li key={i}>{x.title} · {x.status}</li>)}</ul></div>}
+          {day.pauses.length > 0 && <p className="text-muted">Pauses: {day.pauses.map((p) => p.reason.replace("_", " ")).join(", ")}</p>}
+          <Button variant="primary" onClick={() => setStep(1)}>Next</Button>
+        </div>
+      )}
+      {step === 1 && day && (
+        <div className="space-y-4">
+          {day.goals.length === 0 && <p className="text-sm text-muted">No habit goals yet.</p>}
+          {day.goals.map((g) => (
+            <div key={g.slug} className="space-y-1.5">
+              <p className="text-sm font-medium">{g.title}</p>
+              <Textarea placeholder="What I did today" value={journals[g.slug]?.did_today ?? ""} onChange={(e) => setJournals({ ...journals, [g.slug]: { ...journals[g.slug], did_today: e.target.value } })} />
+              <Textarea placeholder="Thinking of adding next" value={journals[g.slug]?.next_ideas ?? ""} onChange={(e) => setJournals({ ...journals, [g.slug]: { ...journals[g.slug], next_ideas: e.target.value } })} />
+            </div>
+          ))}
+          <div className="flex gap-2"><Button onClick={() => setStep(0)}>Back</Button><Button variant="primary" onClick={() => setStep(2)}>Next</Button></div>
+        </div>
+      )}
+      {step === 2 && (
+        <div className="space-y-3">
+          <p className="text-sm">How was the day?</p><Choice value={rating} options={scale} onChange={setRating} />
+          <p className="text-sm">Energy?</p><Choice value={energy} options={scale} onChange={setEnergy} />
+          <Textarea placeholder="Anything to remember (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+          <ErrorText error={error} />
+          <div className="flex gap-2">
+            <Button onClick={() => setStep(1)}>Back</Button>
+            <Button variant="primary" disabled={busy} onClick={finish}><Moon size={14} /> {busy ? "Planning tomorrow…" : "Shut down & plan tomorrow"}</Button>
+          </div>
+        </div>
+      )}
+      {step === 3 && result && (
+        <div className="space-y-3 text-sm">
+          <p className="font-medium">Tomorrow</p>
+          <ul className="space-y-1">{result.tomorrow.map((t, i) => <li key={i}><span className="text-muted">{hm(t.start_at)}</span> {t.title}</li>)}</ul>
+          {result.subtasks.length > 0 && <p className="text-muted">New practice from your journals: {result.subtasks.map((s) => s.title).join(" · ")}</p>}
+          <Button variant="primary" onClick={onClose}>Good night</Button>
+        </div>
+      )}
+      {!day && <ErrorText error={error} />}
+    </Dialog>
+  );
+}

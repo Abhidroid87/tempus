@@ -130,13 +130,21 @@ def extract(state: StrategyState, config: RunnableConfig) -> dict:
     s = _session(config)
     goals = s.scalars(select(Goal).where(Goal.status == "active")).all()
     context = "\n".join(f"- {g.slug}: {g.title} ({g.why})" for g in goals) or "- none recorded yet"
-    user = f"Today is {now_local():%A %Y-%m-%d}.\nLong-term goals:\n{context}\n\nPlan to break down:\n{state['raw_input']}"
+    from tempus.services.profile import context as profile_context
+
+    about = profile_context(s)
+    user = (f"Today is {now_local():%A %Y-%m-%d}.\n{about + chr(10) if about else ''}Long-term goals:\n{context}"
+            f"\n\nPlan to break down:\n{state['raw_input']}")
     draft = _sanitize(llm.complete_json("strategy_extract", EXTRACT_SYSTEM, user, EXTRACT_SCHEMA))
     st = _strategy(config, state)
     st.title = draft.get("title") or st.title
     goal_q = {"key": "goal", "question": "Which long-term goal does this serve? (blank = none)",
               "choices": [""] + [g.slug for g in goals]}
-    windows_q = {"key": "time_windows", "type": "windows", "default": tw.format(draft["time_windows"]),
+    from tempus.services.profile import availability as profile_availability
+
+    # The plan's own words win; otherwise default to your usual hours from the profile.
+    default_windows = tw.format(draft["time_windows"]) if draft["time_windows"] else (profile_availability(s) or "any")
+    windows_q = {"key": "time_windows", "type": "windows", "default": default_windows,
                  "question": "When can you work on this? (e.g. 'Mon-Fri 18:00-21:00; Sat 10-13', or 'any')"}
     st.questions = STANDARD_QUESTIONS[:2] + [windows_q] + STANDARD_QUESTIONS[2:] + [goal_q] + [
         {"key": f"q{i + 1}", "question": q} for i, q in enumerate(draft["questions"])
@@ -225,6 +233,9 @@ def _price(s: Session, rows: list[dict], freeze: bool) -> dict:
         "existing_bumped_min": sum(b["unscheduled_min"] for b in out.bumped if b["task_id"] > 0),
         "anchor_shift_min": out.anchor_shift_min,
         "conflict": out.conflict,
+        # How the option actually plays out: the solver's real blocks for the new tasks.
+        "preview": [{"title": titles[c.task_id], "start_at": c.start.isoformat(), "end_at": c.end.isoformat()}
+                    for c in sorted(out.chunks, key=lambda c: c.start) if c.task_id is not None and c.task_id < 0][:20],
     }
 
 
@@ -248,9 +259,10 @@ def propose(state: StrategyState, config: RunnableConfig) -> dict:
     for key, deep, label in (("A", True, "Deep Focus sprint"), ("B", False, "Steady pace")):
         rows, freeze = _option_specs(state, s, deep)
         metrics = {**_price(s, rows, freeze), "windows": tw.format(rows[0]["time_windows"] if rows else None)}
+        preview = metrics.pop("preview")
         options.append({"key": key, "label": label, "mode": "deep_focus" if deep else "lenient",
                         "tasks": rows, "freeze_goal_anchors": freeze, "metrics": metrics,
-                        "tradeoff": _tradeoff(metrics)})
+                        "tradeoff": _tradeoff(metrics), "preview": preview})
     wanted = state["answers"].get("mode")
     for o in options:
         o["recommended"] = o["mode"] == wanted

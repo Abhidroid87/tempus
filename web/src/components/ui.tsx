@@ -25,7 +25,7 @@ export function Button({ variant = "outline", className, ...p }: ButtonHTMLAttri
 }
 
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
-  return <section className={cn("rounded-xl border border-line bg-paper p-4", className)}>{children}</section>;
+  return <section className={cn("rounded-aw border border-line bg-paper p-4", className)}>{children}</section>;
 }
 
 export function Badge({ className, children }: { className?: string; children: ReactNode }) {

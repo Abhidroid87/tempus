@@ -1,12 +1,13 @@
-import { CheckCircle2, Circle, Pause, Play, Square, Target } from "lucide-react";
+import { CheckCircle2, Circle, Maximize2, Pause, Play, Square, Target } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { Block, Dashboard, TaskDetail } from "../api";
+import type { Block, Dashboard, PatternCheck, TaskDetail } from "../api";
+import { TrackRecord } from "./ChatDrawer";
 import { api, hm, mins } from "../api";
 import { Badge, Button, Card, Choice, Dialog, ErrorText, Input, Textarea, TierBadge } from "./ui";
 
 // The hero: what you're on (or what's next), why it matters, subtasks, notes, comments,
 // and the three actions that feed the cognitive loop (start, honest pause, rated finish).
-export function FocusCard({ dash, onChanged, onEdit }: { dash: Dashboard; onChanged: () => void; onEdit: (id: number) => void }) {
+export function FocusCard({ dash, onChanged, onEdit, onFocus }: { dash: Dashboard; onChanged: () => void; onEdit: (id: number) => void; onFocus?: () => void }) {
   const block = dash.current ?? dash.next.find((b) => b.kind !== "routine") ?? null;
   const [detail, setDetail] = useState<TaskDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -68,6 +69,7 @@ export function FocusCard({ dash, onChanged, onEdit }: { dash: Dashboard; onChan
           )}
           {active && block.task_id && <Button onClick={() => setDialog("pause")}><Pause size={14} /> Pause</Button>}
           {(active || isNow) && <Button variant={active ? "primary" : "outline"} onClick={() => setDialog("done")}><Square size={14} /> Complete</Button>}
+          {onFocus && (active || isNow) && <Button variant="ghost" onClick={onFocus} title="Focus mode"><Maximize2 size={14} /> Focus</Button>}
           {detail && <Button variant="ghost" onClick={() => onEdit(detail.id)}>Edit</Button>}
         </div>
       </div>
@@ -164,14 +166,19 @@ const REASONS = [
   { value: "urgent_work", label: "Urgent work" }, { value: "blocked", label: "Blocked" },
 ] as const;
 
-function PauseDialog({ open, block, onClose, onDone }: { open: boolean; block: Block; onClose: () => void; onDone: () => void }) {
+export function PauseDialog({ open, block, onClose, onDone }: { open: boolean; block: Block; onClose: () => void; onDone: () => void }) {
   const [reason, setReason] = useState<(typeof REASONS)[number]["value"]>("lost_focus");
   const [mode, setMode] = useState<"later" | "immediate">("later");
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [record, setRecord] = useState<PatternCheck | null>(null);
+  useEffect(() => {
+    if (open && block.task_id) api<PatternCheck>(`/tasks/${block.task_id}/patterns?action=pause`).then(setRecord).catch(() => setRecord(null));
+  }, [open, block.task_id]);
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()} title="Pause: what's the honest reason?">
       <div className="space-y-3">
+        {record && record.insights.length > 0 && <TrackRecord check={record} />}
         <Choice value={reason} options={[...REASONS]} onChange={setReason} />
         <Choice value={mode} options={[{ value: "later", label: "Resume later (≥1h)" }, { value: "immediate", label: "Resume after a 5-min break" }]} onChange={setMode} />
         <Textarea placeholder="Optional note" value={note} onChange={(e) => setNote(e.target.value)} />
@@ -190,7 +197,7 @@ const DIFFICULTY = [
   { value: "hard", label: "Hard" }, { value: "unexpected", label: "Unexpected" },
 ] as const;
 
-function CompleteDialog({ open, block, onClose, onDone }: { open: boolean; block: Block; onClose: () => void; onDone: () => void }) {
+export function CompleteDialog({ open, block, onClose, onDone }: { open: boolean; block: Block; onClose: () => void; onDone: () => void }) {
   const [difficulty, setDifficulty] = useState<(typeof DIFFICULTY)[number]["value"]>("balanced");
   const [comment, setComment] = useState("");
   const [finished, setFinished] = useState(true);

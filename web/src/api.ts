@@ -70,7 +70,7 @@ export interface Dashboard {
   today: { planned_min: number; done_min: number; progress: number };
   current: Block | null;
   focus: (TaskDetail & { anchor?: undefined }) | { anchor: { id: number; title: string; why: string; kind: string }; goal: TaskDetail["goal"] } | null;
-  next: Block[]; goals: GoalSummary[]; pending_strategies: Strategy[]; model: string;
+  next: Block[]; goals: GoalSummary[]; pending_strategies: Strategy[]; model: string; vault_name: string;
 }
 export interface Check { level: "block" | "warn" | "info" | "ok"; code: string; message: string }
 export interface Ghost { task_id: number | null; anchor_id: number | null; draft: boolean; title: string; start_at: string; end_at: string }
@@ -80,8 +80,22 @@ export interface Verification {
   alignment: { checked: boolean; goal?: string; fit?: string; reason?: string };
 }
 export interface Question { key: string; question: string; choices?: string[]; default?: string; type?: string }
+export interface PatternCheck {
+  task_id: number; pattern: boolean; insights: string[]; advice: string | null;
+  alternatives: { key: "split" | "peak" | "lighter"; label: string; detail: string }[];
+}
+export interface TaskDraft {
+  title: string; estimate_min: number; tier: 1 | 2 | 3; deadline: string | null; cognitive_demand: "fresh_mind" | "free_time";
+  time_windows: string | null; goal_slug: string | null; why: string;
+}
+export interface Profile {
+  questions: { key: string; question: string }[]; answers: Record<string, string>; complete: boolean;
+  summary: { identity?: string; aspirations?: { title: string; why: string }[]; work_style?: string; preferred_block_min?: number;
+    peak_hours?: string; low_hours?: string; availability_text?: string; pitfalls?: string[]; pending?: boolean };
+}
 export interface Option {
   key: string; label: string; mode: string; recommended: boolean; tradeoff: string;
+  preview?: { title: string; start_at: string; end_at: string }[];
   tasks: { title: string; estimate_min: number; cognitive_demand: string }[];
 }
 export interface WaitingFor {
@@ -92,7 +106,10 @@ export interface WaitingFor {
 export interface ChatMsg {
   id: number; role: "user" | "assistant"; content: string; created_at: string;
   card: null | { kind: "strategy"; strategy_id: number; waiting_for: WaitingFor | null }
-       | { kind: "task_verification"; draft: Record<string, unknown>; verification: Verification };
+       | { kind: "task_verification"; draft: Record<string, unknown>; verification: Verification }
+       | { kind: "task_questions"; draft: TaskDraft; goals: string[] }
+       | { kind: "change_confirm"; action: "drop" | "defer"; until: string; reasons: string[];
+           candidates: { kind: "task" | "plan"; id: number; title: string; detail: string; check?: PatternCheck }[] };
 }
 export interface ActivityDay { available: boolean; reason?: string; events: { start_at: string; end_at: string; app: string; title: string }[]; afk: { start_at: string; end_at: string }[] }
 export interface Journal { goal: string; date: string; exists: boolean; did_today: string; next_ideas: string }
@@ -102,3 +119,12 @@ export const hm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 
 export const mins = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}` : `${m}m`);
 export const pct = (x: number) => `${Math.round(x * 100)}%`;
 export const today = () => new Date().toLocaleDateString("en-CA");
+
+export interface DailyAnalytics {
+  activitywatch: boolean;
+  days: { date: string; planned_min: number; done_min: number; pc_active_min: number; distracted_min: number }[];
+  top_apps: { app: string; minutes: number }[];
+}
+
+// Refetch helper: a number that changes whenever something mutates data, so views reload.
+export type Reload = { version: number; bump: () => void };
