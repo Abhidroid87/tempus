@@ -101,6 +101,49 @@ def finance_goals(cut: float = 0.0, s: Session = Depends(get_session)):
     return out
 
 
+class MoneyIn(BaseModel):
+    body: str = Field(min_length=1, max_length=4000)
+
+
+@router.get("/finance/chat")
+def finance_chat_thread(s: Session = Depends(get_session)):
+    from tempus.services import financechat
+
+    return financechat.thread(s)
+
+
+@router.post("/finance/chat")
+def finance_chat(body: MoneyIn, s: Session = Depends(get_session)):
+    """Talk about money: it asks what it needs, then proposes what to log, a cut and a savings goal."""
+    from tempus.llm import LlmUnavailable
+    from tempus.services import financechat
+
+    try:
+        out = financechat.reply(s, body.body)
+    except LlmUnavailable as e:
+        raise HTTPException(503, f"local model unavailable: {e}") from e
+    s.commit()
+    return out
+
+
+class MoneyApplyIn(BaseModel):
+    message_id: int
+    rows: list[str] | None = None
+    discard: bool = False
+
+
+@router.post("/finance/chat/apply")
+def finance_chat_apply(body: MoneyApplyIn, s: Session = Depends(get_session)):
+    from tempus.services import financechat
+
+    try:
+        out = financechat.apply_changes(s, body.message_id, body.rows, body.discard)
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
+    s.commit()
+    return out
+
+
 # ------------------------------------------------------------------ analytics
 @router.get("/analytics/daily")
 def analytics_daily(days: int = 7, s: Session = Depends(get_session)):

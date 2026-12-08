@@ -239,6 +239,17 @@ class GoalComment(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
+class FinanceMessage(Base):
+    __tablename__ = "finance_messages"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    role: Mapped[str]
+    body: Mapped[str]
+    change_set: Mapped[dict[str, Any] | None]
+    advice: Mapped[list[Any] | None]
+    source: Mapped[str] = mapped_column(default="pc")
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
 class Experiment(Base):
     __tablename__ = "experiments"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

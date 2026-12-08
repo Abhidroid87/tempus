@@ -153,7 +153,8 @@ def replan(
     # ---- anchors: routine = fixed, goal = may slide by flex_min
     handled = {(b.anchor_id, b.start_at.astimezone(cfg.zone).date())
                for b in s.scalars(select(Block).where(Block.anchor_id.is_not(None),
-                                                       Block.status.in_(("active", "done", "missed", "paused")),
+                                                       # preempted = a session you agreed to skip for something more important
+                                                       Block.status.in_(("active", "done", "missed", "paused", "preempted")),
                                                        Block.start_at >= now - timedelta(days=1)))}
     flex: list[FlexAnchor] = []
     routine_occ: list[tuple[Anchor, datetime, datetime]] = []
@@ -192,9 +193,10 @@ def replan(
             if t.not_before + timedelta(minutes=rem) <= now:
                 continue
             start = max(t.not_before, now)
+            # no previous_starts: a task you pinned may jump the queue (the domino order would otherwise
+            # force what used to come before it to fit before it, and drop it when it can't)
             specs.append(TaskSpec(task_id=t.id, tier=1, remaining_min=rem, importance=5, deadline=start + timedelta(minutes=rem),
-                                  not_before=start, max_block_min=rem, min_block_min=rem,
-                                  previous_starts=tuple(prev_starts.get(t.id, ()))))
+                                  not_before=start, max_block_min=rem, min_block_min=rem))
             continue
         specs.append(TaskSpec(
             task_id=t.id, tier=t.tier, remaining_min=rem, importance=t.importance, deadline=t.deadline,

@@ -625,3 +625,74 @@ def test_free_time_becomes_a_one_tap_suggestion(client, tmp_path, fake_llm):
     out = client.post(f"/v1/nudges/{n['id']}/use", json={"index": pick}).json()
     t = next(x for x in client.get("/v1/tasks").json() if x["id"] == out["task_id"])
     assert t["title"] == "Work on: Learn Spanish" and t["tier"] == 3
+
+
+def test_moving_a_task_offers_free_slots_and_asks_before_displacing_important_work(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    report = client.post("/v1/tasks", json={"title": "Client report", "estimate_min": 60, "importance": 4,
+                                            "deadline": (NOW + timedelta(days=1)).isoformat()}).json()["task"]
+    essay = client.post("/v1/tasks", json={"title": "Essay", "estimate_min": 50}).json()["task"]
+    rb = next(x for x in client.get("/v1/schedule").json() if x["task_id"] == report["id"])
+    slots = client.get(f"/v1/tasks/{essay['id']}/slots").json()
+    assert slots and all(x["label"] for x in slots)
+    # you pick the report's time: Tempus explains what's there and changes nothing yet
+    chk = client.post(f"/v1/tasks/{essay['id']}/reschedule", json={"start": rb["start_at"]}).json()
+    assert chk["needs_confirm"] and "“Client report” is planned then (high priority, due tomorrow)" in chk["message"]
+    assert next(x for x in client.get("/v1/schedule").json() if x["task_id"] == report["id"])["start_at"] == rb["start_at"]
+    done = client.post(f"/v1/tasks/{essay['id']}/reschedule", json={"start": rb["start_at"], "confirm": True}).json()
+    assert done["summary"].startswith("Moved “Essay”") and "“Client report” now" in done["summary"]
+    sched = client.get("/v1/schedule", params={"end": (NOW + timedelta(days=2)).isoformat()}).json()
+    eb = next(x for x in sched if x["task_id"] == essay["id"])
+    assert eb["start_at"] == rb["start_at"]
+    assert all(x["end_at"] <= eb["start_at"] or x["start_at"] >= eb["end_at"] for x in sched if x["task_id"] == report["id"])
+
+
+def test_a_goal_session_can_give_way_once_without_counting_as_missed(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    t = client.post("/v1/tasks", json={"title": "Urgent fix", "estimate_min": 30}).json()["task"]
+    piano = next(x for x in client.get("/v1/schedule").json() if x["kind"] == "goal")
+    chk = client.post(f"/v1/tasks/{t['id']}/reschedule", json={"start": piano["start_at"]}).json()
+    assert any(c["kind"] == "goal" for c in chk["conflicts"]) and "can be skipped once" in chk["message"]
+    out = client.post(f"/v1/tasks/{t['id']}/reschedule", json={"start": piano["start_at"], "confirm": True}).json()
+    assert out["skipped"] and "not counted as missed" in out["summary"]
+    odds = client.get("/v1/goals/piano/odds").json()
+    assert odds["missed"] == 0
+
+
+def test_task_chat_slot_option_asks_for_confirmation_when_taken(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    keep = client.post("/v1/tasks", json={"title": "Board meeting prep", "estimate_min": 60, "importance": 5}).json()["task"]
+    t = client.post("/v1/tasks", json={"title": "Read paper", "estimate_min": 50}).json()["task"]
+    kb = next(x for x in client.get("/v1/schedule").json() if x["task_id"] == keep["id"])
+    fake_llm["task_chat"] = {"reply": "Here are times that work:", "intent": "note", "defer_until": "", "learned": [], "add_subtasks": [],
+                             "options": [{"label": f"{kb['start_at'][11:16]}", "detail": "", "kind": "slot", "minutes": 0,
+                                          "until": kb["start_at"][:16], "pause_reason": "lost_focus"}]}
+    r = client.post(f"/v1/tasks/{t['id']}/chat", json={"body": "can I do this later?"}).json()
+    out = client.post(f"/v1/tasks/{t['id']}/chat/option", json={"comment_id": r["comment_id"], "key": "o1"}).json()
+    assert out["summary"] == "needs your confirmation"
+    ask = [c for c in out["task"]["comments"] if c["source"] == "ai"][-1]
+    assert "“Board meeting prep” is planned then (must happen)" in ask["body"] and ask["options"][0]["kind"] == "slot_confirm"
+    done = client.post(f"/v1/tasks/{t['id']}/chat/option", json={"comment_id": ask["id"], "key": "o1"}).json()
+    assert done["summary"].startswith("Moved “Read paper”")
+
+
+def test_money_talk_asks_then_logs_and_advises_with_odds(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    empty = {"reply": "", "log": [], "cut": {"category": "", "monthly_amount": 0}, "goal": {"title": "", "target_amount": 0, "months": 0}, "tips": []}
+    fake_llm["finance_chat"] = {**empty, "reply": "How much roughly, per week?"}
+    r = client.post("/v1/finance/chat", json={"body": "I eat outside a lot these days"}).json()
+    assert r["body"].endswith("?") and r["change_set"] is None  # asks first, logs nothing
+    fake_llm["finance_chat"] = {**empty, "reply": "That's about 12k a month. Here's a plan.",
+                                "log": [{"amount": 3000, "category": "food_out", "necessity": "waste", "note": "eating out", "period": "week"}],
+                                "cut": {"category": "food_out", "monthly_amount": 6000},
+                                "goal": {"title": "Model tokens", "target_amount": 18000, "months": 6},
+                                "tips": ["Cook on weekdays; eat out Fridays only."]}
+    r = client.post("/v1/finance/chat", json={"body": "about 3000 a week. I want to save for model tokens"}).json()
+    assert [x["field"] for x in r["change_set"]["rows"]] == ["log", "goal"]
+    assert r["advice"][0] == "Cut food_out by 6000 a month." and any("Model tokens" in a and "covers" in a for a in r["advice"])
+    assert client.get("/v1/finance/summary").json()["spend"] == 0  # nothing logged before Apply
+    client.post("/v1/finance/chat/apply", json={"message_id": r["id"]})
+    summ = client.get("/v1/finance/summary").json()
+    assert summ["by_category"]["food_out"] == 3000 and summ["by_necessity"]["waste"] == 3000
+    assert any(g["title"] == "Model tokens" for g in client.get("/v1/finance/goals").json())
+    assert [m["role"] for m in client.get("/v1/finance/chat").json()] == ["user", "assistant", "user", "assistant"]

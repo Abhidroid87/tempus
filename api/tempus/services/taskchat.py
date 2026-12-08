@@ -29,7 +29,7 @@ SCHEMA = {
         "add_subtasks": {"type": "array", "items": {"type": "string"}},
         "options": {"type": "array", "items": {"type": "object", "properties": {
             "label": {"type": "string"}, "detail": {"type": "string"},
-            "kind": {"type": "string", "enum": ["break_then_resume", "finish_by", "split", "lighter", "peak", "defer"]},
+            "kind": {"type": "string", "enum": ["break_then_resume", "finish_by", "split", "lighter", "peak", "defer", "slot"]},
             "minutes": {"type": "integer"}, "until": {"type": "string"},
             "pause_reason": {"type": "string", "enum": ["sleepy", "urgent_work", "blocked", "lost_focus"]}},
             "required": ["label", "detail", "kind", "minutes", "until", "pause_reason"]}},
@@ -62,6 +62,9 @@ Fields:
   split (a first small step now), lighter (smaller first block), peak (move to your best hours),
   defer (until = YYYY-MM-DD). pause_reason: why they stop (sleepy, lost_focus, blocked, urgent_work).
   Otherwise options=[].
+- When they want to move it, do it later or at another time: offer 2-3 of the "Free slots" below as
+  options {"kind":"slot","until":"<the slot's ISO start>","label":"Wed 16:00–16:50"} (they can also name
+  any time; then use that ISO time as until). Don't move it yourself; they pick.
 JSON only."""
 
 HISTORY = 12
@@ -91,11 +94,19 @@ def _prompt(s: Session, t: Task, body: str) -> str:
         _past(s, t),
         f"Track record: paused {pauses}x" if pauses else "",
         _today(s, now),
+        _free_slots(s, t),
         "Conversation so far:",
         *[f"{who.get(c.source, 'Them')}: {c.body}" for c in _thread(s, t)],
         f"Them: {body}",
     ]
     return "\n".join(x for x in lines if x)
+
+
+def _free_slots(s: Session, t: Task) -> str:
+    from tempus.services.reschedule import slots
+
+    free = slots(s, t)
+    return ("Free slots that fit it: " + "; ".join(f"{x['label']} (until={x['start_at'][:16]})" for x in free)) if free else ""
 
 
 def _today(s: Session, now: datetime) -> str:
@@ -263,6 +274,31 @@ def apply_option(s: Session, t: Task, comment_id: int, key: str, source: str = "
         raise ValueError("that option is no longer available")
     now = now_local()
     kind, mins = opt["kind"], max(5, min(120, int(opt.get("minutes") or 15)))
+    if kind in ("slot", "slot_confirm"):  # move it to a time you picked; ask first if something's there
+        from tempus.services import reschedule
+
+        try:
+            at = datetime.fromisoformat(str(opt["until"])[:16]).replace(tzinfo=now.tzinfo)
+        except (KeyError, ValueError) as e:
+            raise ValueError("that time couldn't be read") from e
+        info = reschedule.check(s, t, at)
+        if kind == "slot" and info["needs_confirm"]:
+            c.options = [{**o, "chosen": o.get("key") == key} for o in c.options]
+            s.add(TaskComment(task_id=t.id, body=f"Chose: {opt['label']}", source=source, intent="adjust"))
+            alts = [{"key": f"o{i + 2}", "kind": "slot", "until": a["start_at"], "label": a["label"], "detail": "free",
+                     "minutes": 0, "pause_reason": "lost_focus"} for i, a in enumerate(info["alternatives"][:2])]
+            confirm = [{"key": "o1", "kind": "slot_confirm", "until": at.isoformat(), "minutes": 0, "pause_reason": "lost_focus",
+                        "label": f"Yes, use {at:%a %H:%M} and move the rest", "detail": "the other task moves later"}] if info["can_move"] else []
+            s.add(TaskComment(task_id=t.id, source="ai", intent="note", options=confirm + alts or None,
+                              body=f"Before I move it: {info['message']}" + (" Are you sure?" if confirm else " Pick another time?")))
+            s.flush()
+            return "needs your confirmation"
+        out = reschedule.move(s, t, at)
+        c.options = [{**o, "chosen": o.get("key") == key} for o in c.options]
+        s.add(TaskComment(task_id=t.id, body=f"Chose: {opt['label']}", source=source, intent="adjust"))
+        s.add(TaskComment(task_id=t.id, body=out["summary"], source="ai", intent="adjust"))
+        s.flush()
+        return out["summary"]
     active = s.scalar(select(Block).where(Block.task_id == t.id, Block.status == "active"))
 
     def stop_block(reason: str) -> None:

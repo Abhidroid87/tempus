@@ -3,7 +3,7 @@ comments, PC-model verification, chat, and the ActivityWatch Actual lane."""
 from __future__ import annotations
 
 from collections import Counter
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from typing import Literal
@@ -208,6 +208,45 @@ def task_chat_option(task_id: int, body: OptionIn, s: Session = Depends(get_sess
     s.commit()
     project_after_plan(s)
     return {"summary": summary, "next_block": nxt.start.isoformat() if nxt else None, "task": task_detail(s, s.get(Task, task_id))}
+
+
+@router.get("/tasks/{task_id}/slots")
+def task_slots(task_id: int, s: Session = Depends(get_session)):
+    """Free slots that fit this task's next block (your usual hours, nothing planned there)."""
+    from tempus.services import reschedule
+
+    t = s.get(Task, task_id)
+    if t is None:
+        raise HTTPException(404, "task not found")
+    return reschedule.slots(s, t, limit=6)
+
+
+class RescheduleIn(BaseModel):
+    start: datetime
+    skip_goals: bool = True
+    confirm: bool = False
+
+
+@router.post("/tasks/{task_id}/reschedule")
+def task_reschedule(task_id: int, body: RescheduleIn, s: Session = Depends(get_session)):
+    """Move a task to a time you chose. Without confirm: only says what's in the way (nothing changes).
+    With confirm: pins it there, skips overlapping goal sessions, and dominoes the rest."""
+    from tempus.services import reschedule
+
+    t = s.get(Task, task_id)
+    if t is None:
+        raise HTTPException(404, "task not found")
+    start = body.start if body.start.tzinfo else body.start.replace(tzinfo=now_local().tzinfo)
+    info = reschedule.check(s, t, start)
+    if not body.confirm:
+        return info
+    try:
+        out = reschedule.move(s, t, start, body.skip_goals)
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
+    s.commit()
+    project_after_plan(s)
+    return {**info, **out}
 
 
 @router.get("/ai/activity")
