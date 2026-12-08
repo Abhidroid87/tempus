@@ -1,4 +1,4 @@
-import { BarChart3, Brain, CalendarRange, ChevronsLeft, ChevronsRight, Command, LayoutList, Moon, PiggyBank, Sun, SunMedium, Sunrise } from "lucide-react";
+import { BarChart3, Brain, CalendarRange, ChevronsLeft, ChevronsRight, Command, LayoutDashboard, LayoutList, MessageCircle, Moon, PiggyBank, SquareKanban, Sun, SunMedium } from "lucide-react";
 import { useState } from "react";
 import type { View } from "../lib/router";
 import { go } from "../lib/router";
@@ -6,7 +6,8 @@ import { cycleTheme, getTheme, type Theme } from "../lib/theme";
 import { cn } from "./ui";
 
 const ITEMS: { view: View; label: string; icon: typeof Sun }[] = [
-  { view: "today", label: "Today", icon: Sunrise }, { view: "calendar", label: "Calendar", icon: CalendarRange },
+  { view: "today", label: "Dashboard", icon: LayoutDashboard }, { view: "chat", label: "Chat", icon: MessageCircle },
+  { view: "tasks", label: "Tasks", icon: SquareKanban }, { view: "calendar", label: "Calendar", icon: CalendarRange },
   { view: "plans", label: "Plans & backlog", icon: LayoutList }, { view: "goals", label: "Goals & finance", icon: PiggyBank },
   { view: "analytics", label: "Analytics", icon: BarChart3 }, { view: "memory", label: "What Tempus knows", icon: Brain },
 ];

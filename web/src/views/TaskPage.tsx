@@ -4,6 +4,8 @@ import type { TaskChatReply, TaskDetail } from "../api";
 import { api, hm } from "../api";
 import { Badge, Button, Card, ErrorText, Input, Textarea, TierBadge, cn } from "../components/ui";
 import { TaskOptions } from "../components/TaskOptions";
+import { ChangeSetCard } from "../components/ChangeSetCard";
+import { MicButton } from "../components/MicButton";
 import { AreaPicker } from "../components/AreaPicker";
 import { Burst } from "../components/Burst";
 import { Cover } from "../components/Cover";
@@ -59,7 +61,7 @@ export function TaskPage({ taskId, onEdit, onChanged, onBack }: {
           {t.evidence.length > 0 && <div className="flex flex-wrap gap-1 pt-1">{t.evidence.map((e) => <Badge key={e}>{e}</Badge>)}</div>}
         </Card>
         <Knows t={t} onSave={(context) => patch({ context })} />
-        <TaskChat t={t} onReply={(r) => { setT(r.task); if (r.changes.length) onChanged(); }} onChanged={() => { void load(); onChanged(); }} />
+        <TaskChat t={t} onReply={(r) => setT(r.task)} onChanged={() => { void load(); onChanged(); }} />
       </aside>
     </div>
   );
@@ -171,7 +173,7 @@ function TaskChat({ t, onReply, onChanged }: { t: TaskDetail; onReply: (r: TaskC
   return (
     <Card className="flex max-h-[70vh] flex-col p-0">
       <p className="flex items-center gap-1.5 border-b border-line px-4 py-2.5 text-xs font-medium uppercase tracking-wide text-muted">
-        <Sparkles size={12} /> Talk about this task
+        <Sparkles size={12} /> Talk about this task only
       </p>
       <div className="flex-1 space-y-2 overflow-y-auto p-3">
         {t.comments.length === 0 && (
@@ -185,6 +187,7 @@ function TaskChat({ t, onReply, onChanged }: { t: TaskDetail; onReply: (r: TaskC
         {t.comments.map((c) => (
           <div key={c.id} className={cn("max-w-[90%] rounded-lg px-3 py-2 text-sm", c.source === "ai" ? "bg-wash" : "ml-auto bg-ink text-paper")}>
             <p className="whitespace-pre-wrap">{c.body}</p>
+            {c.source === "ai" && c.change_set && <ChangeSetCard taskId={t.id} commentId={c.id} cs={c.change_set} area={t.area} onApplied={onChanged} />}
             {c.source === "ai" && c.options && c.options.length > 0 && <TaskOptions taskId={t.id} commentId={c.id} options={c.options} onApplied={onChanged} />}
             <p className={cn("mt-0.5 text-[10px]", c.source === "ai" ? "text-muted" : "text-paper/60")}>
               {c.source === "mobile" ? "from phone · " : ""}{hm(c.created_at)}{c.intent && c.intent !== "note" && c.source !== "ai" ? ` · ${c.intent.replace("_", " ")}` : ""}
@@ -196,6 +199,7 @@ function TaskChat({ t, onReply, onChanged }: { t: TaskDetail; onReply: (r: TaskC
         <div ref={end} />
       </div>
       <form className="flex gap-2 border-t border-line p-2.5" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+        <MicButton onText={setText} />
         <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Message about this task…" disabled={busy} />
         <Button variant="primary" disabled={busy || !text.trim()} aria-label="Send"><Send size={14} /></Button>
       </form>

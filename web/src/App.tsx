@@ -16,6 +16,7 @@ import { Button, Card, ErrorText, Input } from "./components/ui";
 import { VIEWS, go, isoDay, openTaskPage, useRoute } from "./lib/router";
 import { AiBell } from "./components/AiBell";
 import { TaskPage } from "./views/TaskPage";
+import { TasksView } from "./views/TasksView";
 import { applyTheme, cycleTheme } from "./lib/theme";
 import { CalendarView } from "./views/CalendarView";
 import { PlansView } from "./views/PlansView";
@@ -39,7 +40,6 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [ghost, setGhost] = useState<Ghost[] | null>(null);
   const [form, setForm] = useState<{ open: boolean; taskId: number | null }>({ open: false, taskId: null });
-  const [chat, setChat] = useState(false);
   const [review, setReview] = useState(false);
   const [focus, setFocus] = useState(false);
   const [dialog, setDialog] = useState<"pause" | "done" | null>(null);
@@ -79,16 +79,16 @@ export function App() {
   const focusTask = dash?.focus && "id" in dash.focus ? (dash.focus as TaskDetail) : null;
 
   const actions = useMemo<PaletteAction[]>(() => [
-    ...VIEWS.map((v) => ({ id: `go-${v}`, group: "Go to", label: { today: "Today", calendar: "Calendar", plans: "Plans & backlog", goals: "Goals & finance", analytics: "Analytics", memory: "What Tempus knows", task: "Task" }[v], run: () => go(v) })),
+    ...VIEWS.map((v) => ({ id: `go-${v}`, group: "Go to", label: { today: "Dashboard", chat: "Chat", tasks: "Tasks", calendar: "Calendar", plans: "Plans & backlog", goals: "Goals & finance", analytics: "Analytics", memory: "What Tempus knows", task: "Task" }[v], run: () => go(v) })),
     { id: "add", group: "Do", label: "Add a task", hint: "verified before it's saved", run: () => openTask(null) },
-    { id: "chat", group: "Do", label: "Plan with chat", run: () => setChat(true) },
+    { id: "chat", group: "Do", label: "Plan with chat", run: () => go("chat") },
     ...(dash?.next[0] && dash.next[0].status === "planned" && !current ? [{ id: "start", group: "Do", label: `Start: ${dash.next[0].title}`, run: () => api(`/blocks/${dash.next[0].id}/start`, { method: "POST" }).then(refresh) }] : []),
     ...(current ? [{ id: "focus", group: "Do", label: `Focus mode: ${current.title}`, run: () => setFocus(true) }] : []),
     ...(current?.status === "active" && current.task_id ? [{ id: "pause", group: "Do", label: "Pause current task", run: () => setDialog("pause") }] : []),
     ...(current ? [{ id: "done", group: "Do", label: "Complete current block", run: () => setDialog("done") }] : []),
     { id: "review", group: "Do", label: "End-of-day review", run: () => setReview(true) },
     { id: "fill", group: "Do", label: "Fill my free time (profile-based day strategy)", run: () => setFillOpen(true) },
-    { id: "profile", group: "Settings", label: "Edit my profile (what I do, want, why, how I work)", run: () => { setChat(true); setInterviewReq((n) => n + 1); } },
+    { id: "profile", group: "Settings", label: "Edit my profile (what I do, want, why, how I work)", run: () => { go("chat"); setInterviewReq((n) => n + 1); } },
     { id: "today", group: "Go to", label: "Jump to today", run: () => go("today", isoDay(new Date())) },
     { id: "theme", group: "Settings", label: "Toggle theme (light / dark / system)", run: () => { cycleTheme(); } },
   ], [dash, current, openTask, refresh]);
@@ -107,32 +107,33 @@ export function App() {
           </div>
           <Button onClick={() => openTask(null)}><Plus size={14} /> Task</Button>
           <AiBell version={version} />
-          <Button variant="primary" onClick={() => setChat(true)}><MessageSquare size={14} /> Chat</Button>
+          <Button variant="primary" onClick={() => go("chat")}><MessageSquare size={14} /> Chat</Button>
         </div>
         <div className="mx-auto max-w-7xl p-5">
           <ErrorText error={error} />
+          {view === "chat" && <ChatDrawer open asPage onClose={() => go("today")} onChanged={refresh}
+            onGhost={(g) => { setGhost(g); if (g) go("today"); }} interviewRequest={interviewReq} prefill={chatPrefill} />}
+          {view === "tasks" && <TasksView version={version} onChanged={refresh} />}
           {view === "task" && taskId !== null && <TaskPage taskId={taskId} onEdit={editTask} onChanged={refresh} onBack={() => history.back()} />}
           {view === "today" && <TodayView day={day} dash={dash} tasks={tasks} anchorGoal={anchorGoal} ghost={ghost} version={version}
             onChanged={refresh} onEdit={openTask} onFocus={() => setFocus(true)} clearGhost={() => setGhost(null)} onFill={() => setFillOpen(true)} onReview={() => setReview(true)} />}
           {view === "calendar" && <CalendarView day={day} tasks={tasks} version={version} onChanged={refresh} onEdit={openTask} />}
-          {view === "plans" && <PlansView tasks={tasks} version={version} onChanged={refresh} onEdit={openTask} onChat={() => setChat(true)} />}
+          {view === "plans" && <PlansView tasks={tasks} version={version} onChanged={refresh} onEdit={openTask} onChat={() => go("chat")} />}
           <Suspense fallback={<p className="text-sm text-muted">Loading view…</p>}>
             {view === "goals" && <GoalsFinanceView goals={dash.goals} version={version} onChanged={refresh} />}
             {view === "analytics" && <AnalyticsView version={version} />}
-            {view === "memory" && <MemoryView version={version} onProfile={() => { setChat(true); setInterviewReq((n) => n + 1); }} />}
+            {view === "memory" && <MemoryView version={version} onProfile={() => { go("chat"); setInterviewReq((n) => n + 1); }} />}
           </Suspense>
         </div>
       </main>
 
       <TaskForm open={form.open} taskId={form.taskId} goals={dash.goals} blocks={[]} tiers={Object.fromEntries(Object.values(tasks).map((t) => [t.id, t.tier]))}
         onClose={() => setForm({ open: false, taskId: null })} onLocked={refresh} onGhost={setGhost} />
-      <ChatDrawer open={chat} onClose={() => setChat(false)} onChanged={refresh} onGhost={(g) => { setGhost(g); if (g) go("today"); }}
-        interviewRequest={interviewReq} prefill={chatPrefill} />
       <CommandPalette actions={actions} tasks={Object.values(tasks)} onOpenTask={openTask} />
       <ReviewDialog open={review} onClose={() => setReview(false)} onDone={refresh} />
       <DayFillDialog open={fillOpen} onClose={() => setFillOpen(false)} onDone={refresh} />
       <DriftNudge onChanged={refresh} />
-      <FreeTimePrompt onChanged={refresh} onChat={(t) => { setChatPrefill(t); setChat(true); }} />
+      <FreeTimePrompt onChanged={refresh} onChat={(t) => { setChatPrefill(t); go("chat"); }} />
       {focus && current && (
         <FocusMode block={current} task={focusTask} onExit={() => setFocus(false)} onPause={() => setDialog("pause")} onComplete={() => setDialog("done")} />
       )}

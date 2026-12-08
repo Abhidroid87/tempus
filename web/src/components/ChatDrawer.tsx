@@ -1,9 +1,10 @@
-import { CalendarDays, Loader2, Send, UserRound, X } from "lucide-react";
+import { CalendarDays, Loader2, Plus, Send, UserRound, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ChatMsg, Option, PatternCheck, Profile, Proposal, Question, TaskDraft, Verification, WaitingFor } from "../api";
 import { api, hm } from "../api";
 import { DayFill, type DayFillProposal } from "./DayFill";
-import { AreaChip } from "./AreaPicker";
+import { AreaPicker } from "./AreaPicker";
+import { MicButton } from "./MicButton";
 import { MiniTimeline, type Preview } from "./MiniTimeline";
 import { areaColor } from "../lib/areas";
 import { VerificationPanel } from "./TaskForm";
@@ -12,9 +13,9 @@ import { Button, ErrorText, Input, cn } from "./ui";
 // Chat: a conversation. The local model asks one thing at a time, works out whether you mean a
 // long-term goal, a lesson inside one, a task or a plan, then proposes it. Nothing is scheduled
 // until you press a button.
-export function ChatDrawer({ open, onClose, onChanged, onGhost, interviewRequest = 0, prefill }: {
+export function ChatDrawer({ open, onClose, onChanged, onGhost, interviewRequest = 0, prefill, asPage }: {
   open: boolean; onClose: () => void; onChanged: () => void; onGhost: (g: Verification["ghost"] | null) => void;
-  interviewRequest?: number; prefill?: string;
+  interviewRequest?: number; prefill?: string; asPage?: boolean;
 }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [interview, setInterview] = useState(false);
@@ -54,18 +55,20 @@ export function ChatDrawer({ open, onClose, onChanged, onGhost, interviewRequest
   }
 
   return (
-    <aside className={cn("fixed inset-y-0 right-0 z-30 flex w-full max-w-md flex-col border-l border-line bg-paper shadow-xl transition-transform",
-      open ? "translate-x-0" : "translate-x-full")} aria-hidden={!open}>
+    <aside className={asPage
+      ? "mx-auto flex h-[calc(100vh-7rem)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-line bg-paper shadow-sm"
+      : cn("fixed inset-y-0 right-0 z-30 flex w-full max-w-md flex-col border-l border-line bg-paper shadow-xl transition-transform",
+        open ? "translate-x-0" : "translate-x-full")} aria-hidden={!open}>
       <header className="flex items-center justify-between border-b border-line px-4 py-3">
         <div>
-          <p className="font-display">Plan with Tempus</p>
-          <p className="text-xs text-muted">Local model · slow by design (CPU-capped)</p>
+          <p className="font-display text-lg">Plan with Tempus</p>
+          <p className="text-xs text-muted">New plans, tasks and goals. To talk about one task, open its page.</p>
         </div>
         <div className="flex items-center gap-1">
           <button onClick={() => setInterview(true)} className="flex items-center gap-1 rounded px-2 py-1 text-xs text-muted hover:bg-hover" title="Your profile">
             <UserRound size={14} /> {profile?.complete ? "Profile" : "Set up profile"}
           </button>
-          <button onClick={onClose} className="rounded p-1 hover:bg-hover" aria-label="Close chat"><X size={18} /></button>
+          {!asPage && <button onClick={onClose} className="rounded p-1 hover:bg-hover" aria-label="Close chat"><X size={18} /></button>}
         </div>
       </header>
       {interview && profile && (
@@ -99,7 +102,8 @@ export function ChatDrawer({ open, onClose, onChanged, onGhost, interviewRequest
         <div ref={end} />
       </div>
       <form className={cn("flex gap-2 border-t border-line p-3", interview && "hidden")} onSubmit={(e) => { e.preventDefault(); send(); }}>
-        <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Add a plan, a task, or ask…" disabled={busy} />
+        <MicButton onText={setText} />
+        <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Say or type what you want to plan…" disabled={busy} />
         <Button variant="primary" disabled={busy || !text.trim()} aria-label="Send"><Send size={14} /></Button>
       </form>
     </aside>
@@ -394,30 +398,97 @@ function Interview({ profile, onDone, onSkip }: { profile: Profile; onDone: (p: 
   );
 }
 
-// What the conversation settled on, in one line; nothing exists until you confirm.
+// The draft you and Tempus agree on: every field editable, steps you can re-cut, a live "where it lands"
+// strip. Nothing exists until you press Create.
 function ProposalCard({ proposal, preview, onDone }: { proposal: Proposal; preview?: Preview | null; onDone: (r: ChatMsg[]) => void }) {
+  const [p, setP] = useState<Proposal>(proposal);
+  const [pv, setPv] = useState<Preview | null | undefined>(preview);
   const [state, setState] = useState<"open" | "busy" | "done">("open");
-  const label = { goal: "Long-term goal", goal_item: "Lesson inside a goal", task: "Task", plan: "Plan" }[proposal.kind];
-  const detail = proposal.kind === "goal" ? proposal.schedule_text
-    : proposal.kind === "goal_item" ? `in every ${proposal.goal_title} slot${proposal.deadline ? ` · by ${proposal.deadline}` : ""}`
-    : proposal.kind === "task" ? `${proposal.minutes} min · ${proposal.time_windows}${proposal.deadline ? ` · by ${proposal.deadline}` : ""}`
-    : `${proposal.time_windows}${proposal.deadline ? ` · by ${proposal.deadline}` : ""}`;
+  const [recut, setRecut] = useState<string | null>(null);
+  const [newStep, setNewStep] = useState("");
+  const label = { goal: "Long-term goal", goal_item: "Lesson inside a goal", task: "Task", plan: "Plan" }[p.kind];
+  const editable = p.kind === "task" || p.kind === "goal_item";
+  const steps = p.steps ?? [];
+  const set = (patch: Partial<Proposal>, refresh = false) => {
+    const next = { ...p, ...patch };
+    setP(next);
+    if (refresh) void api<{ preview: Preview | null }>("/chat/draft/preview", { json: { proposal: next } }).then((r) => setPv(r.preview)).catch(() => undefined);
+  };
   const go = (accept: boolean) => {
     setState("busy");
-    api<ChatMsg[]>("/chat/proposal", { json: { proposal, accept } }).then((r) => { setState("done"); onDone(r); }).catch(() => setState("open"));
+    api<ChatMsg[]>("/chat/proposal", { json: { proposal: p, accept } }).then((r) => { setState("done"); onDone(r); }).catch(() => setState("open"));
   };
+  const cut = (g: "coarse" | "normal" | "fine") => {
+    setRecut(g);
+    api<{ steps: string[] }>("/chat/draft/steps", { json: { proposal: p, granularity: g } }).then((r) => set({ steps: r.steps })).finally(() => setRecut(null));
+  };
+  const c = areaColor(p.area);
   return (
-    <div className="rise mt-2 space-y-1.5 rounded-xl border border-line bg-paper p-2.5 text-ink"
-      style={{ boxShadow: `inset 3px 0 0 ${areaColor(proposal.area)}` }}>
-      <div className="flex items-center justify-between"><p className="text-[11px] uppercase tracking-wide text-muted">{label}</p><AreaChip area={proposal.area} /></div>
-      <p className="font-medium">{proposal.title}</p>
-      <p className="text-xs text-muted">{detail}</p>
-      {proposal.why && <p className="mt-1 text-xs">Why: {proposal.why}</p>}
-      {preview && <MiniTimeline preview={preview} area={proposal.area} />}
+    <div className="rise mt-2 space-y-2.5 rounded-2xl border border-line bg-paper p-3 text-ink shadow-sm" style={{ boxShadow: `inset 3px 0 0 ${c}` }}>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[11px] font-medium uppercase tracking-wide text-muted">{label} · draft</p>
+        <AreaPicker area={p.area} onChange={(area) => set({ area })} />
+      </div>
+      {state === "done" ? <p className="font-medium">{p.title}</p> : (
+        <Input value={p.title} onChange={(e) => set({ title: e.target.value })} className="font-medium" aria-label="Title" />
+      )}
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+        {p.kind === "task" && state !== "done" && (
+          <label className="flex items-center gap-1.5">Time
+            <Input type="number" min={5} step={5} value={p.minutes ?? 30} className="h-8 w-20" onChange={(e) => set({ minutes: Number(e.target.value) })}
+              onBlur={() => set({}, true)} /> min
+          </label>
+        )}
+        {p.kind === "task" && state !== "done" && (
+          <label className="flex items-center gap-1.5">by
+            <Input type="date" value={p.deadline ?? ""} className="h-8 w-40" onChange={(e) => set({ deadline: e.target.value || null }, true)} />
+          </label>
+        )}
+        {p.kind === "goal" && <span>{p.schedule_text}</span>}
+        {p.kind === "goal_item" && <span>in every {p.goal_title} slot</span>}
+        {p.kind !== "goal" && p.time_windows && p.time_windows !== "any" && <span>· {p.time_windows}</span>}
+      </div>
+      {p.estimate_hint && <p className="rounded-lg bg-wash px-2.5 py-1.5 text-xs">💡 {p.estimate_hint}</p>}
+      {p.why && <p className="text-xs"><span className="text-muted">Why:</span> {p.why}</p>}
+      {editable && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium">Steps we agree on</p>
+            {state !== "done" && (
+              <div className="flex rounded-lg bg-wash p-0.5 text-[11px]">
+                {(["coarse", "normal", "fine"] as const).map((g) => (
+                  <button key={g} onClick={() => cut(g)} disabled={!!recut}
+                    className={cn("rounded-md px-2 py-0.5 capitalize", recut === g ? "bg-paper shadow-sm" : "text-muted hover:text-ink")}>{recut === g ? "…" : g}</button>
+                ))}
+              </div>
+            )}
+          </div>
+          <ol className="space-y-1">
+            {steps.map((st, i) => (
+              <li key={i} className="group flex items-center gap-2 text-sm">
+                <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full text-[10px] font-semibold text-white" style={{ background: c }}>{i + 1}</span>
+                {state === "done" ? <span>{st}</span> : (
+                  <input value={st} onChange={(e) => set({ steps: steps.map((x, j) => (j === i ? e.target.value : x)) })}
+                    className="flex-1 rounded-md border border-transparent bg-transparent px-1 py-0.5 outline-none hover:border-line focus:border-accent" />
+                )}
+                {state !== "done" && <button className="invisible text-muted group-hover:visible" aria-label="Remove step" onClick={() => set({ steps: steps.filter((_, j) => j !== i) })}><X size={13} /></button>}
+              </li>
+            ))}
+          </ol>
+          {state !== "done" && (
+            <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (newStep.trim()) { set({ steps: [...steps, newStep.trim()] }); setNewStep(""); } }}>
+              <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full border border-dashed border-line text-muted"><Plus size={11} /></span>
+              <input value={newStep} onChange={(e) => setNewStep(e.target.value)} placeholder="Add a step"
+                className="flex-1 bg-transparent px-1 py-0.5 text-sm outline-none" />
+            </form>
+          )}
+        </div>
+      )}
+      {pv && <MiniTimeline preview={pv} area={p.area} />}
       {state !== "done" && (
-        <div className="mt-2 flex gap-2">
-          <Button variant="primary" disabled={state === "busy"} onClick={() => go(true)}>{state === "busy" ? "Setting up…" : "Yes, set it up"}</Button>
-          <Button variant="ghost" disabled={state === "busy"} onClick={() => go(false)}>Not like this</Button>
+        <div className="flex gap-2 pt-1">
+          <Button variant="primary" disabled={state === "busy" || !p.title.trim()} onClick={() => go(true)}>{state === "busy" ? "Creating…" : "Create"}</Button>
+          <Button variant="ghost" disabled={state === "busy"} onClick={() => go(false)}>Discard</Button>
         </div>
       )}
     </div>

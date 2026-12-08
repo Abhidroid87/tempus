@@ -10,10 +10,10 @@ import { Badge, Button, Card, Textarea, TierBadge, cn } from "./ui";
 // progress journal inline (it writes into your Obsidian journal note); routine anchors stay quiet.
 interface Props {
   blocks: Block[]; tasks: Record<number, Task>; anchorGoal: Record<number, string>;
-  onEdit: (id: number) => void; onChanged: () => void;
+  onEdit?: (id: number) => void; onChanged: () => void; // tiles open the task page themselves
 }
 
-export function SlotsGrid({ blocks, tasks, anchorGoal, onEdit, onChanged }: Props) {
+export function SlotsGrid({ blocks, tasks, anchorGoal, onChanged }: Props) {
   const routine = blocks.filter((b) => b.kind === "routine");
   const slots = blocks.filter((b) => b.kind !== "routine" && b.status !== "superseded");
   return (
@@ -28,13 +28,13 @@ export function SlotsGrid({ blocks, tasks, anchorGoal, onEdit, onChanged }: Prop
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {slots.map((b) => b.kind === "goal"
           ? <GoalSlot key={b.id} block={b} slug={anchorGoal[b.anchor_id ?? -1]} onChanged={onChanged} />
-          : <TaskTile key={b.id} block={b} task={tasks[b.task_id ?? -1]} onEdit={onEdit} onChanged={onChanged} />)}
+          : <TaskTile key={b.id} block={b} task={tasks[b.task_id ?? -1]} onChanged={onChanged} />)}
       </div>
     </div>
   );
 }
 
-function TaskTile({ block, task, onEdit, onChanged }: { block: Block; task?: Task; onEdit: (id: number) => void; onChanged: () => void }) {
+function TaskTile({ block, task, onChanged }: { block: Block; task?: Task; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   const done = ["done", "missed", "preempted", "paused"].includes(block.status);
   return (
@@ -62,8 +62,7 @@ function TaskTile({ block, task, onEdit, onChanged }: { block: Block; task?: Tas
             {block.status === "planned" && (
               <Button onClick={() => api(`/blocks/${block.id}/start`, { method: "POST" }).then(onChanged)}><Play size={13} /> Start</Button>
             )}
-            <Button variant="ghost" onClick={() => openTaskPage(task.id)}>Open</Button>
-            <Button variant="ghost" onClick={() => onEdit(task.id)}>Edit</Button>
+            <Button variant="soft" onClick={() => openTaskPage(task.id)}>Open task</Button>
           </div>
         </div>
       )}

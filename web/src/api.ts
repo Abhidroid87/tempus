@@ -51,7 +51,15 @@ export interface Block {
 }
 export interface ChecklistItem { id: string; title: string; done: boolean }
 export interface TaskOption { key: string; label: string; detail: string; kind: string; minutes: number; until: string; chosen?: boolean }
-export interface Comment { id: number; body: string; source: string; intent: string | null; created_at: string; options?: TaskOption[] | null }
+export interface ChangeRow { id: string; field: string; label: string; key?: string; from?: unknown; to: unknown }
+export interface ChangeSet {
+  status: "proposed" | "applied" | "discarded"; rows: ChangeRow[]; consequence: string; applied?: string[];
+  before: { start_at: string; end_at: string }[]; after: { start_at: string; end_at: string }[];
+}
+export interface Comment {
+  id: number; body: string; source: string; intent: string | null; created_at: string; options?: TaskOption[] | null;
+  change_set?: ChangeSet | null;
+}
 export interface Task {
   id: number; title: string; tier: Tier; importance: number; status: string; estimate_min: number;
   remaining_min: number; cognitive_demand: "fresh_mind" | "free_time"; deadline: string | null;
@@ -65,7 +73,7 @@ export interface TaskDetail extends Task {
   comments: Comment[]; upcoming: Block[]; evidence: string[]; vault_note: string; context: Record<string, string>;
 }
 export interface AiActivity { id: number; kind: string; summary: string; task_id: number | null; seen: boolean; created_at: string }
-export interface TaskChatReply { intent: string; reply: string; learned: Record<string, string>; subtasks_added: string[]; changes: string[]; task: TaskDetail }
+export interface TaskChatReply { intent: string; reply: string; change_set: ChangeSet | null; comment_id: number; task: TaskDetail }
 export interface Odds { done: number; missed: number; n: number; mean: number; ci90: [number, number]; p_hit_target: number; window_days: number }
 export interface GoalSummary { slug: string; title: string; kind: string; why: string; area?: string; odds: Odds }
 export interface Strategy { id: number; title: string; status: string; questions: Question[] | null; options: Option[] | null; chosen_option: string | null }
@@ -110,6 +118,7 @@ export interface WaitingFor {
 export interface Proposal {
   kind: "goal" | "goal_item" | "task" | "plan"; title: string; why?: string; schedule_text?: string; goal_title?: string;
   minutes?: number; deadline?: string | null; time_windows?: string; area?: string;
+  steps?: string[]; estimate_hint?: string | null;
 }
 export interface PracticeItem { id: number; title: string; deadline: string | null; notes: string }
 export interface ChatMsg {

@@ -1,13 +1,15 @@
-import { Moon, SlidersHorizontal, Sparkles } from "lucide-react";
+import { FlaskConical, Moon, SlidersHorizontal, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Block } from "../api";
 import { api, hm } from "../api";
 import { areaColor } from "../lib/areas";
+import { openTaskPage } from "../lib/router";
 import { Button, Input, cn } from "./ui";
 
 export interface DayPlan {
   date: string; focus_min: number; blocks: number; tasks: string[]; overloaded: boolean; summary: string;
   since_review: string[]; reviewed_today: boolean; review_due: boolean;
+  experiment?: { id: number; task_id: number | null; label: string } | null;
   last_review: { day: string; rating: number; tags: string[] } | null;
   style: { break_min: number; max_block_min: number; focus_cap_min: number };
 }
@@ -34,6 +36,12 @@ export function YourDay({ blocks, version, onReview, onChanged }: { blocks: Bloc
           <p className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-accent"><Sparkles size={12} /> Your day, planned by Tempus</p>
           <h2 className="font-display text-2xl">{greeting()}.</h2>
           <p className="max-w-2xl text-sm leading-relaxed">{plan.summary}</p>
+          {plan.experiment && (
+            <button onClick={() => plan.experiment?.task_id && openTaskPage(plan.experiment.task_id)}
+              className="flex items-center gap-1.5 rounded-xl border border-dashed border-goal/50 bg-paper/70 px-2.5 py-1.5 text-left text-xs">
+              <FlaskConical size={13} className="shrink-0 text-goal" /> {plan.experiment.label}
+            </button>
+          )}
           {plan.since_review.length > 0 && (
             <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
               Changed after your last review:

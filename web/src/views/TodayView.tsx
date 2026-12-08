@@ -1,4 +1,5 @@
 import { YourDay } from "../components/YourDay";
+import { NudgeCard } from "../components/NudgeCard";
 import { CalendarPlus, Coffee } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { ActivityDay, Block, DailyAnalytics, Dashboard, Ghost, Task } from "../api";
@@ -55,7 +56,7 @@ export function TodayView({ day, dash, tasks, anchorGoal, ghost, version, onChan
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-2xl">
-            {isToday ? "Today" : "Day"} <span className="text-muted">{new Date(`${day}T12:00:00`).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}</span>
+            {isToday ? "Dashboard" : "Day"} <span className="text-muted">{new Date(`${day}T12:00:00`).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}</span>
           </h2>
           <p className="text-sm text-muted">
             <b>Planned</b> {mins(Math.round(planned))} · <b>Done</b> {isToday ? mins(dash.today.done_min) : "—"} · <b>PC active</b>{" "}
@@ -68,6 +69,7 @@ export function TodayView({ day, dash, tasks, anchorGoal, ghost, version, onChan
         </div>
       </header>
       {isToday && <YourDay blocks={blocks} version={version} onReview={onReview} onChanged={onChanged} />}
+      {isToday && <NudgeCard version={version} onChanged={onChanged} />}
 
       {usage && (
         <div className="flex h-16 items-end gap-1.5" aria-label="Last 7 days">
