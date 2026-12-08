@@ -14,6 +14,7 @@ Nothing is created until you press Confirm on the proposal.
 from __future__ import annotations
 
 from datetime import date, datetime, time
+from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -174,7 +175,12 @@ def apply(s: Session, p: dict, run_strategy=None) -> str:
         run_strategy(st, {"deadline": p.get("deadline") or "", "start": "", "cognitive_demand": "mixed",
                           "mode": "lenient", "goal": "", "time_windows": p.get("time_windows") or "any"})
         return f"Drafted “{p['title']}” into steps and priced two ways to do it: pick one below."
-    raise ValueError(f"cannot apply {kind}")
+    if kind == "plan":  # no strategy runner available: leave it for the PC to draft
+        st = Strategy(title=p["title"], raw_input=p.get("raw", p["title"]), source="chat", thread_id=f"chat-{uuid4()}")
+        s.add(st)
+        s.flush()
+        return f"Saved “{p['title']}”; I'll draft it and ask you to pick an option."
+        raise ValueError(f"cannot apply {kind}")
 
 
 def practice_for_goal(s: Session, goal_id: int | None) -> list[dict]:

@@ -50,7 +50,8 @@ export interface Block {
   status: string; why: string; title: string; kind?: "task" | "goal" | "routine";
 }
 export interface ChecklistItem { id: string; title: string; done: boolean }
-export interface Comment { id: number; body: string; source: string; intent: string | null; created_at: string }
+export interface TaskOption { key: string; label: string; detail: string; kind: string; minutes: number; until: string; chosen?: boolean }
+export interface Comment { id: number; body: string; source: string; intent: string | null; created_at: string; options?: TaskOption[] | null }
 export interface Task {
   id: number; title: string; tier: Tier; importance: number; status: string; estimate_min: number;
   remaining_min: number; cognitive_demand: "fresh_mind" | "free_time"; deadline: string | null;
@@ -60,8 +61,10 @@ export interface Task {
 export interface TaskDetail extends Task {
   goal: { slug: string; title: string; why: string } | null;
   strategy: { id: number; title: string } | null;
-  comments: Comment[]; upcoming: Block[]; evidence: string[]; vault_note: string;
+  comments: Comment[]; upcoming: Block[]; evidence: string[]; vault_note: string; context: Record<string, string>;
 }
+export interface AiActivity { id: number; kind: string; summary: string; task_id: number | null; seen: boolean; created_at: string }
+export interface TaskChatReply { intent: string; reply: string; learned: Record<string, string>; subtasks_added: string[]; changes: string[]; task: TaskDetail }
 export interface Odds { done: number; missed: number; n: number; mean: number; ci90: [number, number]; p_hit_target: number; window_days: number }
 export interface GoalSummary { slug: string; title: string; kind: string; why: string; odds: Odds }
 export interface Strategy { id: number; title: string; status: string; questions: Question[] | null; options: Option[] | null; chosen_option: string | null }

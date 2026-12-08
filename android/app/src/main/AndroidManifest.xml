@@ -24,6 +24,10 @@
             </intent-filter>
         </activity>
 
+        <!-- Shown instead of a blocked app: names your task and sends you back to it. -->
+        <activity android:name=".blocker.InterceptActivity" android:exported="false" android:excludeFromRecents="true"
+            android:launchMode="singleTask" android:taskAffinity="app.tempus.intercept" />
+
         <!-- The blocker: Mindful-derived accessibility service enforcing Tempus's focus policy. -->
         <service
             android:name=".blocker.BlockerService"

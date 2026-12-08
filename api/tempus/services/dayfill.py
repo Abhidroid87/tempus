@@ -178,4 +178,8 @@ def confirm(s: Session, items: list[dict]) -> dict:
     kept = [i for i in items if i.get("accepted", True) and int(i.get("minutes", 0)) >= 5]
     ids = _apply(s, kept)
     out = replan(s, trigger="manual", reason=f"day fill: {len(kept)} item(s)")
+    if kept:
+        from tempus.services.taskchat import log
+
+        log(s, "planned", "Filled free time with " + ", ".join(i["title"] for i in kept[:4]) + ("…" if len(kept) > 4 else ""))
     return {"locked": len(kept), "task_ids": list(ids.values()), "plan": out.summary()}

@@ -78,6 +78,9 @@ def nightly(s: Session, now: datetime | None = None, use_llm: bool = True) -> di
                          not_before=datetime.combine(tomorrow, time(0, 0), now.tzinfo))
                 s.add(t)
                 report["subtasks"].append({"goal": goal.slug, "title": t.title})
+                from tempus.services.taskchat import log as ai_log
+
+                ai_log(s, "planned", f"Added practice for tomorrow ({goal.title}): {t.title}")
             if out["plateau"]:
                 report["plateaus"].append({"goal": goal.slug, "note": out["plateau_note"]})
             memory.assert_fact(

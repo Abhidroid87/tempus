@@ -29,6 +29,14 @@ class Settings(ctx: Context) {
     /** Upcoming focus windows "startMs|endMs|title" (task blocks), refreshed after each sync/action. */
     var focusWindows: Set<String> get() = p.getStringSet("focus", emptySet()) ?: emptySet(); set(v) = p.edit().putStringSet("focus", v).apply()
 
+    /** Times you hit the intercept screen (last 24 h): the honest count it shows, and what grows the wait. */
+    fun recordAttempt(now: Long = System.currentTimeMillis()): List<Long> {
+        val kept = (p.getString("attempts", "") ?: "").split(",").mapNotNull { it.toLongOrNull() }
+            .filter { now - it < 24 * 3600_000L } + now
+        p.edit().putString("attempts", kept.joinToString(",")).apply()
+        return kept
+    }
+
     val configured get() = supabaseUrl.startsWith("https://") && anonKey.isNotBlank()
     val signedIn get() = refreshToken != null
 

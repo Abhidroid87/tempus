@@ -113,6 +113,16 @@ guided end-of-day review (`/v1/review/shutdown` runs the nightly review early).
   goal until marked learned via `/v1/practice/{id}/note`), a `task` or a `plan` (the chat's answers fill the
   plan's form, straight to options). It returns a `proposal` card; nothing is created until
   `/v1/chat/proposal`. drop/defer still go match -> ask WHY -> confirm.
+- **Task page** (`#/task/<id>`, `views/TaskPage.tsx`): notes, subtasks, "What Tempus knows" (`tasks.context`,
+  editable/forgettable) and a per-task AI conversation (`services/taskchat.py`, `/v1/tasks/{id}/chat`). When
+  you're stuck it asks what's wrong FIRST, then offers 2-3 options (break_then_resume / finish_by / split /
+  lighter / peak / defer) built from today's load and energy; `/chat/option` applies one and replans.
+  The phone uses the same service via relay ops `task.comment` / `task.option`.
+- **AI activity** (`ai_activity`, bell in the header, "What Tempus knows" page): every change the AI makes on
+  its own is logged via `taskchat.log()`; show notifications, not chat logs. The knowledge-graph view was
+  removed from the UI (the Obsidian projection stays).
+- **Phone planning chat**: relay ops `chat.message` / `chat.proposal` run the same `chat.handle` on the PC;
+  `tempus_chat` mirrors the last 40 messages.
 - **Profile interview is adaptive** (`/v1/profile/interview`): the model picks each next question from the
   transcript; `/v1/profile/reset` forgets everything. Fixed `QUESTIONS` are only the offline fallback.
 

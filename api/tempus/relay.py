@@ -17,14 +17,14 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from tempus import graph, llm
 from tempus import windows as tw
 from tempus.config import settings
-from tempus.models import (Anchor, Block, Checkin, Goal, PauseLog, RelayOp, RewardEvent, SessionLog, Strategy, Task,
-                           TaskComment)
+from tempus.models import (AiActivity, Anchor, Block, ChatMessage, Checkin, Goal, PauseLog, RelayOp, RewardEvent,
+                           SessionLog, Strategy, Task, TaskComment)
 from tempus.odds import goal_odds
 from tempus.services import rewards
 from tempus.services.freetime import free_time
@@ -83,21 +83,6 @@ class Rest:
 
 
 # ------------------------------------------------------------------ apply phone ops
-COMMENT_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "intent": {"type": "string", "enum": ["note", "defer", "drop", "raise_priority", "done"]},
-        "defer_until": {"type": "string"},
-        "reason": {"type": "string"},
-    },
-    "required": ["intent", "defer_until", "reason"],
-}
-COMMENT_SYSTEM = """You read a short comment someone left on one of their own tasks and decide what it asks for.
-intent: note (just information), defer (do it later), drop (no longer needed), raise_priority (more urgent),
-done (already finished). defer_until: YYYY-MM-DD if a day is stated or implied ("tomorrow", "next week" =
-next Monday, "later" = tomorrow), else empty string. Never invent intent: if unsure, it is a note. JSON only."""
-
-
 def _at(payload: dict, key: str, default: datetime) -> datetime:
     raw = payload.get(key)
     if not raw:
@@ -111,6 +96,25 @@ def _task(s: Session, payload: dict) -> Task:
     if t is None:
         raise ValueError(f"task {payload['task_id']} not found")
     return t
+
+
+def _strategy_runner(s: Session):
+    """Same as the PC chat: draft the plan, then answer its form with what the conversation settled."""
+    from langgraph.types import Command
+
+    from tempus.main import app
+
+    def run(st: Strategy, answers: dict | None = None) -> dict:
+        flow = app.state.strategy_graph
+        cfg = {"configurable": {"thread_id": st.thread_id, "session": s}}
+        state = flow.invoke({"strategy_id": st.id, "raw_input": st.raw_input}, cfg)
+        waiting = state.get("__interrupt__")
+        if answers is not None and waiting:
+            qs = waiting[0].value.get("questions") or []
+            state = flow.invoke(Command(resume={q["key"]: answers.get(q["key"], q.get("default") or "") for q in qs}), cfg)
+            waiting = state.get("__interrupt__")
+        return {"waiting_for": waiting[0].value if waiting else None}
+    return run
 
 
 def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
@@ -141,29 +145,16 @@ def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
         t = _task(s, p)
         t.remaining_min, t.status, t.completed_at = 0, "done", _at(p, "at", now)
         return {"task_id": t.id}
-    if op == "task.comment":
+    if op == "task.comment":  # a message in the task's conversation: the AI answers there
+        from tempus.services import taskchat
+
         t = _task(s, p)
         try:
-            read = llm.complete_json("relay_comment", COMMENT_SYSTEM,
-                                     f"Today is {now:%A %Y-%m-%d}.\nTask: {t.title}\nComment: {p['body']}", COMMENT_SCHEMA)
+            out = taskchat.reply(s, t, str(p["body"])[:4000], source="mobile")
         except llm.LlmUnavailable as e:
             raise Deferred(str(e)) from e
-        intent = read.get("intent", "note")
-        if intent == "defer":
-            try:
-                day = date.fromisoformat(read.get("defer_until") or "")
-            except ValueError:
-                day = now.date() + timedelta(days=1)
-            t.not_before = datetime.combine(max(day, now.date() + timedelta(days=1)), time(0, 0), settings().zone)
-        elif intent == "drop":
-            t.status = "dropped"
-        elif intent == "raise_priority":
-            t.importance = min(5, t.importance + 1)
-        elif intent == "done":
-            t.remaining_min, t.status, t.completed_at = 0, "done", now
-        s.add(TaskComment(task_id=t.id, body=p["body"], source="mobile", intent=intent))
-        return {"task_id": t.id, "intent": intent, "reason": read.get("reason", ""),
-                "not_before": t.not_before.isoformat() if intent == "defer" else None}
+        return {"task_id": t.id, **{k: out[k] for k in ("intent", "reply", "changes")},
+                "not_before": t.not_before.isoformat() if out["intent"] == "defer" and t.not_before else None}
     if op == "task.create":
         deadline = _at(p, "deadline", now) if p.get("deadline") else None
         tier = 1 if deadline and p.get("hard_deadline") else int(p.get("tier", 2 if not deadline else 2))
@@ -180,6 +171,32 @@ def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
         s.add(st)
         s.flush()
         return {"strategy_id": st.id, "status": st.status}
+    if op == "task.option":  # you tapped one of the options the AI offered in a task's chat
+        from tempus.services import taskchat
+
+        t = _task(s, p)
+        return {"task_id": t.id, "summary": taskchat.apply_option(s, t, int(p["comment_id"]), str(p["key"]), source="mobile")}
+    if op == "chat.message":  # planning chat from the phone: the PC's model answers (one question at a time)
+        from tempus.services import chat
+
+        before = s.scalar(select(func.max(ChatMessage.id))) or 0
+        replies = chat.handle(s, str(p["text"])[:4000], _strategy_runner(s))
+        if any(m.content.startswith("The local model isn't running") for m in replies):
+            s.rollback()
+            raise Deferred("local model unavailable")
+        return {"replies": [m.id for m in replies if m.id > before]}
+    if op == "chat.proposal":
+        from tempus.services import chat
+
+        m = s.get(ChatMessage, int(p["message_id"]))
+        if m is None or not m.card or m.card.get("kind") != "proposal":
+            raise ValueError("proposal not found")
+        try:
+            out = chat.apply_proposal(s, m.card["proposal"], bool(p.get("accept", True)), _strategy_runner(s))
+        except llm.LlmUnavailable as e:
+            raise Deferred(str(e)) from e
+        m.card = {**m.card, "answered": True}
+        return {"message": out.content}
     if op in ("strategy.answer", "strategy.confirm"):
         from langgraph.types import Command
 
@@ -285,6 +302,7 @@ def mirror_rows(s: Session, now: datetime) -> dict[str, list[dict]]:
             "deadline": t.deadline.isoformat() if t.deadline else None,
             "goal_slug": goals[t.goal_id].slug if t.goal_id in goals else None, "why": t.why, "notes": t.notes,
             "checklist": t.checklist or [], "time_windows_text": tw.format(t.time_windows), "practice": t.practice,
+            "context": t.context or {},
             "updated_at": now.isoformat(),
         } for t in tasks],
         "tempus_blocks": block_rows,
@@ -292,15 +310,23 @@ def mirror_rows(s: Session, now: datetime) -> dict[str, list[dict]]:
         "tempus_pending_strategies": [{"id": st.id, "title": st.title, "status": st.status, "questions": st.questions,
                                        "options": st.options, "updated_at": now.isoformat()} for st in strategies],
         "tempus_comments": [{"id": f"pc-{c.id}", "task_id": c.task_id, "body": c.body, "source": c.source,
-                             "intent": c.intent, "created_at": c.created_at.isoformat()} for c in comments],
+                             "intent": c.intent, "options": c.options, "created_at": c.created_at.isoformat()}
+                            for c in comments],
+        "tempus_chat": [{"id": f"chat-{m.id}", "role": m.role, "content": m.content, "card": m.card,
+                         "created_at": m.created_at.isoformat()}
+                        for m in list(s.scalars(select(ChatMessage).order_by(ChatMessage.id.desc()).limit(40)))[::-1]],
         "tempus_free_time": [{"id": g["start_at"], **g, "updated_at": now.isoformat()} for g in free_time(s)],
         "tempus_reward_ledger": rewards.ledger(s),
+        "tempus_ai_activity": [{"id": f"ai-{a.id}", "kind": a.kind, "summary": a.summary, "task_id": a.task_id,
+                                "created_at": a.created_at.isoformat()}
+                               for a in s.scalars(select(AiActivity).where(AiActivity.created_at >= now - timedelta(days=7)))],
     }
 
 
 KEYS = {"tempus_tasks": "id", "tempus_blocks": "id", "tempus_goals": "slug", "tempus_pending_strategies": "id",
-        "tempus_comments": "id", "tempus_free_time": "id", "tempus_reward_ledger": "id"}
-HISTORY = {"tempus_comments", "tempus_reward_ledger"}  # append-only on the phone side
+        "tempus_comments": "id", "tempus_free_time": "id", "tempus_reward_ledger": "id", "tempus_ai_activity": "id",
+        "tempus_chat": "id"}
+HISTORY = {"tempus_comments", "tempus_reward_ledger", "tempus_ai_activity"}  # append-only on the phone side
 
 
 def push(s: Session, rest: Rest, now: datetime, pc_state: str) -> dict:

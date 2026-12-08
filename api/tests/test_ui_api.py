@@ -327,3 +327,53 @@ def test_pause_dialog_sees_the_track_record(client, tmp_path):
         s.commit()
     p = client.get(f"/v1/tasks/{t['id']}/patterns").json()
     assert p["pattern"] and "paused it 3×, mostly “lost focus”" in p["insights"][0] and p["advice"] is None
+
+
+def test_task_chat_answers_in_context_learns_and_breaks_it_down(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    t = client.post("/v1/tasks", json={"title": "Portfolio site", "estimate_min": 180}).json()["task"]
+    fake_llm["task_chat"] = {"reply": "Good. What does done look like: live on a domain, or just a draft?", "intent": "note",
+                             "defer_until": "", "learned": [{"key": "needs", "value": "3 case studies"}], "add_subtasks": []}
+    r = client.post(f"/v1/tasks/{t['id']}/chat", json={"body": "I need to show 3 case studies"}).json()
+    assert r["reply"].endswith("draft?") and r["task"]["context"] == {"needs": "3 case studies"}
+    assert [c["source"] for c in r["task"]["comments"]] == ["pc", "ai"]
+
+    fake_llm["task_chat"] = {"reply": "Split into three steps.", "intent": "refine", "defer_until": "",
+                             "learned": [{"key": "done_when", "value": "live on my domain"}],
+                             "add_subtasks": ["Pick template", "Write case study 1", "Deploy"]}
+    r = client.post(f"/v1/tasks/{t['id']}/chat", json={"body": "live on my domain. break it down please"}).json()
+    assert [c["title"] for c in r["task"]["checklist"]] == ["Pick template", "Write case study 1", "Deploy"]
+    assert r["task"]["context"] == {"needs": "3 case studies", "done_when": "live on my domain"}
+    acts = client.get("/v1/ai/activity").json()
+    assert any("Added 3 subtask" in a["summary"] for a in acts) and any(a["kind"] == "learned" for a in acts)
+    assert all(not a["seen"] for a in acts)
+    client.post("/v1/ai/activity/seen")
+    assert all(a["seen"] for a in client.get("/v1/ai/activity").json())
+    mem = client.get("/v1/ai/memory").json()
+    assert mem["tasks"][0]["context"]["done_when"] == "live on my domain"
+
+    fake_llm["task_chat"] = {"reply": "Moved to tomorrow.", "intent": "defer", "defer_until": "", "learned": [], "add_subtasks": []}
+    r = client.post(f"/v1/tasks/{t['id']}/chat", json={"body": "not today, too tired"}).json()
+    assert r["task"]["not_before"] >= (NOW + timedelta(days=1)).date().isoformat()
+
+
+def test_stuck_on_a_task_gets_asked_why_then_concrete_options_that_apply_on_tap(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    t = client.post("/v1/tasks", json={"title": "Write report", "estimate_min": 90}).json()["task"]
+    base = {"intent": "note", "defer_until": "", "learned": [], "add_subtasks": []}
+    fake_llm["task_chat"] = {**base, "reply": "What's getting in the way: time, energy, or not sure what's next?", "options": []}
+    r = client.post(f"/v1/tasks/{t['id']}/chat", json={"body": "I don't think I can finish this"}).json()
+    assert r["options"] == [] and r["reply"].endswith("?")  # asks first
+    fake_llm["task_chat"] = {**base, "reply": "Then rest first; you'll still make it.", "learned": [{"key": "blocker", "value": "tired"}],
+                             "options": [
+        {"label": "15 min walk, then finish by 19:00", "detail": "60 min left fits after a break", "kind": "break_then_resume",
+         "minutes": 15, "until": "", "pause_reason": "sleepy"},
+        {"label": "Do a 25 min first step now", "detail": "smaller start", "kind": "split", "minutes": 25, "until": "", "pause_reason": "sleepy"}]}
+    r = client.post(f"/v1/tasks/{t['id']}/chat", json={"body": "I'm just tired"}).json()
+    assert [o["key"] for o in r["options"]] == ["o1", "o2"]
+    out = client.post(f"/v1/tasks/{t['id']}/chat/option", json={"comment_id": r["comment_id"], "key": "o1"}).json()
+    assert out["summary"].startswith("Break for 15 min")
+    assert out["next_block"] >= (NOW + timedelta(minutes=15)).isoformat()[:16]  # placed after the break
+    ai = [c for c in out["task"]["comments"] if c["source"] == "ai"][-1]
+    assert [o.get("chosen") for o in ai["options"]] == [True, False]
+    assert client.post(f"/v1/tasks/{t['id']}/chat/option", json={"comment_id": r["comment_id"], "key": "zz"}).status_code == 409

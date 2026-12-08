@@ -13,23 +13,25 @@ import { ReviewDialog } from "./components/ReviewDialog";
 import { Sidebar } from "./components/Sidebar";
 import { TaskForm } from "./components/TaskForm";
 import { Button, Card, ErrorText, Input } from "./components/ui";
-import { VIEWS, go, isoDay, useRoute } from "./lib/router";
+import { VIEWS, go, isoDay, openTaskPage, useRoute } from "./lib/router";
+import { AiBell } from "./components/AiBell";
+import { TaskPage } from "./views/TaskPage";
 import { applyTheme, cycleTheme } from "./lib/theme";
 import { CalendarView } from "./views/CalendarView";
 import { PlansView } from "./views/PlansView";
 import { TodayView } from "./views/TodayView";
 
-// Heavy views (vis-network, uPlot) load only when opened, so Today stays light.
+// Heavy views (uPlot) load only when opened, so Today stays light.
 const AnalyticsView = lazy(() => import("./views/AnalyticsView").then((m) => ({ default: m.AnalyticsView })));
 const GoalsFinanceView = lazy(() => import("./views/GoalsFinanceView").then((m) => ({ default: m.GoalsFinanceView })));
-const GraphView = lazy(() => import("./views/GraphView").then((m) => ({ default: m.GraphView })));
+const MemoryView = lazy(() => import("./views/MemoryView").then((m) => ({ default: m.MemoryView })));
 
 captureKeyFromUrl();
 applyTheme();
 
 export function App() {
   const [authed, setAuthed] = useState(Boolean(getKey()));
-  const { view, day } = useRoute();
+  const { view, day, taskId } = useRoute();
   const [dash, setDash] = useState<Dashboard | null>(null);
   const [tasks, setTasks] = useState<Record<number, Task>>({});
   const [anchorGoal, setAnchorGoal] = useState<Record<number, string>>({});
@@ -70,12 +72,14 @@ export function App() {
     return () => { clearInterval(id); document.removeEventListener("visibilitychange", tick); };
   }, [authed, refresh]);
 
-  const openTask = useCallback((id: number | null) => setForm({ open: true, taskId: id }), []);
+  // Clicking a task opens its page (details, notes, chat); the form is for new tasks and schedule edits.
+  const editTask = useCallback((id: number | null) => setForm({ open: true, taskId: id }), []);
+  const openTask = useCallback((id: number | null) => (id === null ? editTask(null) : openTaskPage(id)), [editTask]);
   const current = dash?.current ?? null;
   const focusTask = dash?.focus && "id" in dash.focus ? (dash.focus as TaskDetail) : null;
 
   const actions = useMemo<PaletteAction[]>(() => [
-    ...VIEWS.map((v) => ({ id: `go-${v}`, group: "Go to", label: { today: "Today", calendar: "Calendar", plans: "Plans & backlog", goals: "Goals & finance", analytics: "Analytics", graph: "Knowledge graph" }[v], run: () => go(v) })),
+    ...VIEWS.map((v) => ({ id: `go-${v}`, group: "Go to", label: { today: "Today", calendar: "Calendar", plans: "Plans & backlog", goals: "Goals & finance", analytics: "Analytics", memory: "What Tempus knows", task: "Task" }[v], run: () => go(v) })),
     { id: "add", group: "Do", label: "Add a task", hint: "verified before it's saved", run: () => openTask(null) },
     { id: "chat", group: "Do", label: "Plan with chat", run: () => setChat(true) },
     ...(dash?.next[0] && dash.next[0].status === "planned" && !current ? [{ id: "start", group: "Do", label: `Start: ${dash.next[0].title}`, run: () => api(`/blocks/${dash.next[0].id}/start`, { method: "POST" }).then(refresh) }] : []),
@@ -102,10 +106,12 @@ export function App() {
             today {pct(dash.today.progress)} · {dash.goals.filter((g) => g.kind === "habit").map((g) => `${g.title} ${pct(g.odds.p_hit_target)}`).join(" · ")}
           </div>
           <Button onClick={() => openTask(null)}><Plus size={14} /> Task</Button>
+          <AiBell version={version} />
           <Button variant="primary" onClick={() => setChat(true)}><MessageSquare size={14} /> Chat</Button>
         </div>
         <div className="mx-auto max-w-7xl p-5">
           <ErrorText error={error} />
+          {view === "task" && taskId !== null && <TaskPage taskId={taskId} onEdit={editTask} onChanged={refresh} onBack={() => history.back()} />}
           {view === "today" && <TodayView day={day} dash={dash} tasks={tasks} anchorGoal={anchorGoal} ghost={ghost} version={version}
             onChanged={refresh} onEdit={openTask} onFocus={() => setFocus(true)} clearGhost={() => setGhost(null)} onFill={() => setFillOpen(true)} />}
           {view === "calendar" && <CalendarView day={day} tasks={tasks} version={version} onChanged={refresh} onEdit={openTask} />}
@@ -113,7 +119,7 @@ export function App() {
           <Suspense fallback={<p className="text-sm text-muted">Loading view…</p>}>
             {view === "goals" && <GoalsFinanceView goals={dash.goals} version={version} onChanged={refresh} />}
             {view === "analytics" && <AnalyticsView version={version} />}
-            {view === "graph" && <GraphView vaultName={dash.vault_name} version={version} />}
+            {view === "memory" && <MemoryView version={version} onProfile={() => { setChat(true); setInterviewReq((n) => n + 1); }} />}
           </Suspense>
         </div>
       </main>

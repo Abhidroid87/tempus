@@ -83,7 +83,7 @@ def test_phone_ops_apply_once_then_replan_and_ack(client, tmp_path, relay_on, fa
     seed(tmp_path)
     a = client.post("/v1/tasks", json={"title": "Read paper", "estimate_min": 60}).json()["task"]
     b = client.post("/v1/tasks", json={"title": "Email landlord", "estimate_min": 15}).json()["task"]
-    fake_llm["relay_comment"] = {"intent": "defer", "defer_until": "", "reason": "said later"}
+    fake_llm["task_chat"] = {"reply": "Okay, tomorrow then.", "intent": "defer", "defer_until": "", "learned": [], "add_subtasks": []}
     relay_on.enqueue("op-1", "task.session", {"task_id": a["id"], "started_at": (NOW - timedelta(hours=2)).isoformat(),
                                               "ended_at": (NOW - timedelta(hours=1)).isoformat(),
                                               "difficulty": "hard", "finished": True})
@@ -105,6 +105,9 @@ def test_phone_ops_apply_once_then_replan_and_ack(client, tmp_path, relay_on, fa
                for x in blocks(client, 0))
     assert any(r["title"] == "Trek" for r in relay_on.tables["tempus_pending_strategies"].values())
     assert any(c["intent"] == "defer" for c in relay_on.tables["tempus_comments"].values())
+    # the phone sees the AI's answer in that task's thread, and a notification of what it changed
+    assert any(c["source"] == "ai" and c["body"] == "Okay, tomorrow then." for c in relay_on.tables["tempus_comments"].values())
+    assert any("Moved “Email landlord”" in a["summary"] for a in relay_on.tables["tempus_ai_activity"].values())
 
     # A remote ack that never arrived must not re-apply the op on the next sync.
     outbox["op-1"]["status"] = "pending"
@@ -164,3 +167,33 @@ def test_phone_starts_blocks_and_accepts_free_time(client, tmp_path, relay_on):
     filler = next(x for x in client.get("/v1/tasks").json() if x["title"] == "Read Rust book ch.3")
     assert filler["tier"] == 3 and filler["not_before"] >= (NOW + timedelta(hours=5)).isoformat()[:16]
     assert "tempus_free_time" in out["pushed"]
+
+
+def test_phone_plans_by_chat_and_taps_task_options(client, tmp_path, relay_on, fake_llm):
+    seed(tmp_path)
+    base = {"reply": "", "ready": False, "kind": "task", "title": "", "why": "", "goal_slug": "", "days": [], "start": "",
+            "minutes": 0, "deadline": "", "time_windows": "", "target": "", "until": ""}
+    fake_llm["converse"] = {**base, "reply": "Sure. How long will it take?", "title": "Renew passport"}
+    relay_on.enqueue("c-1", "chat.message", {"text": "I need to renew my passport"})
+    run_sync(relay_on)
+    chat = sorted(relay_on.tables["tempus_chat"].values(), key=lambda m: m["created_at"])
+    assert [m["role"] for m in chat] == ["user", "assistant"] and chat[1]["content"].endswith("?")
+    fake_llm["converse"] = {**base, "ready": True, "reply": "45 min this week, OK?", "title": "Renew passport", "minutes": 45}
+    relay_on.enqueue("c-2", "chat.message", {"text": "45 minutes"}, minute=1)
+    run_sync(relay_on)
+    card = next(m for m in relay_on.tables["tempus_chat"].values() if (m.get("card") or {}).get("kind") == "proposal")
+    relay_on.enqueue("c-3", "chat.proposal", {"message_id": int(card["id"].split("-")[1]), "accept": True}, minute=2)
+    out = run_sync(relay_on)
+    assert [x["id"] for x in out["applied"]] == ["c-3"]
+    task = next(t for t in relay_on.tables["tempus_tasks"].values() if t["title"] == "Renew passport")
+    assert any("Scheduled “Renew passport”" in a["summary"] for a in relay_on.tables["tempus_ai_activity"].values())
+
+    fake_llm["task_chat"] = {"reply": "Want to split it?", "intent": "note", "defer_until": "", "learned": [], "add_subtasks": [],
+                             "options": [{"label": "Move to tomorrow", "detail": "", "kind": "defer", "minutes": 0, "until": "",
+                                          "pause_reason": "lost_focus"}]}
+    relay_on.enqueue("c-4", "task.comment", {"task_id": task["id"], "body": "can't today"}, minute=3)
+    run_sync(relay_on)
+    ai = next(c for c in relay_on.tables["tempus_comments"].values() if c["source"] == "ai" and c.get("options"))
+    relay_on.enqueue("c-5", "task.option", {"task_id": task["id"], "comment_id": int(ai["id"].split("-")[1]), "key": "o1"}, minute=4)
+    out = run_sync(relay_on)
+    assert out["applied"][0]["result"]["summary"].startswith("Moved “Renew passport”")

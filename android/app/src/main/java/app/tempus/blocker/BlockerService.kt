@@ -28,20 +28,20 @@ class BlockerService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (event.eventType !in DESIRED || executor.isShutdown) return
         val pkg = event.packageName?.toString() ?: return
-        if (pkg == packageName) return // never block Tempus itself
+        if (pkg == packageName || pkg == "com.android.systemui") return // never block Tempus itself
         executor.submit {
             try {
                 val app = policy.forApp(pkg)
-                if (app.block) return@submit goHome(app.message)
+                if (app.block) return@submit intercept(pkg, app.message, back = false)
                 val node = (if (pkg == ShortsBlocker.REDDIT) event.source else rootInActiveWindow ?: event.source) ?: return@submit
                 if (ShortsBlocker.isShortsApp(pkg) && ShortsBlocker.isShortsOpen(pkg, node)) {
                     val d = policy.forShorts()
-                    if (d.block) goBack(d.message)
+                    if (d.block) intercept(pkg, d.message, back = true)
                 } else if (pkg in browsers) {
                     val url = ShortsBlocker.browserUrl(node, pkg)
                     if (url.isNotBlank() && ShortsBlocker.isShortsUrl(url)) {
                         val d = policy.forShorts()
-                        if (d.block) goBack(d.message)
+                        if (d.block) intercept(pkg, d.message, back = true)
                     }
                 }
             } catch (_: Exception) {
@@ -50,16 +50,19 @@ class BlockerService : AccessibilityService() {
         }
     }
 
-    private fun goHome(msg: String) = act(GLOBAL_ACTION_HOME, msg)
-    private fun goBack(msg: String) = act(GLOBAL_ACTION_BACK, msg)
-
-    private fun act(action: Int, msg: String) {
+    /** Leave the feed (back) or the app (home), then show Tempus's intercept screen over it. */
+    private fun intercept(pkg: String, msg: String, back: Boolean) {
         val now = System.currentTimeMillis()
-        if (now - lastAction < 1000) return // throttle, as Mindful does
+        if (now - lastAction < 1500) return // throttle, as Mindful does
         lastAction = now
+        val label = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
         android.os.Handler(mainLooper).post {
-            performGlobalAction(action)
-            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            performGlobalAction(if (back) GLOBAL_ACTION_BACK else GLOBAL_ACTION_HOME)
+            try {
+                InterceptActivity.show(this, if (back) "short videos in $label" else label, msg)
+            } catch (_: Exception) {
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show() // some OEMs refuse background starts
+            }
         }
     }
 

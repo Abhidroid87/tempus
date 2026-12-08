@@ -1,4 +1,4 @@
-import { BarChart3, CalendarRange, ChevronsLeft, ChevronsRight, Command, LayoutList, Moon, Network, PiggyBank, Sun, SunMedium, Sunrise } from "lucide-react";
+import { BarChart3, Brain, CalendarRange, ChevronsLeft, ChevronsRight, Command, LayoutList, Moon, PiggyBank, Sun, SunMedium, Sunrise } from "lucide-react";
 import { useState } from "react";
 import type { View } from "../lib/router";
 import { go } from "../lib/router";
@@ -8,7 +8,7 @@ import { cn } from "./ui";
 const ITEMS: { view: View; label: string; icon: typeof Sun }[] = [
   { view: "today", label: "Today", icon: Sunrise }, { view: "calendar", label: "Calendar", icon: CalendarRange },
   { view: "plans", label: "Plans & backlog", icon: LayoutList }, { view: "goals", label: "Goals & finance", icon: PiggyBank },
-  { view: "analytics", label: "Analytics", icon: BarChart3 }, { view: "graph", label: "Knowledge graph", icon: Network },
+  { view: "analytics", label: "Analytics", icon: BarChart3 }, { view: "memory", label: "What Tempus knows", icon: Brain },
 ];
 const KEY = "tempus.sidebar";
 

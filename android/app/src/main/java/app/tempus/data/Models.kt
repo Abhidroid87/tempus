@@ -15,7 +15,7 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
     val estimate_min: Int = 0, val remaining_min: Int = 0, val cognitive_demand: String = "free_time",
     val deadline: String? = null, val goal_slug: String? = null, val why: String = "", val notes: String = "",
     val checklist: List<ChecklistItem> = emptyList(), val time_windows_text: String = "any",
-    val practice: Boolean = false,
+    val practice: Boolean = false, val context: Map<String, String> = emptyMap(),
 )
 
 @Serializable data class RBlock(
@@ -39,7 +39,15 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
     val questions: List<Question>? = null, val options: List<PlanOption>? = null,
 )
 
-@Serializable data class RComment(val id: String, val task_id: Long, val body: String, val source: String, val intent: String? = null, val created_at: String)
+@Serializable data class TaskOption(val key: String, val label: String, val detail: String = "", val kind: String = "", val chosen: Boolean = false)
+@Serializable data class RComment(
+    val id: String, val task_id: Long, val body: String, val source: String, val intent: String? = null, val created_at: String,
+    val options: List<TaskOption>? = null,
+)
+
+/** Planning chat (mirrored from the PC). card.kind == "proposal" means: confirm to set it up. */
+@Serializable data class ProposalCard(val kind: String = "", val answered: Boolean = false, val proposal: kotlinx.serialization.json.JsonObject? = null)
+@Serializable data class RChat(val id: String, val role: String, val content: String, val card: ProposalCard? = null, val created_at: String = "")
 
 @Serializable data class Suggestion(
     val title: String, val minutes: Int, val why: String = "", val source: String = "",
@@ -51,6 +59,8 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
     val id: String, val kind: String, val minutes: Int, val reason: String = "", val task_id: Long? = null,
     val block_id: Long? = null, val source: String = "pc", val created_at: String = "",
 )
+
+@Serializable data class RActivity(val id: String, val kind: String, val summary: String, val task_id: Long? = null, val created_at: String = "")
 
 @Serializable data class PcState(val state: String = "offline", val last_push: String? = null, val tz: String? = null)
 @Serializable data class RSyncState(val key: String, val value: JsonElement)

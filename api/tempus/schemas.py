@@ -97,6 +97,7 @@ class TaskPatch(BaseModel):
     why: str | None = None
     notes: str | None = None
     checklist: list[dict] | None = None
+    context: dict[str, str] | None = None  # what the AI knows about the task; you can edit or forget items
     goal_slug: str | None = None
     time_windows: list[dict] | None = None
 
@@ -130,6 +131,7 @@ class TaskOut(Orm):
     time_windows: list | None = None
     time_windows_text: str = "any"
     practice: bool = False
+    context: dict = {}
 
     @model_validator(mode="after")
     def windows_text(self) -> TaskOut:

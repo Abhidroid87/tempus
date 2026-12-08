@@ -71,8 +71,9 @@ def task_detail(s: Session, t: Task) -> dict:
         **TaskOut.model_validate(t).model_dump(mode="json"),
         "goal": {"slug": goal.slug, "title": goal.title, "why": goal.why} if goal else None,
         "strategy": {"id": strategy.id, "title": strategy.title} if strategy else None,
-        "comments": [{"id": c.id, "body": c.body, "source": c.source, "intent": c.intent,
+        "comments": [{"id": c.id, "body": c.body, "source": c.source, "intent": c.intent, "options": c.options,
                       "created_at": c.created_at.isoformat()} for c in comments],
+        "context": t.context or {},
         "upcoming": [_block_out(s, b) for b in upcoming],
         "evidence": evidence(s, t),
         "vault_note": f"Tasks/{graph.safe(t.title)} (T{t.id})",
@@ -138,6 +139,85 @@ def add_comment(task_id: int, body: CommentIn, s: Session = Depends(get_session)
     s.add(TaskComment(task_id=task_id, body=body.body.strip(), source="pc", intent="note"))
     s.commit()
     return task_detail(s, s.get(Task, task_id))
+
+
+@router.post("/tasks/{task_id}/chat")
+def task_chat(task_id: int, body: CommentIn, s: Session = Depends(get_session)):
+    """Talk with the AI inside one task: it answers in context, asks for missing context one question
+    at a time, and applies clear requests (later / drop / done / urgent / break it down)."""
+    from tempus.services import taskchat
+    from tempus.services.planner import replan
+
+    t = s.get(Task, task_id)
+    if t is None:
+        raise HTTPException(404, "task not found")
+    try:
+        out = taskchat.reply(s, t, body.body, source="pc")
+    except LlmUnavailable as e:
+        raise HTTPException(503, f"local model unavailable: {e}") from e
+    if out["replan"]:
+        replan(s, trigger="manual", reason=f"task chat: {out['intent']}")
+    s.commit()
+    project_after_plan(s)
+    return {**out, "task": task_detail(s, s.get(Task, task_id))}
+
+
+class OptionIn(BaseModel):
+    comment_id: int
+    key: str
+
+
+@router.post("/tasks/{task_id}/chat/option")
+def task_chat_option(task_id: int, body: OptionIn, s: Session = Depends(get_session)):
+    """Apply one of the options the AI offered in the task chat, then replan around it."""
+    from tempus.services import taskchat
+    from tempus.services.planner import replan
+
+    t = s.get(Task, task_id)
+    if t is None:
+        raise HTTPException(404, "task not found")
+    try:
+        summary = taskchat.apply_option(s, t, body.comment_id, body.key)
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
+    out = replan(s, trigger="manual", reason=f"task chat option: {summary}")
+    nxt = next((c for c in sorted(out.chunks, key=lambda c: c.start) if c.task_id == t.id), None)
+    s.commit()
+    project_after_plan(s)
+    return {"summary": summary, "next_block": nxt.start.isoformat() if nxt else None, "task": task_detail(s, s.get(Task, task_id))}
+
+
+@router.get("/ai/activity")
+def ai_activity(limit: int = 30, s: Session = Depends(get_session)):
+    """What the AI did on its own, newest first; unseen ones are its notifications."""
+    from tempus.models import AiActivity
+
+    rows = s.scalars(select(AiActivity).order_by(AiActivity.id.desc()).limit(max(1, min(limit, 200))))
+    return [{"id": a.id, "kind": a.kind, "summary": a.summary, "task_id": a.task_id, "seen": a.seen,
+             "created_at": a.created_at.isoformat()} for a in rows]
+
+
+@router.post("/ai/activity/seen")
+def ai_activity_seen(s: Session = Depends(get_session)):
+    from sqlalchemy import update
+
+    from tempus.models import AiActivity
+
+    s.execute(update(AiActivity).where(AiActivity.seen.is_(False)).values(seen=True))
+    s.commit()
+    return {"ok": True}
+
+
+@router.get("/ai/memory")
+def ai_memory(s: Session = Depends(get_session)):
+    """Everything the AI keeps about you, in one place: your profile summary and, per open task,
+    what it learned in conversation."""
+    from tempus.services import profile
+
+    p = s.get(profile.Profile, 1)
+    tasks = s.scalars(select(Task).where(Task.status.not_in(("done", "dropped"))).order_by(Task.id))
+    return {"profile": p.summary if p else {},
+            "tasks": [{"id": t.id, "title": t.title, "context": t.context} for t in tasks if t.context]}
 
 
 class VerifyIn(BaseModel):

@@ -28,6 +28,8 @@ data class Snapshot(
     val goals: List<RGoal> = emptyList(),
     val strategies: List<RStrategy> = emptyList(),
     val comments: List<RComment> = emptyList(),
+    val activity: List<RActivity> = emptyList(),
+    val chat: List<RChat> = emptyList(),
     val freeTime: List<RFreeTime> = emptyList(),
     val ledger: List<RReward> = emptyList(),
     val pc: PcState = PcState(),
@@ -37,6 +39,11 @@ data class Snapshot(
     val balance: Int get() = ledger.sumOf { if (it.kind == "earn") it.minutes else -it.minutes }
     fun current(now: Long): RBlock? = blocks.firstOrNull { it.status == "active" }
         ?: blocks.firstOrNull { it.kind != "routine" && it.status == "planned" && ms(it.start_at) <= now && ms(it.end_at) > now }
+    /** One task's conversation with the AI, oldest first (your unsent messages included). */
+    fun thread(taskId: Long): List<RComment> = comments.filter { it.task_id == taskId }.sortedBy { ms(it.created_at) }
+    fun openTasks(): List<RTask> = tasks.values.filter { it.status !in setOf("done", "dropped") && !it.practice }
+        .sortedWith(compareBy({ it.tier }, { -it.importance }))
+
     /** Lessons you're working on inside a goal (e.g. a song for piano): subtasks of every slot of that goal. */
     fun practiceFor(b: RBlock): List<RTask> = if (b.goal_slug == null) emptyList()
         else tasks.values.filter { it.practice && it.goal_slug == b.goal_slug && it.status !in setOf("done", "dropped") }
@@ -76,6 +83,13 @@ class Repository(private val ctx: Context) {
     suspend fun addTask(title: String, minutes: Int, notes: String) =
         enqueue("task.create", buildJsonObject { put("title", title); put("estimate_min", minutes); put("notes", notes) })
     suspend fun comment(taskId: Long, body: String) = enqueue("task.comment", buildJsonObject { put("task_id", taskId); put("body", body) })
+    suspend fun chooseOption(taskId: Long, commentId: String, key: String) = enqueue("task.option", buildJsonObject {
+        put("task_id", taskId); put("comment_id", commentId.removePrefix("pc-").toLong()); put("key", key)
+    })
+    suspend fun chat(text: String) = enqueue("chat.message", buildJsonObject { put("text", text) })
+    suspend fun answerProposal(messageId: String, accept: Boolean) = enqueue("chat.proposal", buildJsonObject {
+        put("message_id", messageId.removePrefix("chat-").toLong()); put("accept", accept)
+    })
     suspend fun submitPlan(text: String) = enqueue("plan.submit", buildJsonObject { put("text", text); put("title", text.take(60)) })
     suspend fun answer(strategyId: Long, answers: Map<String, String>) = enqueue("strategy.answer", buildJsonObject {
         put("strategy_id", strategyId); put("answers", buildJsonObject { answers.forEach { (k, v) -> put(k, v) } })
@@ -125,6 +139,8 @@ class Repository(private val ctx: Context) {
             "tempus_goals" to "select=*", "tempus_pending_strategies" to "select=*",
             "tempus_comments" to "select=*&order=created_at.desc&limit=200", "tempus_free_time" to "select=*&order=start_at",
             "tempus_reward_ledger" to "select=*&order=created_at", "tempus_sync_state" to "select=*",
+            "tempus_ai_activity" to "select=*&order=created_at.desc&limit=50",
+            "tempus_chat" to "select=*&order=created_at",
         )
         for ((t, q) in tables) {
             val rows = api.select(t, q).map { o -> CacheRow(t, (o["id"] ?: o["slug"] ?: o["key"])!!.jsonPrimitive.content, o.toString()) }
@@ -152,6 +168,10 @@ class Repository(private val ctx: Context) {
         val pc = rows("tempus_sync_state") { json.decodeFromJsonElement<RSyncState>(it) }.firstOrNull { it.key == "pc" }
             ?.let { runCatching { json.decodeFromJsonElement<PcState>(it.value) }.getOrNull() } ?: PcState()
         val started = mutableMapOf<Long, Long>()
+        val comments = rows("tempus_comments") { json.decodeFromJsonElement<RComment>(it) }.toMutableList()
+        val chat = rows("tempus_chat") { json.decodeFromJsonElement<RChat>(it) }.sortedBy { ms(it.created_at) }.toMutableList()
+        val chosen = mutableMapOf<String, String>() // comment id -> option key you tapped (not applied yet)
+        val answered = mutableSetOf<String>()
         val pending = outbox.filter { it.state == "LOCAL" || it.state == "UPLOADED" }
         for (op in pending) { // show your actions immediately, before the PC has applied them
             val p = json.parseToJsonElement(op.payload).jsonObject
@@ -172,6 +192,14 @@ class Repository(private val ctx: Context) {
                         tasks[id]?.let { tasks[id] = it.copy(status = "done", remaining_min = 0) }
                     }
                 }
+                "task.option" -> chosen["pc-${p["comment_id"]!!.jsonPrimitive.content}"] = p["key"]!!.jsonPrimitive.content
+                "chat.message" -> chat += RChat("local-${op.id}", "user", p["text"]!!.jsonPrimitive.content, null,
+                    Instant.ofEpochMilli(op.createdAt).toString())
+                "chat.proposal" -> answered += "chat-${p["message_id"]!!.jsonPrimitive.content}"
+                "task.comment" -> p["task_id"]?.jsonPrimitive?.longOrNull?.let { id ->
+                    comments += RComment("local-${op.id}", id, p["body"]!!.jsonPrimitive.content, "mobile", "pending",
+                        Instant.ofEpochMilli(op.createdAt).toString())
+                }
                 "reward.event" -> {
                     val id = p["id"]!!.jsonPrimitive.content
                     ledger.putIfAbsent(id, RReward(id, p["kind"]!!.jsonPrimitive.content, p["minutes"]?.jsonPrimitive?.intOrNull ?: 0,
@@ -183,7 +211,11 @@ class Repository(private val ctx: Context) {
             tasks = tasks, blocks = blocks.sortedBy { it.start_at },
             goals = rows("tempus_goals") { json.decodeFromJsonElement<RGoal>(it) },
             strategies = rows("tempus_pending_strategies") { json.decodeFromJsonElement<RStrategy>(it) }.sortedBy { it.id },
-            comments = rows("tempus_comments") { json.decodeFromJsonElement<RComment>(it) },
+            comments = comments.map { c ->
+                chosen[c.id]?.let { k -> c.copy(options = c.options?.map { it.copy(chosen = it.key == k) }) } ?: c
+            },
+            chat = chat.map { m -> if (m.id in answered && m.card != null) m.copy(card = m.card.copy(answered = true)) else m },
+            activity = rows("tempus_ai_activity") { json.decodeFromJsonElement<RActivity>(it) }.sortedByDescending { it.created_at },
             freeTime = rows("tempus_free_time") { json.decodeFromJsonElement<RFreeTime>(it) }.filter { ms(it.end_at) > System.currentTimeMillis() },
             ledger = ledger.values.sortedBy { it.created_at }, pc = pc, pendingOps = pending.size, startedAt = started,
         )

@@ -85,6 +85,9 @@ def apply_proposal(s: Session, proposal: dict, accept: bool, run_strategy) -> Ch
     if not accept:
         return _say(s, "Okay, nothing set up. Tell me what you'd change.", {"kind": "thread_end"})
     summary = converse.apply(s, proposal, run_strategy)
+    from tempus.services.taskchat import log
+
+    log(s, "created", summary)
     card: dict = {"kind": "thread_end"}
     if proposal["kind"] == "plan":
         st = s.scalar(select(Strategy).order_by(Strategy.id.desc()).limit(1))

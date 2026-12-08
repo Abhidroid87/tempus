@@ -87,6 +87,7 @@ class Task(Base):
     time_windows: Mapped[list[Any] | None]
     checklist: Mapped[list[Any]] = mapped_column(default=list)
     practice: Mapped[bool] = mapped_column(default=False)  # lives inside its goal's slots, not scheduled alone
+    context: Mapped[dict[str, Any]] = mapped_column(default=dict)  # what the AI learned about this task
     embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBED_DIM))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
@@ -189,6 +190,17 @@ class Fact(Base):
     source_id: Mapped[str | None]
 
 
+class AiActivity(Base):
+    """What the AI did on its own, shown as notifications instead of a chat log."""
+    __tablename__ = "ai_activity"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    kind: Mapped[str]  # created | changed | learned | planned | advised
+    summary: Mapped[str]
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id", ondelete="SET NULL"))
+    seen: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
 class TaskComment(Base):
     __tablename__ = "task_comments"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -196,6 +208,7 @@ class TaskComment(Base):
     body: Mapped[str]
     source: Mapped[str] = mapped_column(default="pc")
     intent: Mapped[str | None]
+    options: Mapped[list[Any] | None]  # choices the AI offered in this reply
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 

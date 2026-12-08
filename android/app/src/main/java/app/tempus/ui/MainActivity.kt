@@ -47,19 +47,29 @@ private fun hm(iso: String) = HM.format(Instant.ofEpochMilli(ms(iso)))
 private fun label(s: String) = s.replace('_', ' ').replaceFirstChar { it.uppercase() }
 
 class MainActivity : ComponentActivity() {
+    private val openTask = mutableStateOf<Long?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val repo = Repository.get(this)
-        setContent { TempusTheme { Surface(Modifier.fillMaxSize()) { Root(repo) } } }
+        openTask.value = intent.getLongExtra(EXTRA_TASK, -1).takeIf { it > 0 }
+        setContent { TempusTheme { Surface(Modifier.fillMaxSize()) { Root(repo, openTask) } } }
     }
+
+    override fun onNewIntent(intent: Intent) { // from the intercept screen: "Back to my task"
+        super.onNewIntent(intent)
+        intent.getLongExtra(EXTRA_TASK, -1).takeIf { it > 0 }?.let { openTask.value = it }
+    }
+
+    companion object { const val EXTRA_TASK = "task_id" }
 }
 
 @Composable
-private fun Root(repo: Repository) {
+private fun Root(repo: Repository, openTask: MutableState<Long?>) {
     var signedIn by remember { mutableStateOf(repo.settings.configured && repo.settings.signedIn) }
     AnimatedContent(signedIn, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "root") { inside ->
-        if (!inside) Login(repo) { signedIn = true } else Main(repo) { signedIn = false }
+        if (!inside) Login(repo) { signedIn = true } else Main(repo, openTask) { signedIn = false }
     }
 }
 
@@ -104,11 +114,11 @@ private fun Login(repo: Repository, onDone: () -> Unit) {
 }
 
 // ------------------------------------------------------------------------------------ shell
-private enum class Tab(val title: String) { Today("Today"), Plans("Plans"), Settings("Settings") }
+private enum class Tab(val title: String) { Today("Today"), Chat("Chat"), Plans("Plans"), Settings("Settings") }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Main(repo: Repository, onSignedOut: () -> Unit) {
+private fun Main(repo: Repository, openTask: MutableState<Long?>, onSignedOut: () -> Unit) {
     val snap by repo.snapshot.collectAsStateWithLifecycle(Snapshot())
     var tab by rememberSaveable { mutableStateOf(Tab.Today) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -124,6 +134,13 @@ private fun Main(repo: Repository, onSignedOut: () -> Unit) {
             snackbar.showSnackbar(if (snap.pc.state == "online") msg else "$msg · reaches your PC when it's online")
         }
     }
+    val taskId = openTask.value
+    if (taskId != null) {
+        androidx.activity.compose.BackHandler { openTask.value = null }
+        TaskScreen(repo, snap, taskId, snackbar, act) { openTask.value = null }
+        return
+    }
+    val open: (Long?) -> Unit = { id -> if (id != null) openTask.value = id }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -143,7 +160,10 @@ private fun Main(repo: Repository, onSignedOut: () -> Unit) {
                     NavigationBarItem(
                         selected = tab == t, onClick = { tab = t }, label = { Text(t.title) },
                         icon = {
-                            val icon = when (t) { Tab.Today -> Icons.Filled.Home; Tab.Plans -> Icons.Filled.DateRange; Tab.Settings -> Icons.Filled.Settings }
+                            val icon = when (t) {
+                                Tab.Today -> Icons.Filled.Home; Tab.Chat -> Icons.Filled.Face
+                                Tab.Plans -> Icons.Filled.DateRange; Tab.Settings -> Icons.Filled.Settings
+                            }
                             val badge = if (t == Tab.Plans) snap.strategies.size + snap.freeTime.size else 0
                             BadgedBox(badge = { if (badge > 0) Badge { Text("$badge") } }) { Icon(icon, null) }
                         },
@@ -153,14 +173,16 @@ private fun Main(repo: Repository, onSignedOut: () -> Unit) {
         },
     ) { pad ->
         AnimatedContent(tab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab", modifier = Modifier.padding(pad)) { t: Tab ->
+            if (t == Tab.Chat) { ChatTab(repo, snap, act); return@AnimatedContent }
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 when (t) {
-                    Tab.Today -> Today(repo, snap, now, act)
-                    Tab.Plans -> Plans(repo, snap, act)
+                    Tab.Today -> Today(repo, snap, now, act, open)
+                    Tab.Plans -> Plans(repo, snap, act, open)
                     Tab.Settings -> SettingsScreen(repo, snap) { repo.settings.signOut(); onSignedOut() }
+                    Tab.Chat -> Unit // rendered above with its own composer
                 }
                 Spacer(Modifier.height(24.dp))
             }
@@ -196,7 +218,7 @@ private fun EmptyHint(text: String) =
 
 // ------------------------------------------------------------------------------------ Today
 @Composable
-private fun Today(repo: Repository, snap: Snapshot, now: Long, act: (String, suspend () -> Unit) -> Unit) {
+private fun Today(repo: Repository, snap: Snapshot, now: Long, act: (String, suspend () -> Unit) -> Unit, open: (Long?) -> Unit) {
     val cur = snap.current(now)
     if (cur == null) {
         Card(Modifier.fillMaxWidth()) {
@@ -206,17 +228,18 @@ private fun Today(repo: Repository, snap: Snapshot, now: Long, act: (String, sus
                 EmptyHint(next?.let { "Next: ${it.title} at ${hm(it.start_at)}" } ?: "Your day is clear.")
             }
         }
-    } else CurrentBlock(repo, snap, cur, now, act)
+    } else CurrentBlock(repo, snap, cur, now, act, open)
     RewardCard(repo, snap, now, act)
     val upcoming = snap.upcoming(now).take(8)
     SectionTitle("Coming up", if (upcoming.isEmpty()) null else "${upcoming.size} blocks")
     if (upcoming.isEmpty()) EmptyHint("No more blocks today.")
-    upcoming.forEach { b -> TimelineRow(b, snap) }
+    upcoming.forEach { b -> TimelineRow(b, snap) { open(b.task_id) } }
+    ActivityFeed(snap, open)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CurrentBlock(repo: Repository, snap: Snapshot, b: RBlock, now: Long, act: (String, suspend () -> Unit) -> Unit) {
+private fun CurrentBlock(repo: Repository, snap: Snapshot, b: RBlock, now: Long, act: (String, suspend () -> Unit) -> Unit, open: (Long?) -> Unit) {
     val task = b.task_id?.let { snap.tasks[it] }
     val total = (ms(b.end_at) - ms(b.start_at)).coerceAtLeast(1)
     val left = (ms(b.end_at) - now).coerceAtLeast(0)
@@ -269,6 +292,10 @@ private fun CurrentBlock(repo: Repository, snap: Snapshot, b: RBlock, now: Long,
                 if (b.task_id != null) FilledTonalButton(onClick = { sheet = "done" }, Modifier.weight(1f).height(48.dp)) {
                     Icon(Icons.Filled.Check, null); Spacer(Modifier.width(6.dp)); Text("Complete")
                 }
+            }
+            if (b.task_id != null) TextButton(onClick = { open(b.task_id) }) {
+                val n = snap.thread(b.task_id).size
+                Text(if (n > 0) "Open task · $n messages with Tempus" else "Open task · talk to Tempus about it")
             }
         }
     }
@@ -350,10 +377,11 @@ private fun RewardCard(repo: Repository, snap: Snapshot, now: Long, act: (String
 }
 
 @Composable
-private fun TimelineRow(b: RBlock, snap: Snapshot) {
+private fun TimelineRow(b: RBlock, snap: Snapshot, onOpen: () -> Unit) {
     val color = if (b.kind == "goal") GoalColor else tierColor(b.tier)
     val lessons = snap.practiceFor(b)
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(RoundedCornerShape(8.dp)).clickable(enabled = b.task_id != null, onClick = onOpen),
+        verticalAlignment = Alignment.CenterVertically) {
         Text(hm(b.start_at), Modifier.width(52.dp), style = MaterialTheme.typography.labelLarge)
         Box(Modifier.width(4.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(color))
         Column(Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp)) {
@@ -372,7 +400,27 @@ private fun TimelineRow(b: RBlock, snap: Snapshot) {
 // ------------------------------------------------------------------------------------ Plans
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Plans(repo: Repository, snap: Snapshot, act: (String, suspend () -> Unit) -> Unit) {
+private fun Plans(repo: Repository, snap: Snapshot, act: (String, suspend () -> Unit) -> Unit, open: (Long?) -> Unit) {
+    val tasks = snap.openTasks()
+    SectionTitle("Your tasks", if (tasks.isEmpty()) null else "${tasks.size}")
+    if (tasks.isEmpty()) EmptyHint("Nothing open.")
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(vertical = 4.dp)) {
+            tasks.take(12).forEach { t ->
+                Row(Modifier.fillMaxWidth().clickable { open(t.id) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(tierColor(t.tier)))
+                    Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                        Text(t.title, fontWeight = FontWeight.Medium)
+                        EmptyHint("${t.remaining_min} min left" + (t.deadline?.let { " · due ${it.take(10)}" } ?: ""))
+                    }
+                    val n = snap.thread(t.id).size
+                    if (n > 0) Badge { Text("$n") }
+                }
+            }
+        }
+    }
+
     SectionTitle("Waiting for you", if (snap.strategies.isEmpty()) null else "${snap.strategies.size}")
     if (snap.strategies.isEmpty()) EmptyHint("No plans need an answer.")
     snap.strategies.forEach { st -> StrategyCard(repo, st, act) }
