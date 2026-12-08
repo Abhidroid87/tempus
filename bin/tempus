@@ -617,7 +617,7 @@ cmd_sync() {
   body=$(curl -s -X POST -H "X-Tempus-Key: $TEMPUS_API_KEY" -w '\n%{http_code}' \
     "http://127.0.0.1:${TEMPUS_API_PORT:-8000}/v1/relay/sync?pc_state=${1:-online}") || { warn "relay sync: API not reachable"; return 0; }
   # Never crash `up`/`down` on a sync problem: show the server's reason instead of a JSON traceback.
-  python3 -c '
+  python3 - "$body" <<'PY' || warn "see: tempus logs tempus-api"
 import json, sys
 raw, _, code = sys.argv[1].rpartition("\n")
 try:
@@ -625,9 +625,9 @@ try:
 except ValueError:
     sys.exit(f"relay sync failed (HTTP {code}): {raw[:300] or 'empty reply'}")
 if code != "200":
-    sys.exit(f"relay sync failed (HTTP {code}): {r.get(\"detail\", r)}")
+    sys.exit(f"relay sync failed (HTTP {code}): {r.get('detail', r)}")
 print("relay:", {k: (len(v) if isinstance(v, list) else v) for k, v in r.items() if k != "plan"})
-' "$body" || warn "see: tempus logs tempus-api"
+PY
 }
 
 cmd_ui() {
