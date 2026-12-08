@@ -1,0 +1,333 @@
+"""Supabase async relay: PC <-> cloud mirror <-> phone, so the phone works while the PC is off.
+
+Local Postgres stays the brain. On every sync (tempus up, every 10 min via n8n, tempus down):
+  1. pull  pending rows from tempus_mobile_outbox, apply each exactly once (relay_ops),
+           interpreting free-text comments with the local model ("do this later" -> defer)
+  2. plan  one domino replan for everything that changed, then the vault graph
+  3. push  the refreshed mirror (tasks, blocks, goals, pending strategies, comments, PC state)
+
+Optional by design: without SUPABASE_URL + SUPABASE_SERVICE_KEY every call is a no-op.
+Talks to Supabase's REST API (PostgREST) with httpx; no SDK needed for upsert/select/delete.
+"""
+from __future__ import annotations
+
+import logging
+import sys
+from datetime import date, datetime, time, timedelta
+from typing import Any
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from tempus import graph, llm
+from tempus import windows as tw
+from tempus.config import settings
+from tempus.models import (Anchor, Block, Checkin, Goal, PauseLog, RelayOp, SessionLog, Strategy, Task, TaskComment)
+from tempus.odds import goal_odds
+from tempus.services.planner import now_local, replan
+
+log = logging.getLogger(__name__)
+OPEN = ("pending", "scheduled", "in_progress", "paused")
+
+
+class RelayError(RuntimeError):
+    pass
+
+
+class Deferred(Exception):
+    """Op needs something unavailable right now (e.g. the local model); retry next sync."""
+
+
+def enabled() -> bool:
+    cfg = settings()
+    return bool(cfg.supabase_url and cfg.supabase_service_key)
+
+
+class Rest:
+    def __init__(self) -> None:
+        cfg = settings()
+        key = cfg.supabase_service_key
+        headers = {"apikey": key, "Content-Type": "application/json"}
+        if key.startswith("eyJ"):  # legacy service_role JWT; new sb_secret_ keys go in apikey only
+            headers["Authorization"] = f"Bearer {key}"
+        self.http = httpx.Client(base_url=f"{cfg.supabase_url.rstrip('/')}/rest/v1", headers=headers, timeout=30)
+
+    def _check(self, r: httpx.Response) -> httpx.Response:
+        if r.status_code >= 400:
+            raise RelayError(f"{r.request.method} {r.request.url.path}: {r.status_code} {r.text[:300]}")
+        return r
+
+    def select(self, table: str, **params: str) -> list[dict]:
+        return self._check(self.http.get(f"/{table}", params=params)).json()
+
+    def upsert(self, table: str, rows: list[dict], key: str) -> None:
+        for i in range(0, len(rows), 500):
+            self._check(self.http.post(f"/{table}", params={"on_conflict": key}, json=rows[i:i + 500],
+                                       headers={"Prefer": "resolution=merge-duplicates,return=minimal"}))
+
+    def update(self, table: str, match: dict[str, str], values: dict) -> None:
+        self._check(self.http.patch(f"/{table}", params=match, json=values, headers={"Prefer": "return=minimal"}))
+
+    def delete_except(self, table: str, key: str, keep: list[Any], **extra: str) -> None:
+        """Remove mirror rows that no longer exist locally (PostgREST needs an explicit filter)."""
+        params = {key: f"not.in.({','.join(str(k) for k in keep)})"} if keep else {key: "not.is.null"}
+        self._check(self.http.delete(f"/{table}", params={**params, **extra}))
+
+
+# ------------------------------------------------------------------ apply phone ops
+COMMENT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "intent": {"type": "string", "enum": ["note", "defer", "drop", "raise_priority", "done"]},
+        "defer_until": {"type": "string"},
+        "reason": {"type": "string"},
+    },
+    "required": ["intent", "defer_until", "reason"],
+}
+COMMENT_SYSTEM = """You read a short comment someone left on one of their own tasks and decide what it asks for.
+intent: note (just information), defer (do it later), drop (no longer needed), raise_priority (more urgent),
+done (already finished). defer_until: YYYY-MM-DD if a day is stated or implied ("tomorrow", "next week" =
+next Monday, "later" = tomorrow), else empty string. Never invent intent: if unsure, it is a note. JSON only."""
+
+
+def _at(payload: dict, key: str, default: datetime) -> datetime:
+    raw = payload.get(key)
+    if not raw:
+        return default
+    dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    return dt if dt.tzinfo else dt.replace(tzinfo=settings().zone)
+
+
+def _task(s: Session, payload: dict) -> Task:
+    t = s.get(Task, int(payload["task_id"]))
+    if t is None:
+        raise ValueError(f"task {payload['task_id']} not found")
+    return t
+
+
+def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
+    if op == "task.session":  # worked offline: from-to, with calibration
+        t = _task(s, p)
+        start, end = _at(p, "started_at", now), _at(p, "ended_at", now)
+        actual = max(0, int((end - start).total_seconds() // 60))
+        if p.get("block_id") and (b := s.get(Block, int(p["block_id"]))) and b.status in ("planned", "missed"):
+            b.status = "done"
+        t.remaining_min = 0 if p.get("finished") else max(0, t.remaining_min - actual)
+        t.status = "done" if t.remaining_min == 0 else "scheduled"
+        t.completed_at = end if t.status == "done" else None
+        s.add(SessionLog(task_id=t.id, block_id=p.get("block_id"), started_at=start, ended_at=end, actual_min=actual,
+                         planned_min=int(p.get("planned_min", actual)), cognitive_demand=t.cognitive_demand,
+                         difficulty=p.get("difficulty", "balanced"), comment=p.get("comment", "")))
+        return {"task_id": t.id, "actual_min": actual, "remaining_min": t.remaining_min}
+    if op == "task.pause":
+        t = _task(s, p)
+        done = int(p.get("minutes_done", 0))
+        t.remaining_min = max(0, t.remaining_min - done)
+        if p.get("resume_mode", "later") == "later":
+            t.not_before = _at(p, "at", now) + timedelta(minutes=60)
+        s.add(PauseLog(task_id=t.id, block_id=p.get("block_id"), paused_at=_at(p, "at", now), minutes_done=done,
+                       resume_mode=p.get("resume_mode", "later"), reason=p.get("reason", "lost_focus"),
+                       note=p.get("note", "")))
+        return {"task_id": t.id, "remaining_min": t.remaining_min}
+    if op == "task.complete":
+        t = _task(s, p)
+        t.remaining_min, t.status, t.completed_at = 0, "done", _at(p, "at", now)
+        return {"task_id": t.id}
+    if op == "task.comment":
+        t = _task(s, p)
+        try:
+            read = llm.complete_json("relay_comment", COMMENT_SYSTEM,
+                                     f"Today is {now:%A %Y-%m-%d}.\nTask: {t.title}\nComment: {p['body']}", COMMENT_SCHEMA)
+        except llm.LlmUnavailable as e:
+            raise Deferred(str(e)) from e
+        intent = read.get("intent", "note")
+        if intent == "defer":
+            try:
+                day = date.fromisoformat(read.get("defer_until") or "")
+            except ValueError:
+                day = now.date() + timedelta(days=1)
+            t.not_before = datetime.combine(max(day, now.date() + timedelta(days=1)), time(0, 0), settings().zone)
+        elif intent == "drop":
+            t.status = "dropped"
+        elif intent == "raise_priority":
+            t.importance = min(5, t.importance + 1)
+        elif intent == "done":
+            t.remaining_min, t.status, t.completed_at = 0, "done", now
+        s.add(TaskComment(task_id=t.id, body=p["body"], source="mobile", intent=intent))
+        return {"task_id": t.id, "intent": intent, "reason": read.get("reason", ""),
+                "not_before": t.not_before.isoformat() if intent == "defer" else None}
+    if op == "task.create":
+        deadline = _at(p, "deadline", now) if p.get("deadline") else None
+        tier = 1 if deadline and p.get("hard_deadline") else int(p.get("tier", 2 if not deadline else 2))
+        est = max(5, int(p.get("estimate_min", 30)))
+        t = Task(title=str(p["title"])[:200], tier=tier, importance=int(p.get("importance", 3)), estimate_min=est,
+                 remaining_min=est, deadline=deadline, notes=p.get("notes", ""), min_block_min=min(25, est),
+                 time_windows=tw.parse(p["time_windows"]) if p.get("time_windows") else None)
+        s.add(t)
+        s.flush()
+        return {"task_id": t.id}
+    if op == "plan.submit":
+        st = Strategy(title=p.get("title") or "Plan from phone", raw_input=str(p["text"]), source="mobile",
+                      thread_id=f"mobile-{op_id}")
+        s.add(st)
+        s.flush()
+        return {"strategy_id": st.id, "status": st.status}
+    if op in ("strategy.answer", "strategy.confirm"):
+        from langgraph.types import Command
+
+        from tempus.main import app  # the compiled LangGraph lives on the app
+
+        st = s.get(Strategy, int(p["strategy_id"]))
+        if st is None:
+            raise ValueError("strategy not found")
+        flow = app.state.strategy_graph
+        cfg = {"configurable": {"thread_id": st.thread_id, "session": s}}
+        try:
+            if st.status == "pending_strategy":
+                flow.invoke({"strategy_id": st.id, "raw_input": st.raw_input}, cfg)
+            if op == "strategy.answer" and st.status == "negotiating":
+                flow.invoke(Command(resume=p.get("answers", {})), cfg)
+            elif op == "strategy.confirm" and st.status == "awaiting_confirmation":
+                flow.invoke(Command(resume={k: v for k, v in p.items() if k in ("option", "reject", "answers")}), cfg)
+        except llm.LlmUnavailable as e:
+            raise Deferred(str(e)) from e
+        return {"strategy_id": st.id, "status": st.status}
+    if op == "checkin":
+        s.add(Checkin(day=date.fromisoformat(p.get("day") or now.date().isoformat()), kind="checkin",
+                      energy=p.get("energy"), rating=p.get("rating"), note=p.get("note", ""), source="mobile"))
+        return {"ok": True}
+    if op == "journal.append":
+        from tempus.services.journal import append_journal
+
+        path = append_journal(s, p["goal_slug"], date.fromisoformat(p.get("date") or now.date().isoformat()),
+                              p.get("did_today", ""), p.get("next_ideas", ""))
+        return {"path": path}
+    raise ValueError(f"unknown op {op}")
+
+
+# ------------------------------------------------------------------ mirror
+def mirror_rows(s: Session, now: datetime) -> dict[str, list[dict]]:
+    goals = {g.id: g for g in s.scalars(select(Goal))}
+    tasks = list(s.scalars(select(Task).where(
+        (Task.status.in_(OPEN)) | (Task.updated_at >= now - timedelta(days=7)))))
+    task_by_id = {t.id: t for t in tasks}
+    anchors = {a.id: a for a in s.scalars(select(Anchor))}
+    blocks = s.scalars(select(Block).where(
+        Block.start_at >= now - timedelta(days=1), Block.start_at < now + timedelta(days=8),
+        Block.status != "superseded").order_by(Block.start_at))
+    block_rows = []
+    for b in blocks:
+        if b.task_id:
+            t = task_by_id.get(b.task_id) or s.get(Task, b.task_id)
+            title, kind, tier = t.title, "task", t.tier
+        else:
+            a = anchors[b.anchor_id]
+            title, kind, tier = a.title, "goal" if a.kind == "goal" else "routine", None
+        block_rows.append({"id": b.id, "task_id": b.task_id, "title": title, "kind": kind, "tier": tier,
+                           "start_at": b.start_at.isoformat(), "end_at": b.end_at.isoformat(), "status": b.status,
+                           "why": b.why, "updated_at": now.isoformat()})
+    goal_rows = []
+    for g in goals.values():
+        o = goal_odds(s, g, now)
+        goal_rows.append({"slug": g.slug, "title": g.title, "why": g.why, "kind": g.kind,
+                          "p_hit_target": o["p_hit_target"], "ci_lo": o["ci90"][0], "ci_hi": o["ci90"][1],
+                          "n": o["n"], "updated_at": now.isoformat()})
+    strategies = s.scalars(select(Strategy).where(
+        Strategy.status.in_(("pending_strategy", "negotiating", "awaiting_confirmation"))))
+    comments = s.scalars(select(TaskComment).where(TaskComment.created_at >= now - timedelta(days=14)))
+    return {
+        "tempus_tasks": [{
+            "id": t.id, "title": t.title, "tier": t.tier, "status": t.status, "importance": t.importance,
+            "estimate_min": t.estimate_min, "remaining_min": t.remaining_min, "cognitive_demand": t.cognitive_demand,
+            "deadline": t.deadline.isoformat() if t.deadline else None,
+            "goal_slug": goals[t.goal_id].slug if t.goal_id in goals else None, "why": t.why, "notes": t.notes,
+            "checklist": t.checklist or [], "time_windows_text": tw.format(t.time_windows), "updated_at": now.isoformat(),
+        } for t in tasks],
+        "tempus_blocks": block_rows,
+        "tempus_goals": goal_rows,
+        "tempus_pending_strategies": [{"id": st.id, "title": st.title, "status": st.status, "questions": st.questions,
+                                       "options": st.options, "updated_at": now.isoformat()} for st in strategies],
+        "tempus_comments": [{"id": f"pc-{c.id}", "task_id": c.task_id, "body": c.body, "source": c.source,
+                             "intent": c.intent, "created_at": c.created_at.isoformat()} for c in comments],
+    }
+
+
+KEYS = {"tempus_tasks": "id", "tempus_blocks": "id", "tempus_goals": "slug", "tempus_pending_strategies": "id",
+        "tempus_comments": "id"}
+
+
+def push(s: Session, rest: Rest, now: datetime, pc_state: str) -> dict:
+    rows = mirror_rows(s, now)
+    for table, data in rows.items():
+        rest.upsert(table, data, KEYS[table])
+        if table != "tempus_comments":  # comments are history; everything else mirrors current state
+            rest.delete_except(table, KEYS[table], [r[KEYS[table]] for r in data])
+    rest.upsert("tempus_sync_state", [{"key": "pc", "value": {
+        "state": pc_state, "last_push": now.isoformat(), "tz": settings().tz}, "updated_at": now.isoformat()}], "key")
+    return {t: len(d) for t, d in rows.items()}
+
+
+def sync(s: Session, *, pc_state: str = "online", rest: Rest | None = None) -> dict:
+    if not enabled():
+        return {"enabled": False, "hint": "set SUPABASE_URL and SUPABASE_SERVICE_KEY (tempus supabase setup)"}
+    rest = rest or Rest()
+    now = now_local()
+    applied, rejected, deferred = [], [], []
+    pending = rest.select("tempus_mobile_outbox", status="eq.pending", order="created_at.asc", limit="200")
+    for item in pending:
+        op_id, op = str(item["id"]), item["op"]
+        done = s.get(RelayOp, op_id)
+        if done is None:  # never applied: apply now (inside a savepoint so one bad op can't poison the rest)
+            try:
+                with s.begin_nested():
+                    result = apply_op(s, op, item.get("payload") or {}, now, op_id)
+                done = RelayOp(outbox_id=op_id, op=op, status="applied", result=result)
+            except Deferred as e:
+                deferred.append({"id": op_id, "op": op, "why": str(e)[:200]})
+                continue
+            except (ValueError, KeyError, TypeError) as e:
+                done = RelayOp(outbox_id=op_id, op=op, status="rejected", result={"error": str(e)[:300]})
+            s.add(done)
+            s.flush()
+        (applied if done.status == "applied" else rejected).append({"id": op_id, "op": op, "result": done.result})
+    s.commit()  # local state is safe before we acknowledge anything remotely
+    for item in applied + rejected:
+        row = s.get(RelayOp, item["id"])
+        rest.update("tempus_mobile_outbox", {"id": f"eq.{item['id']}"},
+                    {"status": row.status, "result": row.result, "processed_at": row.processed_at.isoformat()})
+    plan = None
+    if applied:
+        plan = replan(s, trigger="relay", reason=f"{len(applied)} phone op(s)").summary()
+        graph.project(s, now, scope="live")
+        s.commit()
+    counts = push(s, rest, now, pc_state)
+    return {"enabled": True, "applied": applied, "rejected": rejected, "deferred": deferred,
+            "plan": plan, "pushed": counts}
+
+
+def make_owner(email: str) -> str:
+    """Allow one signed-in Supabase user (your phone login) to read the mirror and use the outbox."""
+    cfg = settings()
+    rest = Rest()
+    auth = httpx.Client(base_url=f"{cfg.supabase_url.rstrip('/')}/auth/v1", headers=rest.http.headers, timeout=30)
+    page, user_id = 1, None
+    while user_id is None:
+        users = auth.get("/admin/users", params={"page": page, "per_page": 200}).json().get("users", [])
+        if not users:
+            raise RelayError(f"no Supabase auth user with email {email}; create it under Authentication -> Users")
+        user_id = next((u["id"] for u in users if u.get("email", "").lower() == email.lower()), None)
+        page += 1
+    rest.upsert("tempus_owner", [{"user_id": user_id}], "user_id")
+    return user_id
+
+
+if __name__ == "__main__":  # python -m tempus.relay sync|owner EMAIL
+    from tempus.db import SessionLocal
+
+    if sys.argv[1:2] == ["owner"]:
+        print(f"owner set: {make_owner(sys.argv[2])}")
+    else:
+        with SessionLocal() as session:
+            out = sync(session, pc_state=sys.argv[2] if len(sys.argv) > 2 else "online")
+            print({k: (len(v) if isinstance(v, list) else v) for k, v in out.items() if k != "plan"})

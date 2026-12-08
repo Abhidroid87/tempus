@@ -1,0 +1,12 @@
+# Never send secrets, data or heavy folders to the Docker build.
+.env
+.env.*
+!.env.example
+backups/
+references/
+supabase/.temp/
+**/node_modules/
+web/dist/
+**/__pycache__/
+**/*.egg-info/
+.git/

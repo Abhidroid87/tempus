@@ -1,0 +1,12 @@
+# Planner preferences. Copied to config/tempus.yaml by `tempus install`; edit that copy.
+planning:
+  horizon_days: 7
+  # Fresh-mind windows: cognitively demanding work is placed here when possible.
+  fresh_windows:
+    - { start: "07:30", end: "12:00" }
+  # Lenient mode inserts this much recovery after every focus block.
+  lenient_break_min: 10
+  default_max_block_min: 90
+  default_min_block_min: 25
+  # After a "later" pause, the task is not rescheduled sooner than this.
+  pause_later_cooldown_min: 60

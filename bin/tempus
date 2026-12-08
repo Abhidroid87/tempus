@@ -1,0 +1,603 @@
+#!/usr/bin/env bash
+# tempus: on-demand launcher. Nothing Tempus-related runs unless you typed `tempus up`.
+#
+#   tempus install            one-time: .env, Ollama user unit, vault, models, PATH link
+#   tempus up [--research]    Postgres -> migrations -> API -> n8n -> host Ollama -> ActivityWatch
+#   tempus down               backup DB, unload models, stop everything, commit vault
+#   tempus status             what is running and what it costs
+#   tempus logs [service]     follow container logs
+#   tempus test               run the test suite inside the API image
+#   tempus migrate            alembic upgrade head
+#   tempus seed [file]        load anchors/goals from config/anchors.yaml
+#   tempus batch              run the on-demand PyMC calibration job once
+#   tempus n8n-import         (re)import + publish n8n workflows from n8n/workflows/
+#   tempus backup             pg_dump now (also done by `down`)
+#   tempus psql               open psql inside the Postgres container
+#   tempus doctor             verify .env, health, API auth, n8n->API, API->Ollama (live), ActivityWatch
+#   tempus graph              install Obsidian graph colours + re-project the whole vault graph
+#   tempus model [NAME]       show models, or switch the planning model (pulls into Tempus's Ollama)
+#   tempus supabase setup     log in once; creates/links the relay project, pushes schema, writes keys
+#   tempus supabase owner EMAIL   allow your phone login to use the relay
+#   tempus sync               pull phone ops from Supabase, replan, push the mirror
+#   tempus ui                 open the dashboard (logs the browser in with your API key)
+#
+# Daily loop (needs `tempus up`):
+#   tempus now | tasks | add "title" MIN [--tier N --deadline ISO --fresh --goal slug]
+#   tempus start ID | pause ID | done ID [--finished]
+#   tempus plan "text" | plan --file notes.md | plan --id N   (Draft -> Confirm -> Lock)
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/tempus"
+BACKUP_DIR="$ROOT/backups"
+UNIT_NAME="tempus-ollama.service"
+mkdir -p "$STATE_DIR"
+
+say() { printf '\033[1;36m[tempus]\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m[tempus]\033[0m %s\n' "$*" >&2; }
+die() { printf '\033[1;31m[tempus]\033[0m %s\n' "$*" >&2; exit 1; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+load_env() {
+  [[ -f "$ROOT/.env" ]] || die "No .env yet. Run: tempus install"
+  set -a; source "$ROOT/.env"; set +a
+  export OLLAMA_HOST="${TEMPUS_GATEWAY:-172.30.0.1}:11434"
+}
+
+# Replace or append KEY=VALUE in .env without echoing secrets or mangling special characters.
+set_env() {
+  python3 - "$ROOT/.env" "$1" "$2" <<'PY'
+import sys
+path, key, value = sys.argv[1:4]
+lines = open(path).read().splitlines()
+for i, line in enumerate(lines):
+    if line.startswith(key + "="):
+        lines[i] = f"{key}={value}"
+        break
+else:
+    lines.append(f"{key}={value}")
+open(path, "w").write("\n".join(lines) + "\n")
+PY
+}
+
+dc() { docker compose --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" "$@"; }
+
+running() { [[ -n "$(dc ps -q --status running "$1" 2>/dev/null)" ]]; }
+
+wait_for() { # wait_for <seconds> <description> <command...>
+  local secs=$1 what=$2; shift 2
+  for ((i = 0; i < secs; i++)); do "$@" >/dev/null 2>&1 && return 0; sleep 1; done
+  die "Timed out waiting for $what"
+}
+
+# ---------------------------------------------------------------- install
+cmd_install() {
+  for bin in docker git openssl curl; do have "$bin" || die "Missing '$bin' (Ubuntu: sudo apt install git openssl curl; Docker from docs.docker.com/engine/install/ubuntu)"; done
+  docker compose version >/dev/null 2>&1 || die "Missing docker compose plugin (Ubuntu: sudo apt install docker-compose-plugin)"
+  have ollama || die "Missing ollama (Ubuntu: see https://ollama.com/download/linux)"
+
+  local cores threads vault
+  cores=$(nproc)
+  threads=$(( cores / 2 > 2 ? cores / 2 : 2 )) # never more than half the machine
+  vault="${TEMPUS_VAULT_HOST_PATH:-$HOME/Documents/Tempus}"
+
+  if [[ ! -f "$ROOT/.env" ]]; then
+    say "Writing .env (secrets generated locally, never committed)"
+    local tz; tz=$(timedatectl show -p Timezone --value 2>/dev/null || echo UTC)
+    sed -e "s|^TEMPUS_UID=.*|TEMPUS_UID=$(id -u)|" \
+        -e "s|^TEMPUS_GID=.*|TEMPUS_GID=$(id -g)|" \
+        -e "s|^TZ=.*|TZ=$tz|" \
+        -e "s|^TEMPUS_VAULT_HOST_PATH=.*|TEMPUS_VAULT_HOST_PATH=$vault|" \
+        -e "s|^TEMPUS_OLLAMA_NUM_THREAD=.*|TEMPUS_OLLAMA_NUM_THREAD=$threads|" \
+        -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 24)|" \
+        -e "s|^TEMPUS_API_KEY=.*|TEMPUS_API_KEY=$(openssl rand -hex 32)|" \
+        -e "s|^N8N_ENCRYPTION_KEY=.*|N8N_ENCRYPTION_KEY=$(openssl rand -hex 32)|" \
+        -e "s|^SEARXNG_SECRET=.*|SEARXNG_SECRET=$(openssl rand -hex 32)|" \
+        "$ROOT/.env.example" > "$ROOT/.env"
+    chmod 600 "$ROOT/.env"
+  else
+    say ".env exists; keeping it"
+  fi
+  load_env
+
+  [[ -f "$ROOT/config/tempus.yaml" ]] || cp "$ROOT/config/tempus.example.yaml" "$ROOT/config/tempus.yaml"
+  [[ -f "$ROOT/config/anchors.yaml" ]] || cp "$ROOT/config/anchors.example.yaml" "$ROOT/config/anchors.yaml"
+
+  # Vault: copy the skeleton only where files don't exist. Never overwrite your notes.
+  mkdir -p "$TEMPUS_VAULT_HOST_PATH"
+  # --update=none needs coreutils >= 9.3 (Ubuntu 24.04); -n is the older spelling of the same thing.
+  cp -r --update=none "$ROOT/vault-template/." "$TEMPUS_VAULT_HOST_PATH/" 2>/dev/null ||
+    cp -rn "$ROOT/vault-template/." "$TEMPUS_VAULT_HOST_PATH/" 2>/dev/null || true
+  if [[ ! -d "$TEMPUS_VAULT_HOST_PATH/.git" ]]; then
+    git -C "$TEMPUS_VAULT_HOST_PATH" init -q -b main
+    git -C "$TEMPUS_VAULT_HOST_PATH" add -A
+    git -C "$TEMPUS_VAULT_HOST_PATH" -c user.name=tempus -c user.email=tempus@localhost commit -qm "tempus: vault skeleton"
+  fi
+  say "Vault ready at $TEMPUS_VAULT_HOST_PATH"
+
+  # Ollama as a *user* unit: no boot autostart, no sudo, CPU-capped by systemd.
+  if systemctl is-enabled --quiet ollama.service 2>/dev/null; then
+    warn "System ollama.service is enabled and would run at boot on the same port."
+    warn "Disable it once with: sudo systemctl disable --now ollama.service"
+  fi
+  mkdir -p "$HOME/.config/systemd/user"
+  sed -e "s|@OLLAMA_HOST@|$OLLAMA_HOST|" \
+      -e "s|@CPU_QUOTA@|$(( TEMPUS_OLLAMA_NUM_THREAD * 100 ))%|" \
+      -e "s|@OLLAMA_BIN@|$(command -v ollama)|" \
+      "$ROOT/config/ollama/tempus-ollama.service.in" > "$HOME/.config/systemd/user/$UNIT_NAME"
+  systemctl --user daemon-reload
+  say "Installed user unit $UNIT_NAME (CPUQuota=$(( TEMPUS_OLLAMA_NUM_THREAD * 100 ))%, $TEMPUS_OLLAMA_NUM_THREAD threads)"
+
+  say "Building images (one-time, a few minutes)"
+  dc build tempus-api
+  dc up --no-start postgres # creates the tempus0 bridge Ollama binds to
+  start_ollama
+  for model in "$TEMPUS_OLLAMA_MODEL" "$TEMPUS_EMBED_MODEL"; do
+    say "Pulling $model"; ollama pull "$model"
+  done
+  stop_ollama
+  dc down
+
+  mkdir -p "$HOME/.local/bin"
+  ln -sf "$ROOT/bin/tempus" "$HOME/.local/bin/tempus"
+  say "Linked ~/.local/bin/tempus. If that is not on PATH, add to ~/.bashrc or ~/.zshrc:"
+  echo "    alias tempus='$ROOT/bin/tempus'"
+  say "Next: tempus up && tempus seed && tempus n8n-import"
+}
+
+# ---------------------------------------------------------------- ollama
+start_ollama() {
+  systemctl --user start "$UNIT_NAME"
+  wait_for 60 "Ollama on $OLLAMA_HOST" curl -sf "http://$OLLAMA_HOST/api/version"
+}
+
+unload_models() {
+  curl -sf "http://$OLLAMA_HOST/api/version" >/dev/null 2>&1 || return 0
+  ollama ps 2>/dev/null | awk 'NR > 1 { print $1 }' | while read -r model; do
+    [[ -n "$model" ]] && ollama stop "$model" && say "Unloaded $model"
+  done
+}
+
+stop_ollama() {
+  unload_models
+  systemctl --user stop "$UNIT_NAME" 2>/dev/null || true
+}
+
+# ---------------------------------------------------------------- activitywatch
+# Ubuntu has no ActivityWatch package: the release zip is usually unpacked to /opt/activitywatch,
+# whose layout is <dir>/<name>/<name>. Look there as well as on PATH.
+AW_DIRS=(/opt/activitywatch "$HOME/activitywatch" "$HOME/.local/opt/activitywatch" "$HOME/Applications/activitywatch")
+
+aw_find() {
+  local name=$1 d p
+  if have "$name"; then command -v "$name"; return 0; fi
+  for d in "${AW_DIRS[@]}"; do
+    for p in "$d/$name" "$d/$name/$name"; do [[ -f "$p" && -x "$p" ]] && { echo "$p"; return 0; }; done
+  done
+  return 1
+}
+
+aw_up() { curl -sf -m 2 http://127.0.0.1:5600/api/0/info >/dev/null 2>&1; }
+
+aw_watchers() { # prints the watcher binaries suited to this session, warns about gaps
+  local bin
+  if [[ "${XDG_SESSION_TYPE:-x11}" == "wayland" ]]; then
+    # aw-watcher-window only sees XWayland apps on Wayland; awatcher covers both window + afk.
+    if bin=$(aw_find awatcher || aw_find aw-awatcher); then echo "$bin"; else
+      warn "Wayland session: install awatcher (github.com/2e3s/awatcher) for window tracking"
+      [[ "${XDG_CURRENT_DESKTOP:-}" == *GNOME* ]] && warn "GNOME also needs the 'Focused Window D-Bus' shell extension"
+    fi
+  else
+    bin=$(aw_find aw-watcher-window) && echo "$bin"
+    bin=$(aw_find aw-watcher-afk) && echo "$bin"
+  fi
+  return 0
+}
+
+start_activitywatch() {
+  [[ "${TEMPUS_ACTIVITYWATCH:-auto}" == "off" ]] && return 0
+  if aw_up; then say "ActivityWatch already running (started outside tempus, left alone)"; return 0; fi
+  local server w
+  if ! server=$(aw_find aw-server-rust || aw_find aw-server); then
+    [[ "${TEMPUS_ACTIVITYWATCH:-auto}" == "on" ]] && warn "ActivityWatch not found (unzip the release to /opt/activitywatch)"
+    return 0
+  fi
+  : > "$STATE_DIR/aw.pids"
+  nice -n 10 setsid "$server" >>"$STATE_DIR/activitywatch.log" 2>&1 &
+  echo $! >> "$STATE_DIR/aw.pids"
+  for _ in $(seq 15); do aw_up && break; sleep 1; done
+  aw_up || { warn "ActivityWatch server did not answer on :5600 (see $STATE_DIR/activitywatch.log)"; return 0; }
+  local started=("$(basename "$server")")
+  while read -r w; do
+    [[ -z "$w" ]] && continue
+    nice -n 10 setsid "$w" >>"$STATE_DIR/activitywatch.log" 2>&1 &
+    echo $! >> "$STATE_DIR/aw.pids"
+    started+=("$(basename "$w")")
+  done < <(aw_watchers)
+  say "ActivityWatch started (${XDG_SESSION_TYPE:-x11}${XDG_CURRENT_DESKTOP:+/$XDG_CURRENT_DESKTOP}): ${started[*]}"
+}
+
+# The containers can't see the host's loopback, so a tiny relay forwards tempus0:5600 -> 127.0.0.1:5600.
+start_aw_bridge() {
+  aw_up || return 0
+  have python3 || { warn "python3 missing: the dashboard's Actual lane needs it for the ActivityWatch relay"; return 0; }
+  [[ -f "$STATE_DIR/aw-bridge.pid" ]] && kill -0 "$(cat "$STATE_DIR/aw-bridge.pid")" 2>/dev/null && return 0
+  nice -n 10 setsid python3 "$ROOT/bin/aw-bridge.py" "${TEMPUS_GATEWAY:-172.30.0.1}" "${TEMPUS_SUBNET:-172.30.0.0/24}" \
+    >>"$STATE_DIR/aw-bridge.log" 2>&1 &
+  echo $! > "$STATE_DIR/aw-bridge.pid"
+}
+
+stop_aw_bridge() {
+  [[ -f "$STATE_DIR/aw-bridge.pid" ]] || return 0
+  kill "$(cat "$STATE_DIR/aw-bridge.pid")" 2>/dev/null || true
+  rm -f "$STATE_DIR/aw-bridge.pid"
+}
+
+stop_activitywatch() {
+  [[ -f "$STATE_DIR/aw.pids" ]] || return 0 # only stop what tempus started
+  while read -r pid; do kill "$pid" 2>/dev/null || true; done < "$STATE_DIR/aw.pids"
+  rm -f "$STATE_DIR/aw.pids"
+  say "ActivityWatch stopped"
+}
+
+# ---------------------------------------------------------------- up / down
+cmd_up() {
+  load_env
+  local profiles=()
+  [[ "${1:-}" == "--research" ]] && profiles=(--profile research)
+
+  say "Building API image (cached; only rebuilds when code changed)"
+  dc build tempus-api >/dev/null
+  say "Starting Postgres"
+  dc up -d --wait postgres
+  cmd_migrate
+  say "Starting API and n8n"
+  dc "${profiles[@]}" up -d --wait
+  start_ollama
+  start_activitywatch
+  start_aw_bridge
+  cmd_sync online || true
+  if [[ ! -f "$STATE_DIR/n8n-imported" ]]; then
+    warn "n8n workflows not imported yet. Run: tempus n8n-import"
+  fi
+  say "Up. Dashboard http://127.0.0.1:${TEMPUS_API_PORT:-8000} (run: tempus ui) · n8n http://127.0.0.1:5678 · vault $TEMPUS_VAULT_HOST_PATH"
+}
+
+cmd_down() {
+  load_env
+  if running tempus-api; then cmd_sync offline || true; fi # the phone sees the latest plan while the PC sleeps
+  if running postgres; then cmd_backup; fi
+  stop_ollama
+  stop_activitywatch
+  stop_aw_bridge
+  say "Stopping containers"
+  dc --profile batch --profile research down
+  commit_vault
+  say "Down. Nothing from Tempus is running."
+}
+
+commit_vault() {
+  local v="$TEMPUS_VAULT_HOST_PATH"
+  [[ -d "$v/.git" ]] || return 0
+  git -C "$v" add -A
+  if ! git -C "$v" diff --cached --quiet; then
+    git -C "$v" -c user.name=tempus -c user.email=tempus@localhost commit -qm "tempus: auto-backup $(date '+%F %H:%M')"
+    say "Vault committed"
+  fi
+}
+
+cmd_backup() {
+  load_env
+  mkdir -p "$BACKUP_DIR"
+  local f="$BACKUP_DIR/tempus-$(date +%F_%H%M).dump"
+  dc exec -T postgres pg_dump -U "$POSTGRES_USER" -d tempus -Fc > "$f"
+  say "DB backup: $f"
+  ls -1t "$BACKUP_DIR"/tempus-*.dump 2>/dev/null | tail -n +15 | xargs -r rm -f # keep 14
+}
+
+# ---------------------------------------------------------------- status
+cmd_status() {
+  load_env
+  echo "== containers"; dc --profile batch --profile research ps --format 'table {{.Service}}\t{{.State}}\t{{.Status}}'
+  local ids; ids=$(dc ps -q)
+  if [[ -n "$ids" ]]; then
+    echo "== usage"; docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' $ids
+  fi
+  echo "== ollama ($UNIT_NAME: $(systemctl --user is-active "$UNIT_NAME" 2>/dev/null || true))"
+  curl -sf "http://$OLLAMA_HOST/api/version" >/dev/null 2>&1 && ollama ps || echo "not running"
+  echo "== activitywatch"
+  if aw_up; then [[ -f "$STATE_DIR/aw.pids" ]] && echo "running (started by tempus)" || echo "running (external)"; else echo "not running"; fi
+  echo "== vault"; git -C "$TEMPUS_VAULT_HOST_PATH" status --short 2>/dev/null | head -10 || true
+  echo "== last backup"; ls -1t "$BACKUP_DIR"/tempus-*.dump 2>/dev/null | head -1 || echo "none"
+}
+
+# ---------------------------------------------------------------- dev helpers
+cmd_migrate() { load_env; say "Migrating"; dc run --rm --no-deps tempus-api alembic upgrade head; }
+
+cmd_test() {
+  load_env
+  dc build tempus-api >/dev/null
+  dc run --rm --no-deps -e TEMPUS_TEST_DATABASE_URL="postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/tempus_test" \
+    tempus-api sh -c 'python -m pytest -q "$@"' _ "$@"
+}
+
+cmd_seed() {
+  load_env
+  local file="${1:-config/anchors.yaml}"
+  dc exec -T tempus-api python -m tempus.seed "/config/${file#config/}"
+}
+
+cmd_batch() { load_env; say "Running PyMC calibration (capped: 1 CPU, 2 GB)"; dc --profile batch run --rm tempus-batch; }
+
+cmd_n8n_import() {
+  load_env
+  say "Importing n8n workflows (n8n is stopped briefly so the import is clean)"
+  dc stop n8n >/dev/null 2>&1 || true
+  dc run --rm --no-deps n8n import:workflow --separate --input=/workflows
+  for f in "$ROOT"/n8n/workflows/*.json; do
+    local id; id=$(sed -n 's/^  "id": "\(.*\)",$/\1/p' "$f" | head -1)
+    [[ -n "$id" ]] && dc run --rm --no-deps n8n publish:workflow --id="$id"
+  done
+  dc up -d --wait n8n
+  touch "$STATE_DIR/n8n-imported"
+  say "Workflows imported and published"
+}
+
+cmd_loop() {
+  load_env
+  running tempus-api || die "Tempus is not running. Run: tempus up"
+  if [[ "${1:-}" == "plan" && "${2:-}" == "--file" ]]; then
+    [[ -f "${3:-}" ]] || die "No such file: ${3:-}"
+    set -- plan "$(cat "$3")"
+  fi
+  dc exec -it tempus-api python -m tempus.cli "$@"
+}
+
+# ---------------------------------------------------------------- doctor
+cmd_doctor() {
+  load_env
+  local fail=0 code ids
+  ok() { printf '  \033[32mok\033[0m   %s\n' "$*"; }
+  bad() { printf '  \033[31mFAIL\033[0m %s\n' "$*"; fail=1; }
+  info() { printf '  ..   %s\n' "$*"; }
+  keys() { sed -n 's/^\([A-Z_][A-Z0-9_]*\)=.*/\1/p' "$1" | sort -u; }
+
+  echo "== .env (names only, values are never printed)"
+  # SUPABASE_* are optional until `tempus supabase setup` fills them.
+  local missing; missing=$(comm -23 <(keys "$ROOT/.env.example" | grep -v '^SUPABASE_') <(keys "$ROOT/.env") | tr '\n' ' ')
+  [[ -z "$missing" ]] && ok "all $(keys "$ROOT/.env.example" | wc -l) keys present" || bad "missing: $missing"
+  grep -q '=change-me$' "$ROOT/.env" && bad "a secret still has the placeholder value" || ok "secrets generated"
+  [[ -d "$TEMPUS_VAULT_HOST_PATH" ]] && ok "vault at $TEMPUS_VAULT_HOST_PATH" || bad "vault path missing: $TEMPUS_VAULT_HOST_PATH"
+
+  echo "== containers"
+  # Read State and Health separately: a service without a healthcheck has an empty Health
+  # even while running, which the first version of this check misreported as "not running".
+  for svc in postgres tempus-api n8n; do
+    local state health
+    state=$(dc ps --all --format '{{.State}}' "$svc" 2>/dev/null | head -1)
+    health=$(dc ps --all --format '{{.Health}}' "$svc" 2>/dev/null | head -1)
+    if [[ "$state" != running ]]; then bad "$svc: ${state:-not created} (run: tempus up)"
+    elif [[ -z "$health" || "$health" == healthy ]]; then ok "$svc running${health:+, $health}"
+    elif [[ "$health" == starting ]]; then info "$svc running, healthcheck still starting"
+    else bad "$svc running but $health (tempus logs $svc)"; fi
+  done
+
+  echo "== API auth"
+  local url="http://127.0.0.1:${TEMPUS_API_PORT:-8000}/v1/goals"
+  code=$(curl -s -o /dev/null -w '%{http_code}' -H "X-Tempus-Key: $TEMPUS_API_KEY" "$url")
+  [[ "$code" == 200 ]] && ok "with key: 200" || bad "with key: $code"
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$url")
+  [[ "$code" == 401 ]] && ok "without key: 401" || bad "without key: $code (should be 401)"
+
+  echo "== n8n -> API (same env vars, URL and header the workflows use)"
+  code=$(dc exec -T n8n node -e 'fetch(process.env.TEMPUS_API_URL + "/v1/goals", {headers: {"X-Tempus-Key": process.env.TEMPUS_API_KEY}}).then(r => console.log(r.status)).catch(e => console.log("ERR " + e.cause?.code))' 2>/dev/null)
+  [[ "$code" == 200 ]] && ok "n8n container reaches tempus-api and authenticates" || bad "n8n -> API: $code"
+  # One-off container so the CLI never shares the running n8n's 512 MB cap.
+  ids=$(dc run --rm --no-deps -T n8n list:workflow --active=true --onlyId 2>/dev/null | tr -d '\r')
+  for f in "$ROOT"/n8n/workflows/*.json; do
+    local id; id=$(sed -n 's/^  "id": "\(.*\)",$/\1/p' "$f" | head -1)
+    grep -qx "$id" <<<"$ids" && ok "published: $(basename "$f" .json)" || bad "not published: $(basename "$f" .json) (run: tempus n8n-import)"
+  done
+
+  echo "== Ollama"
+  [[ "$(systemctl --user is-active "$UNIT_NAME" 2>/dev/null)" == active ]] && ok "$UNIT_NAME active" || bad "$UNIT_NAME not active"
+  info "$(systemctl --user show "$UNIT_NAME" -p CPUQuotaPerSecUSec -p MemoryMax 2>/dev/null | tr '\n' ' ')"
+  systemctl is-enabled --quiet ollama.service 2>/dev/null && bad "system ollama.service is enabled (runs at boot): sudo systemctl disable --now ollama.service" || ok "system ollama.service not enabled"
+  if curl -sf -m 2 http://127.0.0.1:11434/api/version >/dev/null 2>&1; then
+    bad "a second Ollama answers on 127.0.0.1:11434 (separate model folder, extra RAM); plain 'ollama list' shows ITS models, not Tempus's"
+  fi
+
+  echo "== API -> Ollama, DB, vault (checked from inside tempus-api)"
+  dc exec -T tempus-api python -m tempus.doctor || fail=1
+
+  echo "== ActivityWatch (${XDG_SESSION_TYPE:-unknown session}${XDG_CURRENT_DESKTOP:+, $XDG_CURRENT_DESKTOP})"
+  local server; server=$(aw_find aw-server-rust || aw_find aw-server) && ok "server: $server" || info "not installed (optional; Phase 1b analytics)"
+  if [[ -n "${server:-}" ]]; then
+    local watchers; watchers=$(aw_watchers) # gaps are explained on stderr
+    [[ -n "$watchers" ]] && ok "watchers: $(xargs -r -n1 basename <<<"$watchers" | tr '\n' ' ')" || bad "no suitable window watcher for this session"
+    if aw_up; then
+      local buckets; buckets=$(curl -sf -m 3 http://127.0.0.1:5600/api/0/buckets/ | grep -oE '"id": ?"[^"]+"' | sed 's/.*"\([^"]*\)"$/\1/' | tr '\n' ' ')
+      ok "server answering on :5600; buckets: ${buckets:-none yet}"
+    else
+      info "server not running (tempus up starts it)"
+    fi
+  fi
+
+  echo
+  ((fail == 0)) && say "doctor: all checks passed" || { warn "doctor: some checks failed (see FAIL lines)"; return 1; }
+}
+
+cmd_graph() {
+  load_env
+  running tempus-api || die "Tempus is not running. Run: tempus up"
+  dc exec -T tempus-api python -m tempus.obsidian_graph
+  curl -sf -X POST -H "X-Tempus-Key: $TEMPUS_API_KEY" "http://127.0.0.1:${TEMPUS_API_PORT:-8000}/v1/vault/project?scope=full" >/dev/null &&
+    say "Vault graph re-projected. Reopen Graph View in Obsidian to load the colour groups."
+}
+
+# ---------------------------------------------------------------- model
+cmd_model() {
+  load_env
+  local unit_was_active=0
+  systemctl --user is-active --quiet "$UNIT_NAME" && unit_was_active=1
+  ((unit_was_active)) || { dc up --no-start postgres >/dev/null 2>&1; start_ollama; }
+  if [[ -z "${1:-}" ]]; then
+    say "Planning model: $TEMPUS_OLLAMA_MODEL · embeddings: $TEMPUS_EMBED_MODEL"
+    echo "Models in Tempus's Ollama ($OLLAMA_HOST):"; ollama list
+    if curl -sf -m 2 http://127.0.0.1:11434/api/version >/dev/null 2>&1; then
+      warn "A second Ollama (system ollama.service) answers on 127.0.0.1:11434 with its own model folder."
+      warn "Plain 'ollama list/pull' talks to THAT one. Free it with: sudo systemctl disable --now ollama.service"
+    fi
+  else
+    local new=$1 old=$TEMPUS_OLLAMA_MODEL
+    say "Pulling $new into Tempus's Ollama ($OLLAMA_HOST)"
+    ollama pull "$new"
+    set_env TEMPUS_OLLAMA_MODEL "$new"
+    TEMPUS_OLLAMA_MODEL=$new
+    say "TEMPUS_OLLAMA_MODEL=$new written to .env"
+    if running tempus-api; then dc up -d --wait tempus-api >/dev/null && dc exec -T tempus-api python -m tempus.doctor; fi
+    if [[ "$old" != "$new" && "${2:-}" == "--remove-old" ]]; then ollama rm "$old" && say "Removed $old"; fi
+  fi
+  ((unit_was_active)) || { stop_ollama; dc down >/dev/null 2>&1; }
+}
+
+# ---------------------------------------------------------------- supabase relay
+SUPABASE_CLI_VERSION=3.3.0
+
+sb() {
+  if have supabase; then supabase "$@"
+  elif have npx; then npx -y "supabase@$SUPABASE_CLI_VERSION" "$@"
+  else
+    die "Supabase CLI not found. Install it (Ubuntu): curl -fsSLo /tmp/supabase.deb https://github.com/supabase/cli/releases/download/v$SUPABASE_CLI_VERSION/supabase_${SUPABASE_CLI_VERSION}_linux_amd64.deb && sudo dpkg -i /tmp/supabase.deb"
+  fi
+}
+
+# CLI v3 --output-format json: the result object on success, {"_tag":"Error",...} on failure.
+# bin/sbjson.py unwraps both (the result shape varies between commands and releases).
+sb_json() { sb "$@" --output-format json 2>/dev/null; }
+sbj() { python3 "$ROOT/bin/sbjson.py" "$@"; }
+
+supabase_setup() {
+  load_env
+  # 1. The one manual step: log in (opens the browser; or paste an access token).
+  if ! sb_json projects list >/dev/null; then
+    say "Log in to Supabase (a browser window opens; this is the only step you do by hand)"
+    sb login
+    sb_json projects list >/dev/null || die "Still not logged in to Supabase (try: supabase login --no-browser)"
+  fi
+
+  # 2. Pick or create the relay project.
+  local ref="${SUPABASE_PROJECT_REF:-}" pw="${SUPABASE_DB_PASSWORD:-}"
+  if [[ -z "$ref" ]]; then
+    local projects; projects=$(sb_json projects list | sbj projects) || die "Could not list Supabase projects"
+    local choice="new"
+    if [[ -n "$projects" ]]; then
+      echo "Your Supabase projects:"; nl -w2 -s") " <<<"$projects" | cut -f1-3
+      read -rp "Use which project number for the Tempus relay? [Enter = create a new tempus-relay] " choice
+      choice=${choice:-new}
+    fi
+    if [[ "$choice" == new ]]; then
+      local org; org=$(sb_json orgs list | sbj org) || die "Could not read your Supabase organization"
+      pw=$(openssl rand -hex 20)
+      local region="${TEMPUS_SUPABASE_REGION:-ap-south-1}" # Mumbai: closest to Asia/Kolkata
+      say "Creating project tempus-relay in $region (free tier, takes ~2 minutes)"
+      ref=$(sb_json projects create tempus-relay --org-id "$org" --db-password "$pw" --region "$region" --yes | sbj ref) ||
+        die "Project creation failed (free tier allows 2 active projects; pick an existing one instead)"
+      set_env SUPABASE_DB_PASSWORD "$pw"
+    else
+      ref=$(sed -n "${choice}p" <<<"$projects" | cut -f1)
+      [[ -n "$ref" ]] || die "No project number $choice"
+      if [[ -z "$pw" ]]; then read -rsp "Database password of that project (Settings -> Database): " pw; echo; fi
+      set_env SUPABASE_DB_PASSWORD "$pw"
+    fi
+    set_env SUPABASE_PROJECT_REF "$ref"
+  fi
+  [[ -n "$pw" ]] || die "SUPABASE_DB_PASSWORD missing in .env"
+
+  say "Waiting for project $ref to be healthy"
+  local healthy=0
+  for _ in $(seq 60); do
+    if sb_json projects list | sbj healthy "$ref"; then healthy=1; break; fi
+    sleep 10
+  done
+  ((healthy)) || die "Project $ref is not ACTIVE_HEALTHY after 10 minutes (check the dashboard, then rerun)"
+
+  # 3. Link and push the relay schema (supabase/migrations). Password via env, never on argv.
+  say "Pushing the relay schema"
+  SUPABASE_DB_PASSWORD="$pw" sb link --project-ref "$ref" --workdir "$ROOT" --yes
+  # --remote: without it CLI v3 targets a local stack on 127.0.0.1:54322, not the linked project.
+  SUPABASE_DB_PASSWORD="$pw" sb db push --remote --workdir "$ROOT" --yes
+
+  # 4. Keys: prefer the new secret/publishable keys, fall back to legacy service_role/anon.
+  local keys; keys=$(sb_json projects api-keys --project-ref "$ref" | sbj keys) || die "Could not read API keys"
+  local service anon; service=$(sed -n 1p <<<"$keys"); anon=$(sed -n 2p <<<"$keys")
+  [[ -n "$service" ]] || die "Could not read the service key (Dashboard -> Settings -> API keys)"
+  set_env SUPABASE_URL "https://$ref.supabase.co"
+  set_env SUPABASE_SERVICE_KEY "$service"
+  set_env SUPABASE_ANON_KEY "$anon"
+  say "Relay keys written to .env (values not shown)"
+
+  # 5. Reload the API with the keys and do a first sync.
+  load_env
+  if running tempus-api; then
+    dc up -d --wait tempus-api >/dev/null
+    cmd_sync
+  else
+    say "Run 'tempus up' to start syncing."
+  fi
+  say "Phone access later: create your phone login under Authentication -> Users, then: tempus supabase owner you@example.com"
+}
+
+cmd_supabase() {
+  case "${1:-setup}" in
+    setup) supabase_setup ;;
+    owner) load_env; [[ -n "${2:-}" ]] || die "usage: tempus supabase owner EMAIL"; dc exec -T tempus-api python -m tempus.relay owner "$2" ;;
+    status) load_env; [[ -n "${SUPABASE_URL:-}" ]] && say "relay: $SUPABASE_URL (project ${SUPABASE_PROJECT_REF:-?})" || say "relay: not configured (tempus supabase setup)" ;;
+    *) die "usage: tempus supabase setup|owner EMAIL|status" ;;
+  esac
+}
+
+cmd_sync() {
+  load_env
+  [[ -n "${SUPABASE_URL:-}" ]] || { say "Supabase relay not configured; skipping (tempus supabase setup)"; return 0; }
+  running tempus-api || die "Tempus is not running. Run: tempus up"
+  curl -sf -X POST -H "X-Tempus-Key: $TEMPUS_API_KEY" \
+    "http://127.0.0.1:${TEMPUS_API_PORT:-8000}/v1/relay/sync?pc_state=${1:-online}" |
+    python3 -c 'import json,sys; r=json.load(sys.stdin); print("relay:", {k: (len(v) if isinstance(v, list) else v) for k, v in r.items() if k != "plan"})' ||
+    warn "relay sync failed (tempus logs tempus-api)"
+}
+
+cmd_ui() {
+  load_env
+  running tempus-api || die "Tempus is not running. Run: tempus up"
+  local url="http://127.0.0.1:${TEMPUS_API_PORT:-8000}/#key=$TEMPUS_API_KEY"
+  # The key travels in the #fragment: browsers never send it to the server or to logs.
+  if have xdg-open; then xdg-open "$url" >/dev/null 2>&1 & say "Opened the dashboard in your browser"
+  else say "Open: $url"; fi
+}
+
+cmd_logs() { load_env; dc logs -f --tail=100 "$@"; }
+cmd_psql() { load_env; dc exec postgres psql -U "$POSTGRES_USER" -d tempus; }
+
+case "${1:-}" in
+  install) shift; cmd_install "$@" ;;
+  up) shift; cmd_up "$@" ;;
+  down) shift; cmd_down "$@" ;;
+  status) shift; cmd_status "$@" ;;
+  logs) shift; cmd_logs "$@" ;;
+  test) shift; cmd_test "$@" ;;
+  migrate) shift; cmd_migrate "$@" ;;
+  seed) shift; cmd_seed "$@" ;;
+  batch) shift; cmd_batch "$@" ;;
+  n8n-import) shift; cmd_n8n_import "$@" ;;
+  backup) shift; cmd_backup "$@" ;;
+  psql) shift; cmd_psql "$@" ;;
+  doctor) shift; cmd_doctor "$@" ;;
+  model) shift; cmd_model "$@" ;;
+  supabase) shift; cmd_supabase "$@" ;;
+  sync) shift; cmd_sync "$@" ;;
+  ui) shift; cmd_ui "$@" ;;
+  graph) shift; cmd_graph "$@" ;;
+  now | tasks | add | start | pause | done | plan) cmd_loop "$@" ;;
+  *) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

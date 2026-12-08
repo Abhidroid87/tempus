@@ -1,0 +1,3 @@
+# Minimal Supabase CLI project config. Tempus only uses the hosted project (link + db push);
+# no local Supabase stack is ever started.
+project_id = "tempus"

@@ -1,0 +1,50 @@
+@import "tailwindcss";
+@import "vis-timeline/styles/vis-timeline-graph2d.min.css";
+
+/* Notion-like neutral palette; dark mode follows the OS. */
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Inter, sans-serif;
+  --color-ink: #1f2328;
+  --color-muted: #6b7280;
+  --color-line: #e7e5e4;
+  --color-paper: #ffffff;
+  --color-wash: #f7f7f5;
+  --color-accent: #2f6feb;
+  --color-tier1: #e5534b;
+  --color-tier2: #2f6feb;
+  --color-tier3: #8b949e;
+  --color-goal: #d4a017;
+  --color-routine: #c9c9c4;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-ink: #e6e6e3;
+    --color-muted: #9b9b96;
+    --color-line: #2f2f2c;
+    --color-paper: #191919;
+    --color-wash: #202020;
+    --color-routine: #3a3a37;
+  }
+}
+html, body { background: var(--color-wash); color: var(--color-ink); }
+
+/* vis-timeline, themed to match */
+.vis-timeline { border: 0 !important; font-family: var(--font-sans); }
+.vis-panel.vis-left, .vis-panel.vis-center, .vis-panel.vis-top, .vis-panel.vis-bottom { border-color: var(--color-line) !important; }
+.vis-time-axis .vis-text, .vis-label .vis-inner { color: var(--color-muted) !important; font-size: 11px; }
+.vis-time-axis .vis-grid.vis-minor, .vis-time-axis .vis-grid.vis-major { border-color: var(--color-line) !important; }
+.vis-labelset .vis-label { border-color: var(--color-line) !important; }
+.vis-item { border-radius: 6px; font-size: 11px; border-width: 0; color: #fff; }
+.vis-item .vis-item-content { padding: 2px 6px; }
+.vis-item.t1 { background: var(--color-tier1); }
+.vis-item.t2 { background: var(--color-tier2); }
+.vis-item.t3 { background: var(--color-tier3); }
+.vis-item.goal { background: var(--color-goal); }
+.vis-item.routine { background: var(--color-routine); color: var(--color-muted); }
+.vis-item.done { opacity: .45; }
+.vis-item.active { box-shadow: 0 0 0 2px var(--color-ink); }
+.vis-item.actual { background: #57b05e; }
+.vis-item.afk { background: transparent; border: 1px dashed var(--color-muted); color: var(--color-muted); }
+.vis-item.ghost { background: transparent; border: 1.5px dashed var(--color-tier2); color: var(--color-ink); }
+.vis-item.ghost.draft { border-color: var(--color-tier1); background: color-mix(in srgb, var(--color-tier1) 12%, transparent); }
+.vis-current-time { background-color: var(--color-tier1); width: 2px; }

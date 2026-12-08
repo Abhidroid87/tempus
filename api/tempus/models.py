@@ -1,0 +1,267 @@
+"""ORM mapping of the tables in alembic/versions. The migrations are the source of truth;
+constraints (CHECKs, the no-overlap EXCLUDE) live there, not here."""
+from __future__ import annotations
+
+from datetime import date, datetime, time
+from decimal import Decimal
+from typing import Any
+
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import ARRAY, BigInteger, ForeignKey, SmallInteger, Text, func
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+EMBED_DIM = 768
+
+
+class Base(DeclarativeBase):
+    type_annotation_map = {dict[str, Any]: JSONB, list[Any]: JSONB, str: Text}
+
+
+class Goal(Base):
+    __tablename__ = "goals"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    slug: Mapped[str]
+    title: Mapped[str]
+    why: Mapped[str] = mapped_column(default="")
+    target_rate: Mapped[float] = mapped_column(default=0.8)
+    status: Mapped[str] = mapped_column(default="active")
+    target_date: Mapped[date | None]
+    kind: Mapped[str] = mapped_column(default="habit")  # habit | finance
+    target_amount: Mapped[Decimal | None]
+    saved_amount: Mapped[Decimal] = mapped_column(default=Decimal("0"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Anchor(Base):
+    __tablename__ = "anchors"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    kind: Mapped[str]  # routine | goal
+    title: Mapped[str]
+    goal_id: Mapped[int | None] = mapped_column(ForeignKey("goals.id"))
+    start_time: Mapped[time]
+    duration_min: Mapped[int]
+    flex_min: Mapped[int] = mapped_column(default=0)
+    days: Mapped[list[int]] = mapped_column(ARRAY(SmallInteger), default=lambda: [0, 1, 2, 3, 4, 5, 6])
+    why: Mapped[str] = mapped_column(default="")
+    active: Mapped[bool] = mapped_column(default=True)
+
+
+class Strategy(Base):
+    __tablename__ = "strategies"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    title: Mapped[str]
+    status: Mapped[str] = mapped_column(default="pending_strategy")
+    raw_input: Mapped[str]
+    source: Mapped[str] = mapped_column(default="api")
+    source_ref: Mapped[str | None]
+    mode: Mapped[str | None]
+    questions: Mapped[list[Any] | None]
+    answers: Mapped[dict[str, Any] | None]
+    options: Mapped[list[Any] | None]
+    chosen_option: Mapped[str | None]
+    thread_id: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    locked_at: Mapped[datetime | None]
+
+
+class Task(Base):
+    __tablename__ = "tasks"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    title: Mapped[str]
+    notes: Mapped[str] = mapped_column(default="")
+    tier: Mapped[int] = mapped_column(SmallInteger)
+    importance: Mapped[int] = mapped_column(SmallInteger, default=3)
+    status: Mapped[str] = mapped_column(default="pending")
+    estimate_min: Mapped[int]
+    remaining_min: Mapped[int]
+    min_block_min: Mapped[int] = mapped_column(default=25)
+    max_block_min: Mapped[int] = mapped_column(default=90)
+    cognitive_demand: Mapped[str] = mapped_column(default="free_time")
+    deadline: Mapped[datetime | None]
+    not_before: Mapped[datetime | None]
+    goal_id: Mapped[int | None] = mapped_column(ForeignKey("goals.id"))
+    strategy_id: Mapped[int | None] = mapped_column(ForeignKey("strategies.id"))
+    why: Mapped[str] = mapped_column(default="")
+    source: Mapped[str] = mapped_column(default="user")
+    time_windows: Mapped[list[Any] | None]
+    checklist: Mapped[list[Any]] = mapped_column(default=list)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBED_DIM))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    completed_at: Mapped[datetime | None]
+
+
+class TaskDependency(Base):
+    __tablename__ = "task_dependencies"
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"), primary_key=True)
+    depends_on_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"), primary_key=True)
+
+
+class PlanVersion(Base):
+    __tablename__ = "plan_versions"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    trigger: Mapped[str]
+    reason: Mapped[str] = mapped_column(default="")
+    solver_status: Mapped[str]
+    objective: Mapped[float | None]
+    preemption: Mapped[dict[str, Any] | None]
+    diff: Mapped[dict[str, Any] | None]
+
+
+class Block(Base):
+    __tablename__ = "schedule_blocks"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    plan_version_id: Mapped[int] = mapped_column(ForeignKey("plan_versions.id"))
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"))
+    anchor_id: Mapped[int | None] = mapped_column(ForeignKey("anchors.id"))
+    chunk_index: Mapped[int] = mapped_column(SmallInteger, default=0)
+    start_at: Mapped[datetime]
+    end_at: Mapped[datetime]
+    status: Mapped[str] = mapped_column(default="planned")
+    why: Mapped[str] = mapped_column(default="")
+
+
+class PauseLog(Base):
+    __tablename__ = "pause_logs"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    block_id: Mapped[int | None] = mapped_column(ForeignKey("schedule_blocks.id"))
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"))
+    paused_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    resume_mode: Mapped[str]
+    reason: Mapped[str]
+    note: Mapped[str] = mapped_column(default="")
+    minutes_done: Mapped[int] = mapped_column(default=0)
+
+
+class SessionLog(Base):
+    __tablename__ = "session_logs"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    block_id: Mapped[int | None] = mapped_column(ForeignKey("schedule_blocks.id"))
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"))
+    started_at: Mapped[datetime]
+    ended_at: Mapped[datetime]
+    actual_min: Mapped[int]
+    planned_min: Mapped[int]
+    cognitive_demand: Mapped[str]
+    difficulty: Mapped[str]
+    comment: Mapped[str] = mapped_column(default="")
+
+
+class GoalJournal(Base):
+    __tablename__ = "goal_journals"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    goal_id: Mapped[int] = mapped_column(ForeignKey("goals.id"))
+    entry_date: Mapped[date]
+    did_today: Mapped[str] = mapped_column(default="")
+    next_ideas: Mapped[str] = mapped_column(default="")
+    source_path: Mapped[str | None]
+    content_hash: Mapped[str | None]
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBED_DIM))
+
+
+class Entity(Base):
+    __tablename__ = "entities"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    kind: Mapped[str]
+    name: Mapped[str]
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBED_DIM))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Fact(Base):
+    __tablename__ = "facts"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    subject_id: Mapped[int] = mapped_column(ForeignKey("entities.id"))
+    predicate: Mapped[str]
+    object_id: Mapped[int | None] = mapped_column(ForeignKey("entities.id"))
+    value: Mapped[dict[str, Any] | None]
+    statement: Mapped[str]
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBED_DIM))
+    valid_from: Mapped[datetime]
+    valid_to: Mapped[datetime | None]
+    recorded_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    invalidated_at: Mapped[datetime | None]
+    superseded_by: Mapped[int | None] = mapped_column(ForeignKey("facts.id"))
+    source_kind: Mapped[str]
+    source_id: Mapped[str | None]
+
+
+class TaskComment(Base):
+    __tablename__ = "task_comments"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"))
+    body: Mapped[str]
+    source: Mapped[str] = mapped_column(default="pc")
+    intent: Mapped[str | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Transaction(Base):
+    __tablename__ = "transactions"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    occurred_on: Mapped[date]
+    amount: Mapped[Decimal]
+    direction: Mapped[str]  # expense | income
+    category: Mapped[str] = mapped_column(default="other")
+    necessity: Mapped[str] = mapped_column(default="useful")  # essential | useful | waste
+    note: Mapped[str] = mapped_column(default="")
+    goal_id: Mapped[int | None] = mapped_column(ForeignKey("goals.id"))
+    source: Mapped[str] = mapped_column(default="manual")
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    role: Mapped[str]
+    content: Mapped[str]
+    card: Mapped[dict[str, Any] | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Checkin(Base):
+    __tablename__ = "checkins"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    day: Mapped[date]
+    kind: Mapped[str]
+    rating: Mapped[int | None] = mapped_column(SmallInteger)
+    energy: Mapped[int | None] = mapped_column(SmallInteger)
+    note: Mapped[str] = mapped_column(default="")
+    source: Mapped[str] = mapped_column(default="pc")
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class RelayOp(Base):
+    __tablename__ = "relay_ops"
+    outbox_id: Mapped[str] = mapped_column(primary_key=True)
+    op: Mapped[str]
+    status: Mapped[str]
+    result: Mapped[dict[str, Any] | None]
+    processed_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class LlmCall(Base):
+    __tablename__ = "llm_calls"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    at: Mapped[datetime] = mapped_column(server_default=func.now())
+    model: Mapped[str]
+    purpose: Mapped[str]
+    prompt_hash: Mapped[str]
+    prompt_tokens: Mapped[int | None]
+    completion_tokens: Mapped[int | None]
+    duration_ms: Mapped[int | None]
+    ok: Mapped[bool]
+    remote: Mapped[bool] = mapped_column(default=False)
+    error: Mapped[str | None]
+
+
+class VaultNote(Base):
+    __tablename__ = "vault_notes"
+    path: Mapped[str] = mapped_column(primary_key=True)
+    kind: Mapped[str]
+    direction: Mapped[str]
+    tempus_ref: Mapped[str | None]
+    content_hash: Mapped[str]
+    synced_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())

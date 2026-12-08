@@ -1,0 +1,172 @@
+# Tempus stack. Everything is on-demand: `tempus up` starts it, `tempus down` stops it.
+# Every service has hard CPU/RAM caps; ports bind to 127.0.0.1 only.
+# Ollama runs on the HOST (GPU offload) and listens on this network's gateway IP.
+name: tempus
+
+x-logging: &logging
+  driver: local
+  options: { max-size: "5m", max-file: "3" }
+
+x-db-env: &db-env
+  TEMPUS_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/tempus
+  TZ: ${TZ}
+
+# Single-threaded BLAS everywhere: never fan out across cores.
+x-thread-caps: &thread-caps
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+
+networks:
+  tempus:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: tempus0
+    ipam:
+      config:
+        - subnet: ${TEMPUS_SUBNET:-172.30.0.0/24}
+          gateway: ${TEMPUS_GATEWAY:-172.30.0.1}
+
+volumes:
+  pgdata:
+  n8ndata:
+  pytensor-cache:
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg17-bookworm
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: tempus
+      TZ: ${TZ}
+    command: >
+      postgres
+      -c shared_buffers=256MB -c effective_cache_size=512MB
+      -c work_mem=8MB -c maintenance_work_mem=64MB
+      -c max_connections=30 -c jit=off
+      -c max_worker_processes=4 -c max_parallel_workers=1
+      -c max_parallel_workers_per_gather=0 -c max_parallel_maintenance_workers=1
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${TEMPUS_PG_PORT:-5433}:5432"
+    shm_size: 128m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d tempus"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    stop_grace_period: 30s
+    networks: [tempus]
+    logging: *logging
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 768M }
+
+  tempus-api:
+    build:
+      context: .            # repo root: the image also builds the dashboard (web/)
+      dockerfile: api/Dockerfile
+    image: tempus-api:local
+    user: "${TEMPUS_UID}:${TEMPUS_GID}" # vault files stay owned by you, not root
+    env_file: .env
+    environment:
+      <<: [*db-env, *thread-caps]
+      TEMPUS_OLLAMA_URL: http://${TEMPUS_GATEWAY:-172.30.0.1}:11434
+      TEMPUS_VAULT_PATH: /vault
+      TEMPUS_CONFIG_PATH: /config/tempus.yaml
+      OTEL_SDK_DISABLED: "true" # FastAPI ships the OpenTelemetry API; make sure nothing exports
+    command: uvicorn tempus.main:app --host 0.0.0.0 --port 8000 --workers 1 --no-access-log
+    volumes:
+      - ${TEMPUS_VAULT_HOST_PATH}:/vault
+      - ./config:/config:ro
+    ports:
+      - "127.0.0.1:${TEMPUS_API_PORT:-8000}:8000"
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    networks: [tempus]
+    logging: *logging
+    deploy:
+      resources:
+        limits: { cpus: "2.0", memory: 1G } # CP-SAT uses 2 workers max
+
+  n8n:
+    image: n8nio/n8n:2.49.5
+    environment:
+      TZ: ${TZ}
+      GENERIC_TIMEZONE: ${TZ}
+      N8N_HOST: localhost
+      N8N_PORT: "5678"
+      N8N_PROTOCOL: http
+      N8N_SECURE_COOKIE: "false" # localhost-only http
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      N8N_TEMPLATES_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false" # workflows read TEMPUS_API_* via $env
+      EXECUTIONS_DATA_PRUNE: "true"
+      EXECUTIONS_DATA_MAX_AGE: "168"
+      NODE_OPTIONS: --max-old-space-size=384
+      TEMPUS_API_URL: http://tempus-api:8000
+      TEMPUS_API_KEY: ${TEMPUS_API_KEY}
+    volumes:
+      - n8ndata:/home/node/.n8n
+      - ./n8n/workflows:/workflows:ro
+    ports:
+      - "127.0.0.1:5678:5678"
+    depends_on:
+      tempus-api: { condition: service_healthy }
+    healthcheck:
+      # node is always in the n8n image; wget/curl are not guaranteed in n8n 2.x images
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5678/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 30s
+    networks: [tempus]
+    logging: *logging
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 512M }
+
+  # On-demand only: `tempus batch` runs it once and removes the container.
+  tempus-batch:
+    profiles: [batch]
+    build: ./batch
+    image: tempus-batch:local
+    environment:
+      <<: [*db-env, *thread-caps]
+      PYTENSOR_FLAGS: base_compiledir=/cache/pytensor
+    volumes:
+      - pytensor-cache:/cache
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [tempus]
+    logging: *logging
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 2G }
+
+  # Phase 1b research grounding. Started only with `tempus up --research`.
+  searxng:
+    profiles: [research]
+    image: searxng/searxng:2026.11.23-a7163d091
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET}
+      SEARXNG_BASE_URL: http://localhost:8888/
+    volumes:
+      - ./config/searxng:/etc/searxng
+    ports:
+      - "127.0.0.1:8888:8080"
+    networks: [tempus]
+    logging: *logging
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }

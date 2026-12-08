@@ -1,0 +1,104 @@
+// Tiny API client. The key arrives once via `tempus ui` as #key=... (a URL fragment is never sent
+// to any server), then lives in localStorage for this browser only.
+const KEY = "tempus.apiKey";
+
+export function captureKeyFromUrl(): void {
+  const m = location.hash.match(/key=([^&]+)/);
+  if (m) {
+    localStorage.setItem(KEY, decodeURIComponent(m[1]));
+    history.replaceState(null, "", location.pathname);
+  }
+}
+export const getKey = () => localStorage.getItem(KEY) ?? "";
+export const setKey = (k: string) => localStorage.setItem(KEY, k.trim());
+export const clearKey = () => localStorage.removeItem(KEY);
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+export async function api<T = unknown>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
+  const { json, ...rest } = init;
+  const res = await fetch(`/v1${path}`, {
+    ...rest,
+    method: rest.method ?? (json !== undefined ? "POST" : "GET"),
+    headers: { "X-Tempus-Key": getKey(), ...(json !== undefined ? { "Content-Type": "application/json" } : {}) },
+    body: json !== undefined ? JSON.stringify(json) : rest.body,
+  });
+  if (!res.ok) {
+    let detail = res.statusText;
+    try {
+      const body = await res.json();
+      // FastAPI validation errors arrive as a list; turn them into one readable sentence.
+      detail = typeof body.detail === "string" ? body.detail
+        : Array.isArray(body.detail)
+          ? body.detail.map((d: { loc?: unknown[]; msg: string }) =>
+              `${String(d.loc?.[d.loc.length - 1] ?? "input").replace(/_/g, " ")}: ${d.msg.replace(/^Value error, /, "")}`).join(" · ")
+          : JSON.stringify(body.detail);
+    } catch { /* not JSON */ }
+    throw new ApiError(res.status, detail);
+  }
+  return res.json() as Promise<T>;
+}
+
+// ---------------------------------------------------------------- types (mirror tempus/schemas.py)
+export type Tier = 1 | 2 | 3;
+export interface Block {
+  id: number; task_id: number | null; anchor_id: number | null; start_at: string; end_at: string;
+  status: string; why: string; title: string; kind?: "task" | "goal" | "routine";
+}
+export interface ChecklistItem { id: string; title: string; done: boolean }
+export interface Comment { id: number; body: string; source: string; intent: string | null; created_at: string }
+export interface Task {
+  id: number; title: string; tier: Tier; importance: number; status: string; estimate_min: number;
+  remaining_min: number; cognitive_demand: "fresh_mind" | "free_time"; deadline: string | null;
+  not_before: string | null; goal_id: number | null; strategy_id: number | null; why: string; notes: string;
+  source: string; checklist: ChecklistItem[]; time_windows: unknown[] | null; time_windows_text: string;
+}
+export interface TaskDetail extends Task {
+  goal: { slug: string; title: string; why: string } | null;
+  strategy: { id: number; title: string } | null;
+  comments: Comment[]; upcoming: Block[]; evidence: string[]; vault_note: string;
+}
+export interface Odds { done: number; missed: number; n: number; mean: number; ci90: [number, number]; p_hit_target: number; window_days: number }
+export interface GoalSummary { slug: string; title: string; kind: string; why: string; odds: Odds }
+export interface Strategy { id: number; title: string; status: string; questions: Question[] | null; options: Option[] | null; chosen_option: string | null }
+export interface Dashboard {
+  now: string;
+  today: { planned_min: number; done_min: number; progress: number };
+  current: Block | null;
+  focus: (TaskDetail & { anchor?: undefined }) | { anchor: { id: number; title: string; why: string; kind: string }; goal: TaskDetail["goal"] } | null;
+  next: Block[]; goals: GoalSummary[]; pending_strategies: Strategy[]; model: string;
+}
+export interface Check { level: "block" | "warn" | "info" | "ok"; code: string; message: string }
+export interface Ghost { task_id: number | null; anchor_id: number | null; draft: boolean; title: string; start_at: string; end_at: string }
+export interface Verification {
+  lockable: boolean; checks: Check[]; starts_at: string | null; ghost: Ghost[];
+  impact: { status: string; conflict: boolean; moved: { title: string; shift_min: number }[]; bumped: { title: string; unscheduled_min: number }[] };
+  alignment: { checked: boolean; goal?: string; fit?: string; reason?: string };
+}
+export interface Question { key: string; question: string; choices?: string[]; default?: string; type?: string }
+export interface Option {
+  key: string; label: string; mode: string; recommended: boolean; tradeoff: string;
+  tasks: { title: string; estimate_min: number; cognitive_demand: string }[];
+}
+export interface WaitingFor {
+  kind: "questions" | "options"; strategy_id: number;
+  draft?: { summary: string; tasks: { title: string; estimate_min: number; cognitive_demand: string }[] };
+  questions?: Question[]; options?: Option[];
+}
+export interface ChatMsg {
+  id: number; role: "user" | "assistant"; content: string; created_at: string;
+  card: null | { kind: "strategy"; strategy_id: number; waiting_for: WaitingFor | null }
+       | { kind: "task_verification"; draft: Record<string, unknown>; verification: Verification };
+}
+export interface ActivityDay { available: boolean; reason?: string; events: { start_at: string; end_at: string; app: string; title: string }[]; afk: { start_at: string; end_at: string }[] }
+export interface Journal { goal: string; date: string; exists: boolean; did_today: string; next_ideas: string }
+
+// ---------------------------------------------------------------- formatting
+export const hm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+export const mins = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}` : `${m}m`);
+export const pct = (x: number) => `${Math.round(x * 100)}%`;
+export const today = () => new Date().toLocaleDateString("en-CA");

@@ -1,0 +1,12 @@
+# SearXNG (Phase 1b research grounding). Only started with `tempus up --research`.
+use_default_settings: true
+server:
+  limiter: false
+  image_proxy: false
+  public_instance: false
+search:
+  safe_search: 0
+  formats: [html, json]
+general:
+  instance_name: tempus-search
+  enable_metrics: false

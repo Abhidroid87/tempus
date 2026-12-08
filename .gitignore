@@ -1,0 +1,16 @@
+*.egg-info/
+*.pyc
+.env
+.pytest_cache/
+.venv/
+__pycache__/
+backups/
+config/anchors.yaml
+config/tempus.yaml
+references/
+web/node_modules/
+web/dist/
+supabase/.temp/
+*.dump
+*.log
+.DS_Store
