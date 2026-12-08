@@ -10,6 +10,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 
 // Same accent as the PC dashboard (ActivityWatch-style blue); Material You colours on Android 12+.
 private val Accent = Color(0xFF0A78FF)
@@ -27,7 +28,15 @@ fun TempusTheme(content: @Composable () -> Unit) {
         dark -> darkColorScheme(primary = Accent, secondary = GoalColor)
         else -> lightColorScheme(primary = Accent, secondary = GoalColor)
     }
-    MaterialTheme(colorScheme = scheme, content = content)
+    // Rounder, softer surfaces and buttons than the Material defaults.
+    val shapes = androidx.compose.material3.Shapes(
+        extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+        small = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+        medium = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+        large = androidx.compose.foundation.shape.RoundedCornerShape(26.dp),
+        extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(32.dp),
+    )
+    MaterialTheme(colorScheme = scheme, shapes = shapes, content = content)
 }
 
 fun tierColor(tier: Int?) = when (tier) { 1 -> Tier1; 3 -> Tier3; null -> GoalColor; else -> Tier2 }

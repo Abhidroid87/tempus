@@ -214,7 +214,9 @@ def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
         if m is None or not m.card or m.card.get("kind") != "proposal":
             raise ValueError("proposal not found")
         try:
-            out = chat.apply_proposal(s, m.card["proposal"], bool(p.get("accept", True)), _strategy_runner(s))
+            edited = p.get("proposal") if isinstance(p.get("proposal"), dict) else None  # your edits on the phone's draft card
+            out = chat.apply_proposal(s, {**m.card["proposal"], **(edited or {})}, bool(p.get("accept", True)),
+                                      _strategy_runner(s))
         except llm.LlmUnavailable as e:
             raise Deferred(str(e)) from e
         m.card = {**m.card, "answered": True}

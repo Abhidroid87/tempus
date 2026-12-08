@@ -32,6 +32,7 @@ data class Snapshot(
     val activity: List<RActivity> = emptyList(),
     val chat: List<RChat> = emptyList(),
     val day: DayInfo? = null,
+    val nudge: RNudge? = null,
     val freeTime: List<RFreeTime> = emptyList(),
     val ledger: List<RReward> = emptyList(),
     val pc: PcState = PcState(),
@@ -106,9 +107,15 @@ class Repository(private val ctx: Context) {
         put("kind", "review"); put("rating", rating); helpful?.let { put("helpful", it) }; put("note", note)
         put("tags", kotlinx.serialization.json.JsonArray(tags.map { kotlinx.serialization.json.JsonPrimitive(it) }))
     })
+    /** Apply (some of) the side bot's proposed changes, or discard them. Nothing changes before this. */
+    suspend fun applyChanges(taskId: Long, commentId: String, rows: List<String>?, discard: Boolean) = enqueue("task.apply", buildJsonObject {
+        put("task_id", taskId); put("comment_id", commentId.removePrefix("pc-").toLong()); put("discard", discard)
+        rows?.let { put("rows", kotlinx.serialization.json.JsonArray(it.map { r -> kotlinx.serialization.json.JsonPrimitive(r) })) }
+    })
+    suspend fun answerNudge(id: Long, action: String) = enqueue("nudge.answer", buildJsonObject { put("nudge_id", id); put("action", action) })
     suspend fun chat(text: String) = enqueue("chat.message", buildJsonObject { put("text", text) })
-    suspend fun answerProposal(messageId: String, accept: Boolean) = enqueue("chat.proposal", buildJsonObject {
-        put("message_id", messageId.removePrefix("chat-").toLong()); put("accept", accept)
+    suspend fun answerProposal(messageId: String, accept: Boolean, edited: JsonObject? = null) = enqueue("chat.proposal", buildJsonObject {
+        put("message_id", messageId.removePrefix("chat-").toLong()); put("accept", accept); edited?.let { put("proposal", it) }
     })
     suspend fun submitPlan(text: String) = enqueue("plan.submit", buildJsonObject { put("text", text); put("title", text.take(60)) })
     suspend fun answer(strategyId: Long, answers: Map<String, String>) = enqueue("strategy.answer", buildJsonObject {
@@ -189,6 +196,8 @@ class Repository(private val ctx: Context) {
         val pc = state.firstOrNull { it.key == "pc" }
             ?.let { runCatching { json.decodeFromJsonElement<PcState>(it.value) }.getOrNull() } ?: PcState()
         var day = state.firstOrNull { it.key == "day" }?.let { runCatching { json.decodeFromJsonElement<DayInfo>(it.value) }.getOrNull() }
+        var nudge = state.firstOrNull { it.key == "nudge" }?.let { runCatching { json.decodeFromJsonElement<RNudge>(it.value) }.getOrNull() }
+        val applied = mutableMapOf<String, String>() // comment id -> "applied" | "discarded" (waiting for the PC)
         val started = mutableMapOf<Long, Long>()
         val comments = rows("tempus_comments") { json.decodeFromJsonElement<RComment>(it) }.toMutableList()
         val chat = rows("tempus_chat") { json.decodeFromJsonElement<RChat>(it) }.sortedBy { ms(it.created_at) }.toMutableList()
@@ -222,6 +231,9 @@ class Repository(private val ctx: Context) {
                 "chat.message" -> chat += RChat("local-${op.id}", "user", p["text"]!!.jsonPrimitive.content, null,
                     Instant.ofEpochMilli(op.createdAt).toString())
                 "chat.proposal" -> answered += "chat-${p["message_id"]!!.jsonPrimitive.content}"
+                "task.apply" -> applied["pc-${p["comment_id"]!!.jsonPrimitive.content}"] =
+                    if (p["discard"]?.jsonPrimitive?.content == "true") "discarded" else "applied"
+                "nudge.answer" -> if (nudge?.id == p["nudge_id"]?.jsonPrimitive?.longOrNull) nudge = null
                 "checkin" -> if (p["kind"]?.jsonPrimitive?.content == "review") day = day?.copy(reviewed_today = true)
                 "task.comment" -> p["task_id"]?.jsonPrimitive?.longOrNull?.let { id ->
                     comments += RComment("local-${op.id}", id, p["body"]!!.jsonPrimitive.content, "mobile", "pending",
@@ -239,8 +251,10 @@ class Repository(private val ctx: Context) {
             goals = rows("tempus_goals") { json.decodeFromJsonElement<RGoal>(it) },
             strategies = rows("tempus_pending_strategies") { json.decodeFromJsonElement<RStrategy>(it) }.sortedBy { it.id },
             comments = comments.map { c ->
-                chosen[c.id]?.let { k -> c.copy(options = c.options?.map { it.copy(chosen = it.key == k) }) } ?: c
+                val withPick = chosen[c.id]?.let { k -> c.copy(options = c.options?.map { it.copy(chosen = it.key == k) }) } ?: c
+                applied[c.id]?.let { st -> withPick.copy(change_set = withPick.change_set?.copy(status = st)) } ?: withPick
             },
+            nudge = nudge,
             day = day,
             chat = chat.map { m -> if (m.id in answered && m.card != null) m.copy(card = m.card.copy(answered = true)) else m },
             activity = rows("tempus_ai_activity") { json.decodeFromJsonElement<RActivity>(it) }.sortedByDescending { it.created_at },

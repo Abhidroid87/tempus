@@ -59,6 +59,12 @@ fun YourDayCard(day: DayInfo, act: (String, suspend () -> Unit) -> Unit, review:
                 day.since_review.forEach { AssistChip(onClick = {}, label = { Text(it) }) }
             }
         }
+        day.experiment?.let { e ->
+            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                border = androidx.compose.foundation.BorderStroke(1.dp, GoalColor.copy(alpha = 0.5f))) {
+                Text("🧪 ${e.label}", Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall)
+            }
+        }
         if (day.reviewed_today) Text("Reviewed. Tomorrow is shaped by it.", style = MaterialTheme.typography.labelMedium)
         else if (day.review_due) Button(onClick = { sheet = true }, Modifier.fillMaxWidth()) { Text("How did today go?") }
     }
@@ -101,6 +107,28 @@ private fun ReviewSheet(onDismiss: () -> Unit, onSend: (Int, String?, List<Strin
                 placeholder = { Text("In your own words: what made it hard or easy?") })
             Button(enabled = rating > 0, onClick = { onSend(rating, helpful, tags.toList(), note.trim()) }, modifier = Modifier.fillMaxWidth().height(50.dp)) {
                 Text("Send")
+            }
+        }
+    }
+}
+
+
+/** A detector noticed something (a task keeps sliding, or drift / frequent pausing). One card, never a popup. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun NudgeCard(n: app.tempus.data.RNudge, onOpenTask: (Long) -> Unit, onAnswer: (String) -> Unit) {
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (n.kind == "avoidance") "💡 Noticed something" else "👣 Quick check-in", style = MaterialTheme.typography.labelLarge)
+            Text(n.message, style = MaterialTheme.typography.bodyMedium)
+            if (n.evidence.isNotBlank()) Text("Noticed: ${n.evidence}", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                n.task_id?.let { id -> Button(onClick = { onAnswer("accepted"); onOpenTask(id) }) { Text("Talk it through") } }
+                TextButton(onClick = { onAnswer("not_now") }) { Text("Not now") }
+                TextButton(onClick = { onAnswer("wrong") }) { Text("That's wrong") }
+                TextButton(onClick = { onAnswer("muted") }) { Text("Don't detect this") }
             }
         }
     }

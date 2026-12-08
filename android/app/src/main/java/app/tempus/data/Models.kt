@@ -42,10 +42,18 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
 )
 
 @Serializable data class TaskOption(val key: String, val label: String, val detail: String = "", val kind: String = "", val chosen: Boolean = false)
+@Serializable data class ChangeRow(val id: String, val field: String = "", val label: String)
+@Serializable data class BlockSpan(val start_at: String, val end_at: String)
+@Serializable data class ChangeSet(
+    val status: String = "proposed", val rows: List<ChangeRow> = emptyList(), val consequence: String = "",
+    val before: List<BlockSpan> = emptyList(), val after: List<BlockSpan> = emptyList(),
+)
 @Serializable data class RComment(
     val id: String, val task_id: Long, val body: String, val source: String, val intent: String? = null, val created_at: String,
-    val options: List<TaskOption>? = null,
+    val options: List<TaskOption>? = null, val change_set: ChangeSet? = null,
 )
+@Serializable data class RNudge(val id: Long, val kind: String, val task_id: Long? = null, val message: String, val evidence: String = "")
+@Serializable data class RExperiment(val id: Long, val task_id: Long? = null, val label: String)
 
 /** Planning chat (mirrored from the PC). card.kind == "proposal" means: confirm to set it up. */
 @Serializable data class ProposalCard(val kind: String = "", val answered: Boolean = false, val proposal: kotlinx.serialization.json.JsonObject? = null)
@@ -68,7 +76,7 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
 @Serializable data class DayInfo(
     val date: String = "", val focus_min: Int = 0, val blocks: Int = 0, val summary: String = "", val overloaded: Boolean = false,
     val since_review: List<String> = emptyList(), val reviewed_today: Boolean = false, val review_due: Boolean = false,
-    val style: DayStyle = DayStyle(), val recap: DayRecap? = null,
+    val style: DayStyle = DayStyle(), val recap: DayRecap? = null, val experiment: RExperiment? = null,
 )
 @Serializable data class DayRecap(val done_min: Int = 0, val blocks_done: Int = 0, val blocks_planned: Int = 0, val earned_min: Int = 0)
 

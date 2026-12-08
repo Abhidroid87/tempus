@@ -132,7 +132,7 @@ private fun Login(repo: Repository, onDone: () -> Unit) {
 }
 
 // ------------------------------------------------------------------------------------ shell
-private enum class Tab(val title: String) { Today("Today"), Chat("Chat"), Plans("Plans"), Settings("Settings") }
+private enum class Tab(val title: String) { Today("Today"), Chat("Chat"), Plans("Tasks"), Settings("Settings") }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -244,6 +244,7 @@ private fun EmptyHint(text: String) =
 private fun Today(repo: Repository, snap: Snapshot, now: Long, act: (String, suspend () -> Unit) -> Unit, open: (Long?) -> Unit) {
     NotificationOptIn()
     snap.day?.let { YourDayCard(it, act) { r, h, t, n -> repo.reviewDay(r, h, t, n) } }
+    snap.nudge?.let { n -> NudgeCard(n, onOpenTask = { open(it) }) { a -> act("Thanks, noted") { repo.answerNudge(n.id, a) } } }
     val cur = snap.current(now)
     if (cur == null) {
         Card(Modifier.fillMaxWidth()) {
@@ -435,20 +436,22 @@ private fun TimelineRow(b: RBlock, snap: Snapshot, onOpen: () -> Unit) {
 private fun Plans(repo: Repository, snap: Snapshot, act: (String, suspend () -> Unit) -> Unit, open: (Long?) -> Unit) {
     val tasks = snap.openTasks()
     SectionTitle("Your tasks", if (tasks.isEmpty()) null else "${tasks.size}")
-    if (tasks.isEmpty()) EmptyHint("Nothing open.")
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(vertical = 4.dp)) {
-            tasks.take(12).forEach { t ->
-                Row(Modifier.fillMaxWidth().clickable { open(t.id) }.padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(areaColor(t.area)))
-                    Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                        Text(t.title, fontWeight = FontWeight.Medium)
-                        EmptyHint("${t.remaining_min} min left" + (t.deadline?.let { " · due ${it.take(10)}" } ?: ""))
-                    }
-                    val n = snap.thread(t.id).size
-                    if (n > 0) Badge { Text("$n") }
-                }
+    if (tasks.isEmpty()) EmptyHint("Nothing open. Tell Tempus in Chat what you want to do.")
+    // Tiles, two per row: area colour, cover strip, progress and the next block. Tap = the task's page.
+    tasks.take(16).chunked(2).forEach { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            row.forEach { t -> TaskTile(t, snap, Modifier.weight(1f)) { open(t.id) } }
+            if (row.size == 1) Spacer(Modifier.weight(1f))
+        }
+    }
+    val done = snap.tasks.values.filter { it.status == "done" && !it.practice }
+    if (done.isNotEmpty()) {
+        SectionTitle("Done", "${done.size}")
+        done.take(6).forEach { t ->
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { open(t.id) }.padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.CheckCircle, null, tint = areaColor(t.area), modifier = Modifier.size(18.dp))
+                Text(t.title, Modifier.padding(start = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -669,6 +672,30 @@ private fun NotificationOptIn() {
                 Button(onClick = { ask.launch(android.Manifest.permission.POST_NOTIFICATIONS) }) { Text("Turn on") }
                 TextButton(onClick = { prefs.edit().putBoolean("notif_optin_done", true).apply(); hidden = true }) { Text("Not now") }
             }
+        }
+    }
+}
+
+
+@Composable
+private fun TaskTile(t: RTask, snap: Snapshot, modifier: Modifier, onClick: () -> Unit) {
+    val c = areaColor(t.area)
+    val steps = t.checklist
+    val pct = if (steps.isNotEmpty()) steps.count { it.done }.toFloat() / steps.size
+        else if (t.estimate_min > 0) (t.estimate_min - t.remaining_min).toFloat() / t.estimate_min else 0f
+    val next = snap.blocks.firstOrNull { it.task_id == t.id && it.status in setOf("planned", "active") }
+    Card(modifier.clickable(onClick = onClick), shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.surface, c, 0.08f))) {
+        Cover(t.title, t.area, 44.dp, Modifier.clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)))
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(Areas.labels[t.area] ?: "Other", color = c, style = MaterialTheme.typography.labelSmall)
+            Text(t.title, fontWeight = FontWeight.SemiBold, maxLines = 2, style = MaterialTheme.typography.bodyMedium)
+            LinearProgressIndicator(progress = { pct }, Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                color = c, trackColor = c.copy(alpha = 0.15f))
+            Text(if (steps.isNotEmpty()) "${steps.count { it.done }}/${steps.size} steps" else "${t.remaining_min} min left",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(next?.let { "▶ ${hm(it.start_at)}" } ?: "No slot yet", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

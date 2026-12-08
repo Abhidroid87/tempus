@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import app.tempus.data.ChangeSet
 import app.tempus.data.RComment
 import app.tempus.data.RTask
 import app.tempus.data.Repository
@@ -54,9 +55,10 @@ fun TaskScreen(
         bottomBar = {
             Surface(tonalElevation = 3.dp) {
                 Row(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    MicButton(prompt = "About this task") { text = it }
                     OutlinedTextField(
-                        text, { text = it }, Modifier.weight(1f), maxLines = 4,
-                        placeholder = { Text("Ask, add context, “break it down”, “not today”…") },
+                        text, { text = it }, Modifier.weight(1f), maxLines = 4, shape = RoundedCornerShape(18.dp),
+                        placeholder = { Text("About this task only: ask, add context, “not today”…") },
                     )
                     IconButton(enabled = text.isNotBlank() && task != null, onClick = {
                         val body = text.trim(); text = ""
@@ -91,7 +93,9 @@ fun TaskScreen(
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             items(thread, key = { it.id }) { c ->
-                Bubble(c) { key -> act("Got it; your PC applies it on the next sync") { repo.chooseOption(taskId, c.id, key) } }
+                Bubble(c, onApply = { rows, discard ->
+                    act(if (discard) "Discarded" else "Applying on your PC's next sync") { repo.applyChanges(taskId, c.id, rows, discard) }
+                }) { key -> act("Got it; your PC applies it on the next sync") { repo.chooseOption(taskId, c.id, key) } }
             }
         }
     }
@@ -126,7 +130,7 @@ private fun TaskHeader(t: RTask, snap: Snapshot) {
 }
 
 @Composable
-private fun Bubble(c: RComment, onOption: (String) -> Unit = {}) {
+private fun Bubble(c: RComment, onApply: (List<String>?, Boolean) -> Unit = { _, _ -> }, onOption: (String) -> Unit = {}) {
     val mine = c.source != "ai"
     val pending = c.intent == "pending"
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
@@ -144,6 +148,7 @@ private fun Bubble(c: RComment, onOption: (String) -> Unit = {}) {
             }
             Text(meta, style = MaterialTheme.typography.labelSmall,
                 color = (if (mine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.7f))
+            c.change_set?.let { if (!mine) ChangeSetCard(it, onApply) }
             val options = c.options.orEmpty()
             if (!mine && options.isNotEmpty()) {
                 val picked = options.any { it.chosen }
@@ -176,6 +181,36 @@ fun ActivityFeed(snap: Snapshot, open: (Long?) -> Unit) {
                     supportingContent = { Text(runCatching { WHEN.format(Instant.ofEpochMilli(ms(a.created_at))) }.getOrDefault("")) },
                     modifier = if (a.task_id != null) Modifier.clickable { open(a.task_id) } else Modifier,
                 )
+            }
+        }
+    }
+}
+
+
+/** The side bot's proposal for this task: untick what you don't want, see the effect, Apply. */
+@Composable
+private fun ChangeSetCard(cs: ChangeSet, onApply: (List<String>?, Boolean) -> Unit) {
+    val picked = remember(cs) { mutableStateListOf<String>().apply { addAll(cs.rows.map { it.id }) } }
+    val open = cs.status == "proposed"
+    OutlinedCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(when (cs.status) { "proposed" -> "PROPOSED CHANGES"; "applied" -> "APPLIED"; else -> "DISCARDED" },
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            cs.rows.forEach { r ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = if (open) r.id in picked else cs.status == "applied", enabled = open,
+                        onCheckedChange = { on -> if (on) picked.add(r.id) else picked.remove(r.id) })
+                    Text(r.label, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            val before = cs.before.firstOrNull()?.let { WHEN.format(Instant.ofEpochMilli(ms(it.start_at))) }
+            val after = cs.after.firstOrNull()?.let { WHEN.format(Instant.ofEpochMilli(ms(it.start_at))) }
+            if (before != null || after != null) Text("${before ?: "no block"}  →  ${after ?: "off the plan"}",
+                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            if (cs.consequence.isNotBlank()) Text(cs.consequence, style = MaterialTheme.typography.bodySmall)
+            if (open) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = picked.isNotEmpty(), onClick = { onApply(picked.toList(), false) }) { Text("Apply") }
+                TextButton(onClick = { onApply(null, true) }) { Text("Discard") }
             }
         }
     }
