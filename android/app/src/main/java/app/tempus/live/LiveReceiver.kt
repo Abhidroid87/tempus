@@ -24,7 +24,10 @@ class LiveReceiver : BroadcastReceiver() {
                 val id = intent.getLongExtra(EXTRA_BLOCK, 0)
                 val b = snap.blocks.firstOrNull { it.id == id } ?: LiveBlock.current(snap)
                 when (intent.action) {
-                    START -> b?.let { repo.start(it) }
+                    START -> b?.let {
+                        repo.start(it)
+                        androidx.core.app.NotificationManagerCompat.from(ctx).cancel(TaskAlarmActivity.NOTIFICATION_ID)
+                    }
                     DONE -> b?.let {
                         val task = it.task_id?.let { t -> snap.tasks[t] }
                         val blockMin = ((ms(it.end_at) - ms(it.start_at)) / 60000).toInt()

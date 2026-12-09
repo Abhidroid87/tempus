@@ -14,3 +14,7 @@ supabase/.temp/
 *.dump
 *.log
 .DS_Store
+
+# UI reference screenshots (owner-provided; not committed)
+design/refs/*
+!design/refs/.gitkeep

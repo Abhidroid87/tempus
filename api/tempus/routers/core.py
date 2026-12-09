@@ -1,7 +1,7 @@
 """Goals, anchors and tasks. Adding a task triggers the domino replan immediately."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -60,7 +60,8 @@ def list_anchors(s: Session = Depends(get_session)):
 
 
 @router.post("/tasks")
-def create_task(body: TaskIn, replan_now: bool = True, propose_fill: bool = False, s: Session = Depends(get_session)):
+def create_task(body: TaskIn, bg: BackgroundTasks, replan_now: bool = True, propose_fill: bool = False,
+                s: Session = Depends(get_session)):
     goal = goal_by_slug(s, body.goal_slug)
     t = Task(
         title=body.title, tier=body.tier, importance=body.importance, estimate_min=body.estimate_min,
@@ -81,6 +82,9 @@ def create_task(body: TaskIn, replan_now: bool = True, propose_fill: bool = Fals
     s.commit()
     project_after_plan(s)
     out = {"task": TaskOut.model_validate(t), "plan": plan}
+    from tempus.services import autosteps
+
+    bg.add_task(autosteps.run_detached, t.id)  # Tempus breaks it into steps on its own, after responding
     if propose_fill:  # anti-idle: offer to use the rest of the day too (proposal only, nothing locked)
         from tempus.services import dayfill
 

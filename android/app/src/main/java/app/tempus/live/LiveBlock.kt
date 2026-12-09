@@ -30,13 +30,13 @@ import app.tempus.ui.MainActivity
  * Alarms at block boundaries re-draw it, so it appears and disappears even when the app is closed.
  */
 object LiveBlock {
-    private const val CHANNEL = "live_block"
+    private const val CHANNEL = Reminders.ACTIVE
     private const val ID = 4201
 
     fun ensureChannel(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL) == null) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Current focus block", NotificationManager.IMPORTANCE_LOW).apply {
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Active block", NotificationManager.IMPORTANCE_LOW).apply {
                 description = "Shows the block you're in, with Done, Pause and +10 min"
                 setShowBadge(false)
             })

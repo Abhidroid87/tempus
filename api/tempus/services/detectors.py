@@ -20,7 +20,7 @@ from tempus.models import Block, DetectorPref, Nudge, PauseLog, Task, TaskCommen
 from tempus.services.planner import now_local
 
 GAP_MIN = 45
-PER_DAY = 4
+PER_DAY = 6  # free-time ideas and coaching count too; the owner asked Tempus to speak up more
 SILENCE_DAYS = 3  # after "not now" / "wrong", the same task isn't nudged again for a while
 
 
@@ -116,23 +116,26 @@ def current(s: Session) -> Nudge | None:
         return None
     quiet = {n.task_id for n in s.scalars(select(Nudge).where(Nudge.status.in_(("not_now", "wrong", "accepted")),
                                                               Nudge.created_at >= now - timedelta(days=SILENCE_DAYS)))}
-    # free time first: it's the one you asked for ("keep me busy with something worthwhile")
-    ft = _freetime(s)
-    if ft is not None:
-        ft.created_at = now
-        s.add(ft)
+    from tempus.services import coach
+
+    def keep(n: Nudge) -> Nudge:
+        n.created_at = now  # the planner's clock, like every other timestamp the rules compare
+        s.add(n)
         s.flush()
-        return ft
-    for kind, check in (("drift", _drift), ("avoidance", _avoidance)):  # drift is time-critical
-        p = prefs(s)[kind]
-        if not p.enabled:
-            continue
-        n = check(s, p)
-        if n is not None and (n.task_id is None or n.task_id not in quiet):
-            n.created_at = now  # the planner's clock, like every other timestamp the rules compare
-            s.add(n)
-            s.flush()
-            return n
+        return n
+
+    p = prefs(s)
+    # drift is time-critical; free time is the moment to use; a task that keeps sliding is more specific
+    # than general coaching; then the coach (the owner wants Tempus to keep the day planned on its own)
+    if p["drift"].enabled and (n := _drift(s, p["drift"])) is not None and (n.task_id is None or n.task_id not in quiet):
+        return keep(n)
+    if (n := _freetime(s)) is not None:
+        return keep(n)
+    if p["avoidance"].enabled and (n := _avoidance(s, p["avoidance"])) is not None and (n.task_id is None or n.task_id not in quiet):
+        return keep(n)
+    for check in (coach.momentum, coach.open_day, coach.checkin):
+        if (n := check(s)) is not None:
+            return keep(n)
     return None
 
 

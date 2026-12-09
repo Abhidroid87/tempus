@@ -89,6 +89,17 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
 @Serializable data class RepeatItem(val title: String, val minutes: Int = 30, val area: String = "other", val start_at: String, val label: String = "")
 @Serializable data class DayRecap(val done_min: Int = 0, val blocks_done: Int = 0, val blocks_planned: Int = 0, val earned_min: Int = 0)
 
+@Serializable data class StatNums(
+    val focus_today_min: Int = 0, val focus_yesterday_min: Int = 0, val blocks_done: Int = 0, val blocks_planned: Int = 0,
+    val streak_days: Int = 0, val earned_today_min: Int = 0, val week_focus_min: Int = 0, val last_week_focus_min: Int = 0,
+)
+@Serializable data class InsightPoint(val kind: String = "", val text: String)
+@Serializable data class DayFocus(val date: String, val planned_min: Int = 0, val done_min: Int = 0)
+@Serializable data class StatsInfo(
+    val stats: StatNums = StatNums(), val headline: String = "", val points: List<InsightPoint> = emptyList(),
+    val days: List<DayFocus> = emptyList(), val areas: Map<String, Int> = emptyMap(),
+)
+
 @Serializable data class PcState(val state: String = "offline", val last_push: String? = null, val tz: String? = null)
 @Serializable data class RSyncState(val key: String, val value: JsonElement)
 

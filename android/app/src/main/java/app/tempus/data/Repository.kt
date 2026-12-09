@@ -35,6 +35,7 @@ data class Snapshot(
     val chat: List<RChat> = emptyList(),
     val day: DayInfo? = null,
     val nudge: RNudge? = null,
+    val stats: StatsInfo? = null,
     val goalComments: List<RGoalComment> = emptyList(),
     val freeTime: List<RFreeTime> = emptyList(),
     val ledger: List<RReward> = emptyList(),
@@ -103,6 +104,18 @@ class Repository(private val ctx: Context) {
 
     suspend fun addTask(title: String, minutes: Int, notes: String) =
         enqueue("task.create", buildJsonObject { put("title", title); put("estimate_min", minutes); put("notes", notes) })
+
+    /** The full Add-task form: a time you set (optionally fixed), priority, area and reminder. */
+    suspend fun createTask(title: String, notes: String, minutes: Int, startAt: String?, fixed: Boolean, importance: Int,
+                           area: String, remindMin: Int?, alarm: Boolean, deadline: String?) =
+        enqueue("task.create", buildJsonObject {
+            put("title", title); put("notes", notes); put("estimate_min", minutes); put("importance", importance); put("area", area)
+            startAt?.let { put("start_at", it) }; put("fixed", fixed && startAt != null); remindMin?.let { put("remind_min", it) }
+            put("alarm", alarm); deadline?.let { put("deadline", it) }
+        })
+
+    /** "I'm in" on the morning plan. */
+    suspend fun acceptDay(summary: String) = enqueue("checkin", buildJsonObject { put("kind", "accept_day"); put("summary", summary.take(200)) })
     suspend fun comment(taskId: Long, body: String) = enqueue("task.comment", buildJsonObject { put("task_id", taskId); put("body", body) })
     suspend fun chooseOption(taskId: Long, commentId: String, key: String) = enqueue("task.option", buildJsonObject {
         put("task_id", taskId); put("comment_id", commentId.removePrefix("pc-").toLong()); put("key", key)
@@ -227,6 +240,7 @@ class Repository(private val ctx: Context) {
         val pc = state.firstOrNull { it.key == "pc" }
             ?.let { runCatching { json.decodeFromJsonElement<PcState>(it.value) }.getOrNull() } ?: PcState()
         var day = state.firstOrNull { it.key == "day" }?.let { runCatching { json.decodeFromJsonElement<DayInfo>(it.value) }.getOrNull() }
+        val stats = state.firstOrNull { it.key == "stats" }?.let { runCatching { json.decodeFromJsonElement<StatsInfo>(it.value) }.getOrNull() }
         var nudge = state.firstOrNull { it.key == "nudge" }?.let { runCatching { json.decodeFromJsonElement<RNudge>(it.value) }.getOrNull() }
         val applied = mutableMapOf<String, String>() // comment id -> "applied" | "discarded" (waiting for the PC)
         val started = mutableMapOf<Long, Long>()
@@ -303,7 +317,7 @@ class Repository(private val ctx: Context) {
                 val withPick = chosen[c.id]?.let { k -> c.copy(options = c.options?.map { it.copy(chosen = it.key == k) }) } ?: c
                 applied[c.id]?.let { st -> withPick.copy(change_set = withPick.change_set?.copy(status = st)) } ?: withPick
             },
-            nudge = nudge,
+            nudge = nudge, stats = stats,
             goalComments = goalComments.map { c -> goalApplied[c.id]?.let { st -> c.copy(change_set = c.change_set?.copy(status = st)) } ?: c },
             day = day,
             chat = chat.map { m -> if (m.id in answered && m.card != null) m.copy(card = m.card.copy(answered = true)) else m },

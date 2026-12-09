@@ -20,12 +20,12 @@ import androidx.compose.ui.unit.dp
 /** Life areas: the same hues as the PC dashboard, lighter on dark backgrounds. */
 object Areas {
     private val light = mapOf(
-        "work" to 0xFF2F6FE4, "learning" to 0xFF7C4FE0, "health" to 0xFF1F8F5A, "home" to 0xFFC46D14,
-        "money" to 0xFF0F8A8A, "people" to 0xFFD14A6B, "other" to 0xFF6B7690,
+        "work" to 0xFF3E63DD, "learning" to 0xFFD99400, "health" to 0xFF2F9E6E, "home" to 0xFFEF6F52,
+        "money" to 0xFF12A3A3, "people" to 0xFFD9488F, "other" to 0xFF6B7690,
     )
     private val dark = mapOf(
-        "work" to 0xFF6B9CFF, "learning" to 0xFFA283F5, "health" to 0xFF4CC38A, "home" to 0xFFE59A4A,
-        "money" to 0xFF3CC0C0, "people" to 0xFFF07A96, "other" to 0xFF9AA5BD,
+        "work" to 0xFF7F9BFF, "learning" to 0xFFF2BD4A, "health" to 0xFF5CC595, "home" to 0xFFF69A83,
+        "money" to 0xFF4CC8C8, "people" to 0xFFEF7FB3, "other" to 0xFF9AA5BD,
     )
     val labels = mapOf("work" to "Work", "learning" to "Learning", "health" to "Health", "home" to "Home",
         "money" to "Money", "people" to "People", "other" to "Other")

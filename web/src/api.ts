@@ -47,7 +47,7 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
 export type Tier = 1 | 2 | 3;
 export interface Block {
   id: number; task_id: number | null; anchor_id: number | null; start_at: string; end_at: string;
-  status: string; why: string; title: string; kind?: "task" | "goal" | "routine"; area?: string;
+  status: string; why: string; title: string; kind?: "task" | "goal" | "routine"; area?: string; goal_slug?: string | null;
 }
 export interface ChecklistItem { id: string; title: string; done: boolean }
 export interface TaskOption { key: string; label: string; detail: string; kind: string; minutes: number; until: string; chosen?: boolean }

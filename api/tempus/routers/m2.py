@@ -161,6 +161,13 @@ def analytics_odds_trend(weeks: int = 8, s: Session = Depends(get_session)):
     return [{"slug": g.slug, "title": g.title, "points": analytics.odds_trend(s, g, max(2, min(weeks, 26)))} for g in goals]
 
 
+@router.get("/insights")
+def insights(s: Session = Depends(get_session)):
+    from tempus.services import insights as ins
+
+    return ins.build(s)
+
+
 @router.get("/activity/drift")
 def activity_drift(s: Session = Depends(get_session)):
     return analytics.drift(s)

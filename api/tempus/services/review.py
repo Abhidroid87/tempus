@@ -94,6 +94,10 @@ def nightly(s: Session, now: datetime | None = None, use_llm: bool = True) -> di
     from tempus.services import retention
 
     report["retention"] = retention.run(s)  # compact > 3 months, delete > 6 months (lessons kept)
+    if use_llm:
+        from tempus.services import autosteps
+
+        report["auto_steps"] = autosteps.fill_missing(s, limit=5)
     report["plan"] = replan(s, trigger="nightly", reason="nightly review", now=now).summary()
     report["projected"] = len(graph.project(s, now, scope="full"))
     if use_llm:

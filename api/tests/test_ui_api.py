@@ -331,45 +331,73 @@ def test_pause_dialog_sees_the_track_record(client, tmp_path):
     assert p["pattern"] and "paused it 3×, mostly “lost focus”" in p["insights"][0] and p["advice"] is None
 
 
-def test_task_chat_proposes_changes_and_only_applies_them_on_apply(client, tmp_path, fake_llm):
+def test_task_chat_adds_steps_and_facts_itself_but_proposes_schedule_changes(client, tmp_path, fake_llm):
     seed(tmp_path)
     t = client.post("/v1/tasks", json={"title": "Portfolio site", "estimate_min": 180}).json()["task"]
     fake_llm["task_chat"] = {"reply": "Good. What does done look like: live on a domain, or just a draft?", "intent": "note",
                              "defer_until": "", "learned": [{"key": "needs", "value": "3 case studies"}], "add_subtasks": [], "options": []}
     r = client.post(f"/v1/tasks/{t['id']}/chat", json={"body": "I need to show 3 case studies"}).json()
-    assert r["reply"].endswith("draft?") and r["task"]["context"] == {}  # nothing silent, even a fact to remember
-    assert r["change_set"]["rows"][0]["label"] == "Remember: needs = 3 case studies"
+    assert r["task"]["context"] == {"needs": "3 case studies"} and r["change_set"] is None  # learned, said so
+    assert "I updated the task: Remember: needs = 3 case studies" in r["reply"]
     assert [c["source"] for c in r["task"]["comments"]] == ["pc", "ai"]
-    r = client.post(f"/v1/tasks/{t['id']}/chat/apply", json={"comment_id": r["comment_id"]}).json()
-    assert r["task"]["context"] == {"needs": "3 case studies"}
 
     fake_llm["task_chat"] = {"reply": "Split into three steps.", "intent": "refine", "defer_until": "", "options": [],
                              "learned": [{"key": "done_when", "value": "live on my domain"}],
                              "add_subtasks": ["Pick template", "Write case study 1", "Deploy"]}
     r = client.post(f"/v1/tasks/{t['id']}/chat", json={"body": "live on my domain. break it down please"}).json()
-    rows = r["change_set"]["rows"]
-    assert [x["field"] for x in rows] == ["checklist_add", "context"]
-    r = client.post(f"/v1/tasks/{t['id']}/chat/apply", json={"comment_id": r["comment_id"], "rows": [rows[0]["id"]]}).json()
     assert [c["title"] for c in r["task"]["checklist"]] == ["Pick template", "Write case study 1", "Deploy"]
-    assert r["task"]["context"] == {"needs": "3 case studies"}  # you only applied the steps
-    assert client.post(f"/v1/tasks/{t['id']}/chat/apply", json={"comment_id": r["task"]["comments"][-1]["id"]}).status_code == 409
+    assert r["task"]["context"] == {"needs": "3 case studies", "done_when": "live on my domain"}
     acts = client.get("/v1/ai/activity").json()
-    assert any("Add 3 steps" in a["summary"] and "you applied it" in a["summary"] for a in acts)
+    assert any("Add 3 steps" in a["summary"] for a in acts) and any(a["kind"] == "learned" for a in acts)
+    # you can remove what it added: it's an ordinary edit
+    client.patch(f"/v1/tasks/{t['id']}", json={"checklist": r["task"]["checklist"][:2]})
+    assert len(client.get(f"/v1/tasks/{t['id']}/detail").json()["checklist"]) == 2
     client.post("/v1/ai/activity/seen")
     assert all(a["seen"] for a in client.get("/v1/ai/activity").json())
-    mem = client.get("/v1/ai/memory").json()
-    assert mem["tasks"][0]["context"]["needs"] == "3 case studies"
 
     fake_llm["task_chat"] = {"reply": "Want me to move it to tomorrow?", "intent": "defer", "defer_until": "", "learned": [],
                              "add_subtasks": [], "options": []}
     r = client.post(f"/v1/tasks/{t['id']}/chat", json={"body": "not today, too tired"}).json()
-    assert r["task"]["not_before"] is None  # proposed only
+    assert r["task"]["not_before"] is None  # schedule changes are still only proposed
     cs = r["change_set"]
     assert cs["rows"][0]["field"] == "not_before" and cs["consequence"]  # with a before/after preview
     r = client.post(f"/v1/tasks/{t['id']}/chat/apply", json={"comment_id": r["comment_id"]}).json()
     assert r["task"]["not_before"] >= (NOW + timedelta(days=1)).date().isoformat()
 
 
+def test_tempus_breaks_new_tasks_into_steps_on_its_own(client, tmp_path, fake_llm, monkeypatch):
+    seed(tmp_path)
+    from tempus.services import autosteps
+
+    monkeypatch.setattr(autosteps, "ENABLED", True)
+    fake_llm["auto_steps"] = {"steps": ["Open last year's report", "Collect the numbers", "Write the summary", "Send it"]}
+    t = client.post("/v1/tasks", json={"title": "Quarterly report", "estimate_min": 120}).json()["task"]
+    d = client.get(f"/v1/tasks/{t['id']}/detail").json()  # the background job ran after the response
+    assert [c["title"] for c in d["checklist"]][0] == "Open last year's report"
+    assert d["comments"][-1]["source"] == "ai" and "I broke this into 4 steps" in d["comments"][-1]["body"]
+    short = client.post("/v1/tasks", json={"title": "Call the bank", "estimate_min": 15}).json()["task"]
+    assert client.get(f"/v1/tasks/{short['id']}/detail").json()["checklist"] == []  # too small to break down
+
+
+def test_the_coach_speaks_up_about_momentum_and_open_days(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    from tempus.db import SessionLocal
+    from tempus.services import coach
+
+    fake_llm["profile_summary"] = {"identity": "x", "current_focus": [], "aspirations": [{"title": "Learn Spanish", "why": "travel"}],
+                                   "work_style": "mixed", "preferred_block_min": 50, "peak_hours": "", "low_hours": "", "pitfalls": [],
+                                   "availability": [{"days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "start": "09:00", "end": "18:00"}]}
+    client.put("/v1/profile", json={"answers": {"doing": "dev"}})
+    with SessionLocal() as s:
+        n = coach.open_day(s)
+        assert n is not None and n.message.startswith("You have ") and "unplanned today" in n.message and n.suggestions
+    t = client.post("/v1/tasks", json={"title": "Portfolio site", "estimate_min": 300, "max_block_min": 60}).json()["task"]
+    b = min((x for x in client.get("/v1/schedule").json() if x["task_id"] == t["id"]), key=lambda x: x["start_at"])
+    client.post(f"/v1/blocks/{b['id']}/complete", json={"difficulty": "balanced", "task_finished": False})  # 60 min, as planned
+    client.patch(f"/v1/tasks/{t['id']}", json={"not_before": (NOW + timedelta(days=3)).isoformat()})  # nothing planned soon
+    with SessionLocal() as s:
+        m = coach.momentum(s)
+        assert m is not None and m.task_id == t["id"] and "Want" in m.message and m.suggestions[0]["task_id"] == t["id"]
 def test_stuck_on_a_task_gets_asked_why_then_concrete_options_that_apply_on_tap(client, tmp_path, fake_llm):
     seed(tmp_path)
     t = client.post("/v1/tasks", json={"title": "Write report", "estimate_min": 90}).json()["task"]

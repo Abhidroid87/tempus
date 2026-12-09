@@ -22,15 +22,16 @@ LIVE = ("planned", "active")
 def _titled(s: Session, blocks: list[Block]) -> list[BlockOut]:
     tasks = {t.id: t for t in s.scalars(select(Task).where(Task.id.in_([b.task_id for b in blocks if b.task_id])))}
     anchors = {a.id: a for a in s.scalars(select(Anchor))}
-    goal_area = {g.id: g.area for g in s.scalars(select(Goal))}
+    goals = {g.id: g for g in s.scalars(select(Goal))}
     out = []
     for b in blocks:
         a = anchors.get(b.anchor_id)
         t = tasks.get(b.task_id)
         kind = "task" if b.task_id else ("goal" if a and a.kind == "goal" else "routine")
-        area = t.area if t else (goal_area.get(a.goal_id, "other") if a and a.goal_id else "other")
+        g = goals.get(a.goal_id) if a and a.goal_id else None
+        area = t.area if t else (g.area if g else "other")
         out.append(BlockOut.model_validate(b).model_copy(update={
-            "title": t.title if t else (a.title if a else ""), "kind": kind, "area": area}))
+            "title": t.title if t else (a.title if a else ""), "kind": kind, "area": area, "goal_slug": g.slug if g else None}))
     return out
 
 

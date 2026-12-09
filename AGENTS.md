@@ -118,6 +118,14 @@ guided end-of-day review (`/v1/review/shutdown` runs the nightly review early).
   you're stuck it asks what's wrong FIRST, then offers 2-3 options (break_then_resume / finish_by / split /
   lighter / peak / defer) built from today's load and energy; `/chat/option` applies one and replans.
   The phone uses the same service via relay ops `task.comment` / `task.option`.
+- **Tempus fills tasks in itself** (owner's call, 2026-12-09): new tasks of 40+ min get 3-6 steps from the model
+  (`services/autosteps.py`, background after create, after phone sync, nightly), and task chat adds steps and
+  learned facts immediately with a note in its reply. Moves, drops, finishing and priority stay Apply-only.
+  `TEMPUS_AUTO_STEPS=0` turns the background part off (tests default to off).
+- **Coach** (`services/coach.py`): nudges of kind `coach` (momentum on a task you keep working on; "Xh
+  unplanned today, fill it?") and `checkin` ("nothing planned until 15:00, what are you doing?"), after drift,
+  free time and avoidance; 6 nudges a day max, 45 min apart. Phone: `suggestions` channel; block start
+  rings a full-screen alarm (`live/TaskAlarmActivity.kt`, Settings: every block / meetings only / off).
 - **AI activity** (`ai_activity`, bell in the header, "What Tempus knows" page): every change the AI makes on
   its own is logged via `taskchat.log()`; show notifications, not chat logs. The knowledge-graph view was
   removed from the UI (the Obsidian projection stays).
@@ -131,6 +139,23 @@ guided end-of-day review (`/v1/review/shutdown` runs the nightly review early).
 - **`tempus reset`**: backs up DB, vault and anchors.yaml, then empties everything (and the Supabase mirror).
 - **Profile interview is adaptive** (`/v1/profile/interview`): the model picks each next question from the
   transcript; `/v1/profile/reset` forgets everything. Fixed `QUESTIONS` are only the offline fallback.
+
+## Design system (owner's references in design/refs/sample, git-ignored)
+
+- **PC**: top pill navigation (`components/TopNav.tsx`), lavender page, big rounded white `.tile` cards.
+  Dashboard (`views/DashboardView.tsx`, from pcdashboard.png): ask/search bar, stat counters (`/v1/insights`),
+  violet "Now" hero, Up next, "Track your activity" bars, week schedule circles, today's to-do, Insights &
+  feedback, today's timeline. Time tracker (`views/TrackerView.tsx`, from timetracker.png): gradient area tiles,
+  status lanes, week grid with a now-line. Past days still use `TodayView`.
+- **Violet is reserved** for the AI and primary actions. Life areas are hue-separated from it
+  (work cobalt, learning amber, health green, home coral, money teal, people rose) on PC and phone.
+- **Phone** (from mobile.png / dashmob.png): `Brand.kt` (lavender wash, SoftCard, one GlassCard per screen,
+  Ring, PillNav with a centre +). Tabs Home / Schedule / Assistant / Stats; Add task, Settings, All tasks and
+  Activity open as full pages. No Material You: the brand palette is fixed (`Theme.kt`).
+- **Phone notifications** (`live/Reminders.kt`): fixed channels (block_reminders, block_transitions, alarms,
+  daily_rituals, suggestions, up_next, active_block). Never rename a channel id: Android freezes channel sound;
+  users choose sounds via Settings → Sounds (`ACTION_CHANNEL_NOTIFICATION_SETTINGS`). Quiet hours silence
+  suggestions and up next only.
 
 ## Web UI (Milestone 1 notes)
 

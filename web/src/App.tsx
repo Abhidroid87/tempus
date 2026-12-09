@@ -1,7 +1,6 @@
-import { MessageSquare, Plus } from "lucide-react";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import type { Dashboard, Ghost, Task, TaskDetail } from "./api";
-import { ApiError, api, captureKeyFromUrl, clearKey, getKey, pct, setKey } from "./api";
+import { ApiError, api, captureKeyFromUrl, clearKey, getKey, setKey } from "./api";
 import { ChatDrawer } from "./components/ChatDrawer";
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
 import { DayFillDialog } from "./components/DayFill";
@@ -10,13 +9,14 @@ import { CompleteDialog, PauseDialog } from "./components/FocusCard";
 import { FocusMode } from "./components/FocusMode";
 import { FreeTimePrompt } from "./components/FreeTimePrompt";
 import { ReviewDialog } from "./components/ReviewDialog";
-import { Sidebar } from "./components/Sidebar";
+import { TopNav } from "./components/TopNav";
 import { TaskForm } from "./components/TaskForm";
 import { Button, Card, ErrorText, Input } from "./components/ui";
 import { VIEWS, go, isoDay, openTaskPage, useRoute } from "./lib/router";
-import { AiBell } from "./components/AiBell";
 import { TaskPage } from "./views/TaskPage";
 import { TasksView } from "./views/TasksView";
+import { DashboardView } from "./views/DashboardView";
+import { TrackerView } from "./views/TrackerView";
 import { GoalPage } from "./views/GoalPage";
 import { applyTheme, cycleTheme } from "./lib/theme";
 import { CalendarView } from "./views/CalendarView";
@@ -80,7 +80,7 @@ export function App() {
   const focusTask = dash?.focus && "id" in dash.focus ? (dash.focus as TaskDetail) : null;
 
   const actions = useMemo<PaletteAction[]>(() => [
-    ...VIEWS.map((v) => ({ id: `go-${v}`, group: "Go to", label: { today: "Dashboard", chat: "Chat", tasks: "Tasks", calendar: "Calendar", plans: "Plans & backlog", goals: "Goals & finance", analytics: "Analytics", memory: "What Tempus knows", task: "Task", goal: "Goal" }[v], run: () => go(v) })),
+    ...VIEWS.map((v) => ({ id: `go-${v}`, group: "Go to", label: { today: "Dashboard", tracker: "Time tracker", chat: "Chat", tasks: "Tasks", calendar: "Calendar", plans: "Plans & backlog", goals: "Goals & finance", analytics: "Analytics", memory: "What Tempus knows", task: "Task", goal: "Goal" }[v], run: () => go(v) })),
     { id: "add", group: "Do", label: "Add a task", hint: "verified before it's saved", run: () => openTask(null) },
     { id: "chat", group: "Do", label: "Plan with chat", run: () => go("chat") },
     ...(dash?.next[0] && dash.next[0].status === "planned" && !current ? [{ id: "start", group: "Do", label: `Start: ${dash.next[0].title}`, run: () => api(`/blocks/${dash.next[0].id}/start`, { method: "POST" }).then(refresh) }] : []),
@@ -99,25 +99,21 @@ export function App() {
 
   return (
     <div className="flex min-h-screen">
-      <Sidebar view={view} onReview={() => setReview(true)} onPalette={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))} />
       <main className="min-w-0 flex-1">
-        <div className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-wash/90 px-5 py-2 backdrop-blur">
-          <div className="mr-auto flex items-center gap-2 text-xs text-muted">
-            <div className="h-1.5 w-32 overflow-hidden rounded bg-line"><div className="h-full rounded bg-accent" style={{ width: pct(dash.today.progress) }} /></div>
-            today {pct(dash.today.progress)} · {dash.goals.filter((g) => g.kind === "habit").map((g) => `${g.title} ${pct(g.odds.p_hit_target)}`).join(" · ")}
-          </div>
-          <Button onClick={() => openTask(null)}><Plus size={14} /> Task</Button>
-          <AiBell version={version} />
-          <Button variant="primary" onClick={() => go("chat")}><MessageSquare size={14} /> Chat</Button>
-        </div>
-        <div className="mx-auto max-w-7xl p-5">
+        <TopNav view={view} version={version} onReview={() => setReview(true)} onAdd={() => openTask(null)}
+          onPalette={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))} />
+        <div className="mx-auto max-w-[1400px] p-5">
           <ErrorText error={error} />
           {view === "chat" && <ChatDrawer open asPage onClose={() => go("today")} onChanged={refresh}
             onGhost={(g) => { setGhost(g); if (g) go("today"); }} interviewRequest={interviewReq} prefill={chatPrefill} />}
           {view === "tasks" && <TasksView version={version} onChanged={refresh} />}
           {view === "goal" && goalSlug && <GoalPage slug={goalSlug} onChanged={refresh} onBack={() => history.back()} />}
           {view === "task" && taskId !== null && <TaskPage taskId={taskId} onEdit={editTask} onChanged={refresh} onBack={() => history.back()} />}
-          {view === "today" && <TodayView day={day} dash={dash} tasks={tasks} anchorGoal={anchorGoal} ghost={ghost} version={version}
+          {view === "today" && day === isoDay(new Date()) && <DashboardView dash={dash} tasks={tasks} version={version} onChanged={refresh}
+            onReview={() => setReview(true)} onChat={(t) => { setChatPrefill(t); go("chat"); }}
+            onPalette={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))} />}
+          {view === "tracker" && <TrackerView tasks={tasks} version={version} />}
+          {view === "today" && day !== isoDay(new Date()) && <TodayView day={day} dash={dash} tasks={tasks} anchorGoal={anchorGoal} ghost={ghost} version={version}
             onChanged={refresh} onEdit={openTask} onFocus={() => setFocus(true)} clearGhost={() => setGhost(null)} onFill={() => setFillOpen(true)} onReview={() => setReview(true)}
             onChat={(t) => { setChatPrefill(t); go("chat"); }} />}
           {view === "calendar" && <CalendarView day={day} tasks={tasks} version={version} onChanged={refresh} onEdit={openTask} />}

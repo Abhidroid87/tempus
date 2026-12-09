@@ -38,6 +38,8 @@ def _block_out(s: Session, b: Block | None) -> dict | None:
         a = s.get(Anchor, b.anchor_id)
         g = s.get(Goal, a.goal_id) if a.goal_id else None
         title, kind, area = a.title, "goal" if a.kind == "goal" else "routine", g.area if g else "other"
+        return {**BlockOut.model_validate(b).model_dump(mode="json"), "title": title, "kind": kind, "area": area,
+                "goal_slug": g.slug if g else None}
     return {**BlockOut.model_validate(b).model_dump(mode="json"), "title": title, "kind": kind, "area": area}
 
 
@@ -429,7 +431,7 @@ def nudge_use(nudge_id: int, body: UseIn, s: Session = Depends(get_session)):
     from tempus.services.taskchat import log
 
     n = s.get(Nudge, nudge_id)
-    if n is None or n.kind != "freetime" or body.index >= len(n.suggestions or []):
+    if n is None or n.kind not in ("freetime", "coach", "checkin") or body.index >= len(n.suggestions or []):
         raise HTTPException(404, "suggestion not found")
     pick = n.suggestions[body.index]
     out = accept(s, max(n.gap_start, now_local()), pick)

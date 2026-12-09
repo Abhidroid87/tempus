@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- Reminders and alarms you set on tasks fire on the minute (Android 13+ grants this to reminder apps). -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- "It's time": the block-start alarm shows full screen over other apps and the lock screen. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
     <!-- Today's per-app usage (granted by the user in Settings > Usage access). -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
@@ -38,6 +41,9 @@
         <!-- Live notification buttons (Done / Pause / +10 min) and block-boundary alarms. -->
         <receiver android:name=".live.LiveReceiver" android:exported="false" />
         <receiver android:name=".live.ReminderReceiver" android:exported="false" />
+        <activity android:name=".live.TaskAlarmActivity" android:exported="false" android:excludeFromRecents="true"
+            android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleInstance"
+            android:taskAffinity="app.tempus.alarm" android:theme="@style/Theme.Tempus" />
 
         <!-- Home-screen widgets (Jetpack Glance). -->
         <receiver android:name=".widgets.NowWidgetReceiver" android:exported="true" android:label="@string/widget_now">

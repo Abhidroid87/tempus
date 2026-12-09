@@ -162,6 +162,7 @@ class BlockOut(Orm):
     title: str = ""
     kind: str = ""  # task | goal | routine
     area: str = "other"  # life area of the task or the goal (colour in the UI)
+    goal_slug: str | None = None  # for goal sessions: opens the goal page
 
 
 class PauseIn(BaseModel):

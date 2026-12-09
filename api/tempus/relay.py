@@ -166,12 +166,22 @@ def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
         deadline = _at(p, "deadline", now) if p.get("deadline") else None
         tier = 1 if deadline and p.get("hard_deadline") else int(p.get("tier", 2 if not deadline else 2))
         est = max(5, int(p.get("estimate_min", 30)))
-        t = Task(title=str(p["title"])[:200], tier=tier, importance=int(p.get("importance", 3)), estimate_min=est,
+        start = _at(p, "start_at", now) if p.get("start_at") else None  # a time you set on the phone's Add task
+        fixed = bool(p.get("fixed")) and start is not None
+        t = Task(title=str(p["title"])[:200], tier=tier, importance=max(1, min(5, int(p.get("importance", 3)))), estimate_min=est,
                  remaining_min=est, deadline=deadline, notes=p.get("notes", ""), min_block_min=min(25, est),
-                 time_windows=tw.parse(p["time_windows"]) if p.get("time_windows") else None)
+                 max_block_min=max(est, 25) if start else 90, not_before=start, fixed=fixed,
+                 area=p.get("area") or "other", remind_min=p.get("remind_min") if p.get("remind_min") is not None else (10 if fixed else None),
+                 alarm=bool(p.get("alarm")), why=str(p.get("why") or "")[:300],
+                 time_windows=None if start else (tw.parse(p["time_windows"]) if p.get("time_windows") else None))
         s.add(t)
         s.flush()
         return {"task_id": t.id}
+    if op == "checkin" and p.get("kind") == "accept_day":  # "I'm in" on the morning plan
+        from tempus.services.taskchat import log
+
+        log(s, "planned", "You accepted today's plan" + (f": {p['summary']}" if p.get("summary") else ""))
+        return {"accepted": True}
     if op == "plan.submit":
         st = Strategy(title=p.get("title") or "Plan from phone", raw_input=str(p["text"]), source="mobile",
                       thread_id=f"mobile-{op_id}")
@@ -413,11 +423,14 @@ def push(s: Session, rest: Rest, now: datetime, pc_state: str) -> dict:
         if table not in HISTORY:  # history tables only grow; everything else mirrors current state
             rest.delete_except(table, KEYS[table], [r[KEYS[table]] for r in data])
     from tempus.services import daystyle, detectors, experiments
+    from tempus.services import insights as ins
 
     rest.upsert("tempus_sync_state", [{"key": "pc", "value": {
         "state": pc_state, "last_push": now.isoformat(), "tz": settings().tz}, "updated_at": now.isoformat()},
         {"key": "day", "value": {**daystyle.day_plan(s), "experiment": experiments.today(s)}, "updated_at": now.isoformat()},
-        {"key": "nudge", "value": detectors.as_dict(detectors.current(s)), "updated_at": now.isoformat()}], "key")
+        {"key": "nudge", "value": detectors.as_dict(detectors.current(s)), "updated_at": now.isoformat()},
+        # the phone's Stats screen: today's numbers, the last 7 days, and Tempus's read of how it's going
+        {"key": "stats", "value": {**ins.build(s), "days": ins.days(s, 7)}, "updated_at": now.isoformat()}], "key")
     return {t: len(d) for t, d in rows.items()}
 
 
@@ -453,6 +466,10 @@ def sync(s: Session, *, pc_state: str = "online", rest: Rest | None = None) -> d
     if applied:
         plan = replan(s, trigger="relay", reason=f"{len(applied)} phone op(s)").summary()
         graph.project(s, now, scope="live")
+        s.commit()
+    from tempus.services import autosteps
+
+    if autosteps.fill_missing(s, limit=2):  # tasks added on the phone get their steps too
         s.commit()
     counts = push(s, rest, now, pc_state)
     return {"enabled": True, "applied": applied, "rejected": rejected, "deferred": deferred,

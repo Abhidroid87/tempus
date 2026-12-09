@@ -208,3 +208,14 @@ def test_strategy_lock_includes_a_day_fill_proposal(client, tmp_path, fake_llm):
     assert r["strategy"]["status"] == "locked"
     fill = r["result"]["day_fill"]
     assert fill["free_min"] > 0 and any("Hanon 5" in i["title"] for i in fill["items"])
+
+
+def test_insights_summarise_the_day_and_week(client, tmp_path):
+    seed(tmp_path)
+    t = client.post("/v1/tasks", json={"title": "Write report", "estimate_min": 50}).json()["task"]
+    b = next(x for x in blocks(client) if x["task_id"] == t["id"])
+    # ticked off as planned (starting it would log 0 minutes: the test clock doesn't move)
+    client.post(f"/v1/blocks/{b['id']}/complete", json={"difficulty": "balanced", "task_finished": True})
+    r = client.get("/v1/insights").json()
+    assert r["stats"]["blocks_done"] == 1 and r["stats"]["streak_days"] >= 1
+    assert any(p["kind"] == "plan" for p in r["points"]) and r["headline"]

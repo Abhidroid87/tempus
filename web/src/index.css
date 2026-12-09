@@ -9,47 +9,56 @@
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Ubuntu, sans-serif;
   --font-display: "Varela Round", var(--font-sans);
   --radius-aw: 5px;
-  --color-ink: rgb(60 66 87);
-  --color-muted: rgb(110 118 140);
-  --color-line: rgb(224 224 224);
+  /* Lavender system (owner's references: soft violet accent, cool lavender page, white rounded cards). */
+  --color-ink: #1f1d2b;
+  --color-muted: #7a7891;
+  --color-line: #e7e5f2;
   --color-paper: #ffffff;
-  --color-wash: rgb(247 250 252);
-  --color-hover: rgb(240 244 248);
-  --color-accent: rgb(10 120 255);
-  --color-tier1: #e5534b;
-  --color-tier2: rgb(10 120 255);
-  --color-tier3: #8b949e;
-  --color-goal: #d4a017;
+  --color-wash: #f4f3fa;
+  --color-hover: #efedf9;
+  --color-accent: #7c5cfc;
+  --color-accent-soft: #ece7ff;
+  --color-tier1: #f0506e;
+  --color-tier2: #7c5cfc;
+  --color-tier3: #a3a1b8;
+  --color-goal: #b06cf4;
   --color-routine: #d9dde3;
   --color-active: #7f6;
   --color-afk: #eee;
   /* Life areas: one hue each, tuned to read on white and on the dark paper (see [data-theme=dark]). */
-  --color-a-work: #2f6fe4;
-  --color-a-learning: #7c4fe0;
-  --color-a-health: #1f8f5a;
-  --color-a-home: #c46d14;
-  --color-a-money: #0f8a8a;
-  --color-a-people: #d14a6b;
+  /* Hue-separated from the violet (violet = the AI and primary actions only) */
+  --color-a-work: #3e63dd;
+  --color-a-learning: #d99400;
+  --color-a-health: #2f9e6e;
+  --color-a-home: #ef6f52;
+  --color-a-money: #12a3a3;
+  --color-a-people: #d9488f;
   --color-a-other: #6b7690;
 }
 [data-theme=dark] {
-  --color-ink: rgb(220 224 232);
-  --color-muted: rgb(150 156 172);
-  --color-line: rgb(52 56 66);
-  --color-paper: rgb(30 32 38);
-  --color-wash: rgb(22 24 29);
+  --color-ink: #ecebf5;
+  --color-muted: #a19fb8;
+  --color-line: #2f2c40;
+  --color-paper: #1c1a27;
+  --color-wash: #13121b;
+  --color-accent: #9c84ff;
+  --color-accent-soft: #2a2442;
   --color-hover: rgb(40 43 51);
   --color-routine: rgb(62 66 76);
   --color-afk: rgb(55 58 66);
-  --color-a-work: #6b9cff;
-  --color-a-learning: #a283f5;
-  --color-a-health: #4cc38a;
-  --color-a-home: #e59a4a;
-  --color-a-money: #3cc0c0;
-  --color-a-people: #f07a96;
+  --color-a-work: #7f9bff;
+  --color-a-learning: #f2bd4a;
+  --color-a-health: #5cc595;
+  --color-a-home: #f69a83;
+  --color-a-money: #4cc8c8;
+  --color-a-people: #ef7fb3;
   --color-a-other: #9aa5bd;
 }
 html, body { background: var(--color-wash); color: var(--color-ink); -webkit-font-smoothing: antialiased; }
+body { background-image: radial-gradient(1200px 600px at 100% -10%, color-mix(in srgb, var(--color-accent) 10%, transparent), transparent 60%),
+  radial-gradient(900px 500px at -10% 110%, color-mix(in srgb, var(--color-a-people) 7%, transparent), transparent 60%); background-attachment: fixed; }
+/* Big soft cards with a faint violet shadow, like the reference dashboards */
+.tile { border-radius: 24px; background: var(--color-paper); box-shadow: 0 1px 2px rgba(31,29,43,.04), 0 12px 32px -18px rgba(76,52,170,.22); }
 h1, h2, h3, h4, .font-display { font-family: var(--font-display); }
 :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 

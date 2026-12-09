@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -34,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.tempus.blocker.FocusPolicy
 import app.tempus.data.*
@@ -45,7 +47,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val HM = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
-private fun hm(iso: String) = HM.format(Instant.ofEpochMilli(ms(iso)))
+internal fun hm(iso: String) = HM.format(Instant.ofEpochMilli(ms(iso)))
 private fun label(s: String) = s.replace('_', ' ').replaceFirstChar { it.uppercase() }
 
 class MainActivity : ComponentActivity() {
@@ -70,6 +72,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_TASK = "task_id"
         const val EXTRA_PAUSE = "pause"        // from the notification: ask the pause reason here
         const val EXTRA_QUICK_ADD = "quick_add" // from the widget: one-field capture
+        const val EXTRA_CHAT = "chat"           // from a notification: open Chat with this text ready
     }
 }
 
@@ -82,6 +85,7 @@ object UiRequests {
     fun take(intent: Intent) {
         if (intent.getBooleanExtra(MainActivity.EXTRA_PAUSE, false)) pause.value = true
         if (intent.getBooleanExtra(MainActivity.EXTRA_QUICK_ADD, false)) quickAdd.value = true
+        intent.getStringExtra(MainActivity.EXTRA_CHAT)?.let { chat.value = it }
     }
 }
 
@@ -134,20 +138,23 @@ private fun Login(repo: Repository, onDone: () -> Unit) {
 }
 
 // ------------------------------------------------------------------------------------ shell
-private enum class Tab(val title: String) { Today("Today"), Chat("Chat"), Plans("Tasks"), Settings("Settings") }
+private enum class Tab(val title: String) { Home("Home"), Schedule("Schedule"), Chat("Chat"), Stats("Stats") }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Full-screen pages that open over the tabs. */
+private enum class Page { None, Add, Settings, AllTasks, Activity }
+
 @Composable
 private fun Main(repo: Repository, openTask: MutableState<Long?>, onSignedOut: () -> Unit) {
     val snap by repo.snapshot.collectAsStateWithLifecycle(Snapshot())
-    var tab by rememberSaveable { mutableStateOf(Tab.Today) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var tab by rememberSaveable { mutableStateOf(Tab.Home) }
+    var page by remember { mutableStateOf(Page.None) }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(15_000) } }
-    LaunchedEffect(UiRequests.chat.value) { if (UiRequests.chat.value != null) tab = Tab.Chat }
-    LaunchedEffect(snap) { repo.refreshSurfaces() } // blocker, live notification and widgets follow every change
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    LaunchedEffect(UiRequests.chat.value) { if (UiRequests.chat.value != null) { tab = Tab.Chat; page = Page.None } }
+    LaunchedEffect(UiRequests.quickAdd.value) { if (UiRequests.quickAdd.value) { page = Page.Add; UiRequests.quickAdd.value = false } }
+    LaunchedEffect(snap) { repo.refreshSurfaces() } // blocker, notifications and widgets follow every change
     // Every action is queued locally first, so it works offline; the snackbar says where it stands.
     val act: (String, suspend () -> Unit) -> Unit = { msg, block ->
         scope.launch {
@@ -155,69 +162,71 @@ private fun Main(repo: Repository, openTask: MutableState<Long?>, onSignedOut: (
             snackbar.showSnackbar(if (snap.pc.state == "online") msg else "$msg · reaches your PC when it's online")
         }
     }
-    if (UiRequests.quickAdd.value) QuickAdd(onDismiss = { UiRequests.quickAdd.value = false }) { text ->
-        UiRequests.quickAdd.value = false
-        tab = Tab.Chat
-        act("Sent to Tempus; it will ask what it needs") { repo.chat(text) }
-    }
-        UiRequests.goal.value?.let { slug ->
+    UiRequests.goal.value?.let { slug ->
         androidx.activity.compose.BackHandler { UiRequests.goal.value = null }
-        GoalScreen(repo, snap, slug, snackbar, act, onBack = { UiRequests.goal.value = null }) { openTask.value = it; UiRequests.goal.value = null }
+        Box(Modifier.fillMaxSize().lavender(dark)) {
+            GoalScreen(repo, snap, slug, snackbar, act, onBack = { UiRequests.goal.value = null }) { openTask.value = it; UiRequests.goal.value = null }
+        }
         return
     }
-    val taskId = openTask.value
-    if (taskId != null) {
+    openTask.value?.let { taskId ->
         androidx.activity.compose.BackHandler { openTask.value = null }
-        TaskScreen(repo, snap, taskId, snackbar, act) { openTask.value = null }
+        Box(Modifier.fillMaxSize().lavender(dark)) { TaskScreen(repo, snap, taskId, snackbar, act) { openTask.value = null } }
         return
     }
     val open: (Long?) -> Unit = { id -> if (id != null) openTask.value = id }
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(tab.title, fontWeight = FontWeight.SemiBold) },
-                actions = {
-                    StatusPill(snap)
-                    IconButton(onClick = { SyncWorker.now(ctx); scope.launch { snackbar.showSnackbar("Syncing…") } }) {
-                        Icon(Icons.Filled.Refresh, "Sync now")
+    val openGoal: (String) -> Unit = { UiRequests.goal.value = it }
+    if (page != Page.None) {
+        androidx.activity.compose.BackHandler { page = Page.None }
+        Box(Modifier.fillMaxSize().lavender(dark)) {
+            when (page) {
+                Page.Add -> AddTaskScreen(onClose = { page = Page.None }, onAskAi = { t -> page = Page.None; UiRequests.chat.value = t }) {
+                    title, notes, minutes, startAt, fixed, importance, area, remind, alarm, due ->
+                    page = Page.None
+                    act(if (fixed) "Pinned; your PC fits the rest around it" else "Added; Tempus will place it") {
+                        repo.createTask(title, notes, minutes, startAt, fixed, importance, area, remind, alarm, due)
                     }
-                },
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = {
-            NavigationBar {
-                Tab.entries.forEach { t ->
-                    NavigationBarItem(
-                        selected = tab == t, onClick = { tab = t }, label = { Text(t.title) },
-                        icon = {
-                            val icon = when (t) {
-                                Tab.Today -> Icons.Filled.Home; Tab.Chat -> Icons.Filled.Face
-                                Tab.Plans -> Icons.Filled.DateRange; Tab.Settings -> Icons.Filled.Settings
-                            }
-                            val badge = if (t == Tab.Plans) snap.strategies.size + snap.freeTime.size else 0
-                            BadgedBox(badge = { if (badge > 0) Badge { Text("$badge") } }) { Icon(icon, null) }
-                        },
-                    )
                 }
+                Page.Settings -> PageFrame("Settings", { page = Page.None }) { SettingsScreen(repo, snap) { repo.settings.signOut(); onSignedOut() } }
+                Page.AllTasks -> PageFrame("Tasks & plans", { page = Page.None }) { Plans(repo, snap, act, open) }
+                Page.Activity -> PageFrame("What Tempus did", { page = Page.None }) { ActivityFeed(snap, open) }
+                Page.None -> Unit
             }
-        },
-    ) { pad ->
-        AnimatedContent(tab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab", modifier = Modifier.padding(pad)) { t: Tab ->
-            if (t == Tab.Chat) { ChatTab(repo, snap, act); return@AnimatedContent }
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                when (t) {
-                    Tab.Today -> Today(repo, snap, now, act, open)
-                    Tab.Plans -> Plans(repo, snap, act, open)
-                    Tab.Settings -> SettingsScreen(repo, snap) { repo.settings.signOut(); onSignedOut() }
-                    Tab.Chat -> Unit // rendered above with its own composer
-                }
-                Spacer(Modifier.height(24.dp))
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+        }
+        return
+    }
+    Box(Modifier.fillMaxSize().lavender(dark)) {
+        AnimatedContent(tab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab") { t: Tab ->
+            when (t) {
+                Tab.Home -> HomeScreen(repo, snap, act, open, onSettings = { page = Page.Settings }, onAdd = { page = Page.Add },
+                    onAllTasks = { page = Page.AllTasks }, onActivity = { page = Page.Activity })
+                Tab.Schedule -> ScheduleScreen(snap, onAdd = { page = Page.Add }, open = open, openGoal = openGoal)
+                Tab.Chat -> Box(Modifier.statusBarsPadding().padding(bottom = 96.dp)) { ChatTab(repo, snap, act) }
+                Tab.Stats -> StatsScreen(snap)
             }
         }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))
+        PillNav(
+            items = listOf(NavItem("Home", "Home", Icons.Filled.Home), NavItem("Schedule", "Schedule", Icons.Filled.DateRange),
+                NavItem("Chat", "Assistant", Icons.Filled.Face), NavItem("Stats", "Stats", Icons.Filled.Star)),
+            selected = tab.name, onSelect = { tab = Tab.valueOf(it) }, onAdd = { page = Page.Add },
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth(),
+        )
+    }
+}
+
+/** A titled full-screen page with a back button (Settings, All tasks, Activity). */
+@Composable
+private fun PageFrame(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            CircleIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack)
+            Text(title, Modifier.padding(start = 14.dp), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        }
+        content()
+        Spacer(Modifier.height(40.dp))
     }
 }
 
@@ -236,7 +245,7 @@ private fun StatusPill(snap: Snapshot) {
 }
 
 @Composable
-private fun SectionTitle(text: String, trailing: String? = null) {
+internal fun SectionTitle(text: String, trailing: String? = null) {
     Row(verticalAlignment = Alignment.Bottom) {
         Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
         trailing?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -244,45 +253,12 @@ private fun SectionTitle(text: String, trailing: String? = null) {
 }
 
 @Composable
-private fun EmptyHint(text: String) =
+internal fun EmptyHint(text: String) =
     Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-
-// ------------------------------------------------------------------------------------ Today
-@Composable
-private fun Today(repo: Repository, snap: Snapshot, now: Long, act: (String, suspend () -> Unit) -> Unit, open: (Long?) -> Unit) {
-    NotificationOptIn()
-    snap.day?.let { YourDayCard(it, act, repeat = { items -> repo.repeatDay(items) }) { r, h, t, n -> repo.reviewDay(r, h, t, n) } }
-    snap.nudge?.let { n ->
-        NudgeCard(n, onOpenTask = { open(it) }, onUse = { sg -> act("Added to your free time") { repo.useFreeTime(n, sg) } },
-            onChat = {
-                val until = n.gap_end?.let { " until " + java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(java.time.ZoneId.systemDefault()).format(java.time.Instant.ofEpochMilli(ms(it))) } ?: ""
-                act("Let's plan it in Chat") { repo.answerNudge(n.id, "accepted") }
-                UiRequests.chat.value = "I'm free$until. Help me plan how to use this time well."
-            }) { a ->
-            act("Thanks, noted") { repo.answerNudge(n.id, a) }
-        }
-    }
-    val cur = snap.current(now)
-    if (cur == null) {
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
-                Text("Nothing scheduled right now", style = MaterialTheme.typography.titleMedium)
-                val next = snap.upcoming(now).firstOrNull()
-                EmptyHint(next?.let { "Next: ${it.title} at ${hm(it.start_at)}" } ?: "Your day is clear.")
-            }
-        }
-    } else CurrentBlock(repo, snap, cur, now, act, open)
-    RewardCard(repo, snap, now, act)
-    val upcoming = snap.upcoming(now).take(8)
-    SectionTitle("Coming up", if (upcoming.isEmpty()) null else "${upcoming.size} blocks")
-    if (upcoming.isEmpty()) EmptyHint("No more blocks today.")
-    upcoming.forEach { b -> TimelineRow(b, snap) { if (b.kind == "goal" && b.goal_slug != null) UiRequests.goal.value = b.goal_slug else open(b.task_id) } }
-    ActivityFeed(snap, open)
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CurrentBlock(repo: Repository, snap: Snapshot, b: RBlock, now: Long, act: (String, suspend () -> Unit) -> Unit, open: (Long?) -> Unit) {
+internal fun CurrentBlock(repo: Repository, snap: Snapshot, b: RBlock, now: Long, act: (String, suspend () -> Unit) -> Unit, open: (Long?) -> Unit) {
     val task = b.task_id?.let { snap.tasks[it] }
     val total = (ms(b.end_at) - ms(b.start_at)).coerceAtLeast(1)
     val left = (ms(b.end_at) - now).coerceAtLeast(0)
@@ -382,7 +358,7 @@ private fun LessonRow(lesson: RTask, onNote: (String) -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun ChoiceSheet(title: String, hint: String, options: List<String>, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+internal fun ChoiceSheet(title: String, hint: String, options: List<String>, onDismiss: () -> Unit, onPick: (String) -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge)
@@ -395,7 +371,7 @@ private fun ChoiceSheet(title: String, hint: String, options: List<String>, onDi
 }
 
 @Composable
-private fun RewardCard(repo: Repository, snap: Snapshot, now: Long, act: (String, suspend () -> Unit) -> Unit) {
+internal fun RewardCard(repo: Repository, snap: Snapshot, now: Long, act: (String, suspend () -> Unit) -> Unit) {
     val policy = remember { FocusPolicy(repo.settings) }
     val unlockedFor = ((repo.settings.unlockUntil - now) / 60000).coerceAtLeast(0)
     val focus = policy.focusNow()
@@ -427,7 +403,7 @@ private fun RewardCard(repo: Repository, snap: Snapshot, now: Long, act: (String
 }
 
 @Composable
-private fun TimelineRow(b: RBlock, snap: Snapshot, onOpen: () -> Unit) {
+internal fun TimelineRow(b: RBlock, snap: Snapshot, onOpen: () -> Unit) {
     val color = areaColor(b.area)
     val lessons = snap.practiceFor(b)
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(RoundedCornerShape(8.dp)).clickable(enabled = b.task_id != null || b.goal_slug != null, onClick = onOpen),
@@ -450,7 +426,7 @@ private fun TimelineRow(b: RBlock, snap: Snapshot, onOpen: () -> Unit) {
 // ------------------------------------------------------------------------------------ Plans
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Plans(repo: Repository, snap: Snapshot, act: (String, suspend () -> Unit) -> Unit, open: (Long?) -> Unit) {
+internal fun Plans(repo: Repository, snap: Snapshot, act: (String, suspend () -> Unit) -> Unit, open: (Long?) -> Unit) {
     val tasks = snap.openTasks()
     val goals = snap.goals.filter { it.kind == "habit" }
     if (goals.isNotEmpty()) {
@@ -537,7 +513,7 @@ private fun Plans(repo: Repository, snap: Snapshot, act: (String, suspend () -> 
 }
 
 @Composable
-private fun StrategyCard(repo: Repository, st: RStrategy, act: (String, suspend () -> Unit) -> Unit) {
+internal fun StrategyCard(repo: Repository, st: RStrategy, act: (String, suspend () -> Unit) -> Unit) {
     ElevatedCard(Modifier.fillMaxWidth().animateContentSize()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(st.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -598,7 +574,8 @@ private fun StrategyCard(repo: Repository, st: RStrategy, act: (String, suspend 
 
 // ------------------------------------------------------------------------------------ Settings
 @Composable
-private fun SettingsScreen(repo: Repository, snap: Snapshot, onSignOut: () -> Unit) {
+internal fun SettingsScreen(repo: Repository, snap: Snapshot, onSignOut: () -> Unit) {
+    NotificationSettings(repo)
     val ctx = LocalContext.current
     val s = repo.settings
     var lock by remember { mutableStateOf(s.lockUnlessEarned) }
@@ -672,7 +649,7 @@ private fun SettingRow(title: String, subtitle: String, action: String, onClick:
 
 
 @Composable
-private fun QuickAdd(onDismiss: () -> Unit, onSend: (String) -> Unit) {
+internal fun QuickAdd(onDismiss: () -> Unit, onSend: (String) -> Unit) {
     var text by remember { mutableStateOf("") }
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Quick add") },
         text = {
@@ -688,7 +665,7 @@ private fun QuickAdd(onDismiss: () -> Unit, onSend: (String) -> Unit) {
 
 /** Ask for the notification permission with a reason, once, instead of a cold system prompt. */
 @Composable
-private fun NotificationOptIn() {
+internal fun NotificationOptIn() {
     val ctx = LocalContext.current
     if (android.os.Build.VERSION.SDK_INT < 33) return
     val prefs = remember { ctx.getSharedPreferences("tempus", android.content.Context.MODE_PRIVATE) }
@@ -712,7 +689,7 @@ private fun NotificationOptIn() {
 
 
 @Composable
-private fun TaskTile(t: RTask, snap: Snapshot, modifier: Modifier, onClick: () -> Unit) {
+internal fun TaskTile(t: RTask, snap: Snapshot, modifier: Modifier, onClick: () -> Unit) {
     val c = areaColor(t.area)
     val steps = t.checklist
     val pct = if (steps.isNotEmpty()) steps.count { it.done }.toFloat() / steps.size
@@ -731,5 +708,85 @@ private fun TaskTile(t: RTask, snap: Snapshot, modifier: Modifier, onClick: () -
             Text(next?.let { "▶ ${hm(it.start_at)}" } ?: "No slot yet", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+
+/** Settings → Notifications: what Tempus tells you, when, and with which sound (per channel, in system settings). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NotificationSettings(repo: Repository) {
+    val ctx = LocalContext.current
+    val s = repo.settings
+    var lead by remember { mutableStateOf(s.leadMin) }
+    var startAlarm by remember { mutableStateOf(s.startAlarm) }
+    var ending by remember { mutableStateOf(s.notifyEnding) }
+    var end by remember { mutableStateOf(s.notifyEnd) }
+    var upNext by remember { mutableStateOf(s.upNext) }
+    var rituals by remember { mutableStateOf(s.rituals) }
+    var morning by remember { mutableStateOf(s.morningAt) }
+    var evening by remember { mutableStateOf(s.eveningAt) }
+    var quietFrom by remember { mutableStateOf(s.quietFrom) }
+    var quietTo by remember { mutableStateOf(s.quietTo) }
+    val scope = rememberCoroutineScope()
+    val apply = { scope.launch { repo.refreshSurfaces() } }
+    fun pickTime(cur: String, set: (String) -> Unit) {
+        val (h, m) = cur.split(":").map { it.toInt() }
+        android.app.TimePickerDialog(ctx, { _, hh, mm -> set("%02d:%02d".format(hh, mm)); apply() }, h, m,
+            android.text.format.DateFormat.is24HourFormat(ctx)).show()
+    }
+    SectionTitle("Notifications")
+    SoftCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Remind me before each block", fontWeight = FontWeight.Medium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf<Int?>(null, 2, 5, 10, 15).forEach { m -> FilterChip(lead == m, { lead = m; s.leadMin = m; apply() }, label = { Text(m?.let { "$it min" } ?: "Off") }) }
+            }
+            Text("Ring when a block starts (full screen, until you answer)", fontWeight = FontWeight.Medium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("all" to "Every block", "fixed" to "Meetings only", "off" to "Off").forEach { (k, l) -> FilterChip(startAlarm == k, { startAlarm = k; s.startAlarm = k; apply() }, label = { Text(l) }) }
+            }
+            if (startAlarm != "off" && !app.tempus.live.Reminders.canFullScreen(ctx)) {
+                OutlinedButton(onClick = {
+                    ctx.startActivity(Intent("android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT", android.net.Uri.parse("package:" + ctx.packageName)))
+                }) { Text("Allow full-screen alarms for Tempus") }
+            }
+            ToggleRow("5 minutes left", "A heads-up to wrap up", ending) { ending = it; s.notifyEnding = it; apply() }
+            ToggleRow("Time's up", "With Done and +10 min", end) { end = it; s.notifyEnd = it; apply() }
+            Text("Up next in the notification bar", fontWeight = FontWeight.Medium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("hour" to "Within an hour", "always" to "Always", "off" to "Off").forEach { (k, l) -> FilterChip(upNext == k, { upNext = k; s.upNext = k; apply() }, label = { Text(l) }) }
+            }
+            ToggleRow("Morning plan & evening review", "\"Here's your day, are you in?\" and \"Wrap up today?\"", rituals) { rituals = it; s.rituals = it; apply() }
+            if (rituals) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AssistChip({ pickTime(morning) { morning = it; s.morningAt = it } }, label = { Text("Morning $morning") })
+                AssistChip({ pickTime(evening) { evening = it; s.eveningAt = it } }, label = { Text("Evening $evening") })
+            }
+            Text("Quiet hours (no suggestions or up next)", fontWeight = FontWeight.Medium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AssistChip({ pickTime(quietFrom) { quietFrom = it; s.quietFrom = it } }, label = { Text("From $quietFrom") })
+                AssistChip({ pickTime(quietTo) { quietTo = it; s.quietTo = it } }, label = { Text("To $quietTo") })
+            }
+        }
+    }
+    SectionTitle("Sounds")
+    SoftCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(vertical = 6.dp)) {
+            app.tempus.live.Reminders.CHANNELS.forEach { (id, name, desc) ->
+                Row(Modifier.fillMaxWidth().clickable { app.tempus.live.Reminders.channels(ctx); app.tempus.live.Reminders.soundSettings(ctx, id) }
+                    .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text(name, fontWeight = FontWeight.Medium); EmptyHint(desc) }
+                    Text("Sound…", color = Brand.Violet, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToggleRow(title: String, subtitle: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.Medium); EmptyHint(subtitle) }
+        Switch(on, onChange)
     }
 }

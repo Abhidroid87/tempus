@@ -1,8 +1,9 @@
 """A conversation inside one task, from the PC task page or the phone. The model answers you in
 context (the task, its subtasks, what it already learned, your profile, your track record) and asks
-for ONE missing piece of context at a time. It never edits silently: clear requests (postpone, drop,
-done, more urgent, new subtasks, a fact to remember) come back as a change set with a before/after
-preview, applied only when you press Apply. Applied changes are logged to `ai_activity`.
+for ONE missing piece of context at a time. Schedule changes (postpone, drop, done, more urgent) come
+back as a change set with a before/after preview, applied only when you press Apply. New steps and facts
+it learns are added straight away and announced in its reply, so you can remove them or comment.
+Every change is logged to `ai_activity`.
 """
 from __future__ import annotations
 
@@ -52,7 +53,8 @@ Fields:
   Never invent intent; when unsure use "note".
 - learned: facts they told you about the task, as short key/value pairs (e.g. done_when, needs,
   blocker, level, deadline_reason). Empty if nothing new.
-- add_subtasks: concrete next steps ONLY if they asked to break it down or agreed to your suggestion.
+- add_subtasks: concrete next steps whenever the conversation makes them clear (they asked, agreed, or
+  described the work), never ones already in the list. They are added right away and you say so.
 - options: when they're stuck, tired or doubt they can finish: FIRST ask what the trouble is (time,
   energy, unclear next step, too big, blocked) with options=[]. Once you know, offer 2-3 concrete
   options using "Today" below (time left, energy, what's done), each with a plain label and the
@@ -136,9 +138,9 @@ def log(s: Session, kind: str, summary: str, task_id: int | None = None) -> None
 
 
 def reply(s: Session, t: Task, body: str, source: str = "pc") -> dict:
-    """Store your message and the model's answer. Anything that would change the task (move it, drop
-    it, finish it, raise it, add steps, remember a fact) comes back as a proposed change set with a
-    before/after preview; nothing changes until you press Apply (`apply_changes`). Raises
+    """Store your message and the model's answer. New steps and learned facts are added at once and
+    announced in the reply; moving, dropping, finishing or raising the task comes back as a proposed
+    change set with a before/after preview, applied only on Apply (`apply_changes`). Raises
     LlmUnavailable before anything is stored, so the phone's op can simply be retried later."""
     now = now_local()
     out = llm.complete_json("task_chat", SYSTEM, _prompt(s, t, body), SCHEMA, temperature=0.3)
@@ -172,17 +174,26 @@ def reply(s: Session, t: Task, body: str, source: str = "pc") -> dict:
             k, v = str(x["key"]).strip()[:40], str(x["value"]).strip()[:300]
             if (t.context or {}).get(k) != v:
                 rows.append({"field": "context", "key": k, "to": v, "label": f"Remember: {k.replace('_', ' ')} = {v}"})
+    # Steps and facts it learns are added right away (the owner asked Tempus to keep tasks up to date on
+    # its own; it says what it added and you can remove it or comment). Schedule changes stay proposals.
+    auto = [r for r in rows if r["field"] in ("checklist_add", "context")]
+    rows = [r for r in rows if r not in auto]
+    added = _apply_rows(s, t, auto) if auto else []
+    for label in added:
+        log(s, "learned" if label.startswith("Remember") else "changed", f"“{t.title}”: {label}", t.id)
     for i, r in enumerate(rows):
         r["id"] = f"r{i + 1}"
     change_set = {"status": "proposed", "rows": rows, **_preview(s, t, rows)} if rows else None
     options = [{**o, "key": f"o{i + 1}"} for i, o in enumerate(out.get("options") or [])
                if o.get("label") and o.get("kind")][:3] or None
-    answer = TaskComment(task_id=t.id, body=(out.get("reply") or "Noted.").strip(), source="ai", intent=intent,
-                         options=options, change_set=change_set)
+    body = (out.get("reply") or "Noted.").strip()
+    if added:
+        body += "\n\nI updated the task: " + "; ".join(added) + ". Remove anything that's off, or tell me."
+    answer = TaskComment(task_id=t.id, body=body, source="ai", intent=intent, options=options, change_set=change_set)
     s.add(answer)
     s.flush()
     return {"intent": intent, "reply": answer.body, "change_set": change_set, "options": options or [],
-            "comment_id": answer.id}
+            "comment_id": answer.id, "auto_applied": added}
 
 
 def _apply_rows(s: Session, t: Task, rows: list[dict]) -> list[str]:

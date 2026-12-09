@@ -37,6 +37,31 @@ class Settings(ctx: Context) {
         return kept
     }
 
+    // ---- notifications (Settings → Notifications)
+    /** Minutes before every task block to remind you (a task's own reminder wins); null = off. */
+    var leadMin: Int? get() = p.getInt("lead_min", 5).takeIf { it > 0 }; set(v) = p.edit().putInt("lead_min", v ?: 0).apply()
+    /** Full-screen alarm when a block starts: "all" blocks, only "fixed" ones (meetings), or "off". */
+    var startAlarm: String get() = p.getString("start_alarm", "all") ?: "all"; set(v) = p.edit().putString("start_alarm", v).apply()
+    var notifyEnding: Boolean get() = p.getBoolean("n_ending", true); set(v) = p.edit().putBoolean("n_ending", v).apply()
+    var notifyEnd: Boolean get() = p.getBoolean("n_end", true); set(v) = p.edit().putBoolean("n_end", v).apply()
+    /** "Up next" in the notification bar: "hour" = within an hour of the next block, "always", or "off". */
+    var upNext: String get() = p.getString("up_next", "hour") ?: "hour"; set(v) = p.edit().putString("up_next", v).apply()
+    var morningAt: String get() = p.getString("morning_at", "08:00") ?: "08:00"; set(v) = p.edit().putString("morning_at", v).apply()
+    var eveningAt: String get() = p.getString("evening_at", "20:30") ?: "20:30"; set(v) = p.edit().putString("evening_at", v).apply()
+    var rituals: Boolean get() = p.getBoolean("n_rituals", true); set(v) = p.edit().putBoolean("n_rituals", v).apply()
+    var quietFrom: String get() = p.getString("quiet_from", "22:30") ?: "22:30"; set(v) = p.edit().putString("quiet_from", v).apply()
+    var quietTo: String get() = p.getString("quiet_to", "07:00") ?: "07:00"; set(v) = p.edit().putString("quiet_to", v).apply()
+
+    /** Quiet hours: suggestions and "up next" stay silent then (reminders you set still ring). */
+    fun quietNow(now: java.time.LocalTime = java.time.LocalTime.now()): Boolean {
+        val a = java.time.LocalTime.parse(quietFrom); val b = java.time.LocalTime.parse(quietTo)
+        return if (a <= b) now >= a && now < b else now >= a || now < b
+    }
+
+    /** One-off flags (e.g. "accepted_2026-12-09" after "I'm in" on the morning plan). */
+    fun flag(key: String) = p.getBoolean(key, false)
+    fun setFlag(key: String) = p.edit().putBoolean(key, true).apply()
+
     val configured get() = supabaseUrl.startsWith("https://") && anonKey.isNotBlank()
     val signedIn get() = refreshToken != null
 
