@@ -273,3 +273,64 @@ def test_phone_assistant_waits_while_the_model_is_off(client, tmp_path, relay_on
     relay_on.enqueue("a-1", "assistant.message", {"client_key": "k2", "text": "plan my day"})
     out = run_sync(relay_on)
     assert out["deferred"] and relay_on.tables["tempus_mobile_outbox"]["a-1"]["status"] == "pending"  # tried again later
+
+
+def test_coming_back_online_settles_what_happened_and_replans(client, tmp_path, relay_on, monkeypatch):
+    seed(tmp_path)
+    t = client.post("/v1/tasks", json={"title": "Report", "estimate_min": 120, "max_block_min": 60}).json()["task"]
+    first, second = sorted((b for b in blocks(client) if b["task_id"] == t["id"]), key=lambda b: b["start_at"])[:2]
+    run_sync(relay_on)
+    # the PC is off; the phone records the first block as done (with its real times)
+    relay_on.enqueue("p-1", "block.start", {"block_id": first["id"], "at": first["start_at"]})
+    relay_on.enqueue("p-2", "task.session", {"task_id": t["id"], "block_id": first["id"], "started_at": first["start_at"],
+                                             "ended_at": first["end_at"], "planned_min": 60, "finished": False,
+                                             "difficulty": "balanced"}, minute=1)
+    from tempus.services import catchup, planner
+
+    planner.clock = lambda: NOW + timedelta(days=1, hours=1)  # back a day later
+    monkeypatch.setenv("TEMPUS_CATCHUP", "on")
+    import tempus.services.live as live
+
+    monkeypatch.setattr(live, "sync_now", lambda: run_sync(relay_on))
+    out = catchup.run()
+    assert out["away"] and out["done"] >= 1
+    acts = client.get("/v1/ai/activity").json()
+    assert any(a["summary"].startswith("While your PC was off") for a in acts)
+    assert relay_on.tables["tempus_mobile_outbox"]["p-2"]["status"] == "applied"
+
+
+def test_pc_tells_the_phone_how_it_listens(client, tmp_path, relay_on):
+    seed(tmp_path)
+    run_sync(relay_on)
+    assert relay_on.tables["tempus_sync_state"]["pc"]["value"]["listening"] in ("off", "watching", "realtime")
+
+
+def test_phone_logs_expenses_and_gets_an_economists_note(client, tmp_path, relay_on):
+    seed(tmp_path)
+    from datetime import date
+    from decimal import Decimal
+
+    from tempus.db import SessionLocal
+    from tempus.models import Goal, Transaction
+
+    with SessionLocal() as s:  # three months of history: salary in, some shopping out, a laptop goal
+        for m in (9, 10, 11):
+            s.add(Transaction(occurred_on=date(2026, m, 1), amount=Decimal("50000"), direction="income", category="salary"))
+            s.add(Transaction(occurred_on=date(2026, m, 10), amount=Decimal("4000"), direction="expense", category="shopping"))
+            s.add(Transaction(occurred_on=date(2026, m, 12), amount=Decimal("30000"), direction="expense", category="rent", necessity="essential"))
+        s.add(Goal(slug="laptop", title="New laptop", kind="finance", target_amount=Decimal("120000"), target_date=date(2027, 12, 1)))
+        s.commit()
+    relay_on.enqueue("m-1", "money.add", {"amount": 2500, "category": "Shopping", "note": "shoes", "occurred_on": "2026-12-08", "client_id": "c1"})
+    relay_on.enqueue("m-2", "money.add", {"amount": 2500, "category": "Shopping", "note": "shoes", "client_id": "c1"}, minute=1)  # sent twice
+    out = run_sync(relay_on)
+    advice = out["applied"][0]["result"]["advice"]
+    assert advice.startswith("2,500 on shopping; 2,500 this month") and "weeks sooner" in advice and "“New laptop”" in advice
+    assert out["applied"][1]["result"]["duplicate"] is True
+    tx = [r for r in relay_on.tables["tempus_money"].values() if r["category"] == "shopping" and r["occurred_on"] == "2026-12-08"]
+    assert len(tx) == 1 and tx[0]["note"] == "shoes"  # the de-duplication tag stays on the PC
+    money = relay_on.tables["tempus_sync_state"]["money"]["value"]
+    assert money["month"]["spend"] == 2500 and any(i["kind"] == "goal" for i in money["insights"])
+    assert any(a["kind"] == "advised" and "shopping" in a["summary"] for a in client.get("/v1/ai/activity").json())
+    relay_on.enqueue("m-3", "money.delete", {"id": tx[0]["id"]}, minute=2)
+    run_sync(relay_on)
+    assert not any(r["occurred_on"] == "2026-12-08" for r in relay_on.tables["tempus_money"].values())

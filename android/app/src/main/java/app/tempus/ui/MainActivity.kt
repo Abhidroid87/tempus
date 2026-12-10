@@ -210,13 +210,13 @@ private fun Main(repo: Repository, openTask: MutableState<Long?>, onSignedOut: (
                     onAllTasks = { page = Page.AllTasks }, onActivity = { page = Page.Activity })
                 Tab.Schedule -> ScheduleScreen(snap, onAdd = { page = Page.Add }, open = open, openGoal = openGoal)
                 Tab.Chat -> Box(if (UiRequests.fullScreen.value) Modifier.fillMaxSize() else Modifier.statusBarsPadding()) { ChatTab(repo, snap, act) }
-                Tab.Stats -> StatsScreen(snap)
+                Tab.Stats -> Box(Modifier.statusBarsPadding()) { GoalsTab(repo, snap, act) }  // Goals · Money · Stats
             }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))
         if (!keyboardOpen && !(tab == Tab.Chat && UiRequests.fullScreen.value)) PillNav(
             items = listOf(NavItem("Home", "Home", Icons.Filled.Home), NavItem("Schedule", "Schedule", Icons.Filled.DateRange),
-                NavItem("Chat", "Assistant", Icons.Filled.Face), NavItem("Stats", "Stats", Icons.Filled.Star)),
+                NavItem("Chat", "Assistant", Icons.Filled.Face), NavItem("Stats", "Goals", Icons.Filled.Star)),
             selected = tab.name, onSelect = { tab = Tab.valueOf(it) }, onAdd = { page = Page.Add },
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth(),
         )

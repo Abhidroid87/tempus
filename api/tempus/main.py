@@ -25,6 +25,12 @@ async def lifespan(app: FastAPI):
     from tempus.services import realtime
 
     realtime.start()  # phone -> PC in seconds (no-op without the Supabase relay)
+    import threading
+
+    from tempus.services import catchup
+
+    # settle what happened while the PC was off (phone ops, missed blocks), then plan forward
+    threading.Thread(target=catchup.run, name="tempus-catchup", daemon=True).start()
     yield
     realtime.stop()
     pool.close()

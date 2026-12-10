@@ -248,7 +248,7 @@ def replan(
 
     # ---- persist as a new plan version
     s.execute(update(Block).where(Block.status == "planned", Block.end_at > now).values(status="superseded"))
-    pv = PlanVersion(trigger=trigger, reason=reason, solver_status=result.status, objective=result.objective,
+    pv = PlanVersion(created_at=now, trigger=trigger, reason=reason, solver_status=result.status, objective=result.objective,
                      preemption=preemption)
     s.add(pv)
     s.flush()

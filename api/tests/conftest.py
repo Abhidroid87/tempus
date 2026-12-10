@@ -10,6 +10,7 @@ import pytest
 
 TEST_DB = os.environ.get("TEMPUS_TEST_DATABASE_URL")
 ZONE = ZoneInfo("Asia/Kolkata")
+os.environ.setdefault("TEMPUS_CATCHUP", "off")  # the start-up catch-up runs in a thread; tests call it directly
 os.environ.setdefault("TEMPUS_AUTO_STEPS", "0")  # background model calls only in the tests that check them
 
 NOW = datetime(2026, 12, 8, 9, 0, tzinfo=ZONE)  # a Tuesday

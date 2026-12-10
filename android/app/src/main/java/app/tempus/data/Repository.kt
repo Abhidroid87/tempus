@@ -13,6 +13,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -21,6 +22,7 @@ import kotlinx.serialization.json.long
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.time.Instant
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -34,6 +36,8 @@ data class Snapshot(
     val activity: List<RActivity> = emptyList(),
     val chat: List<RChat> = emptyList(),
     val sessions: List<RChatSession> = emptyList(),
+    val money: List<RMoney> = emptyList(),
+    val moneyState: MoneyState = MoneyState(),
     val day: DayInfo? = null,
     val nudge: RNudge? = null,
     val stats: StatsInfo? = null,
@@ -164,6 +168,15 @@ class Repository(private val ctx: Context) {
     suspend fun answerNudge(id: Long, action: String) = enqueue("nudge.answer", buildJsonObject { put("nudge_id", id); put("action", action) })
     suspend fun chat(text: String) = enqueue("chat.message", buildJsonObject { put("text", text) })
 
+    /** Log an expense (or income) from the phone; the PC files it and adds a note on what it means. */
+    suspend fun addMoney(amount: Double, direction: String, category: String, necessity: String, note: String, day: LocalDate) =
+        enqueue("money.add", buildJsonObject {
+            put("amount", amount); put("direction", direction); put("category", category); put("necessity", necessity)
+            put("note", note); put("occurred_on", day.toString()); put("client_id", UUID.randomUUID().toString().take(12))
+        })
+
+    suspend fun deleteMoney(id: String) = enqueue("money.delete", buildJsonObject { put("id", id) })
+
     /** Tick a step or save its notes (the PC keeps the same steps; its assistant reads the notes). */
     suspend fun updateChecklist(taskId: Long, items: List<ChecklistItem>) = enqueue("task.update", buildJsonObject {
         put("task_id", taskId)
@@ -246,6 +259,7 @@ class Repository(private val ctx: Context) {
             "tempus_ai_activity" to "select=*&order=created_at.desc&limit=50",
             "tempus_chat" to "select=*&order=created_at",
             "tempus_chat_sessions" to "select=*&order=updated_at.desc",
+            "tempus_money" to "select=*&order=occurred_on.desc",
             "tempus_goal_comments" to "select=*&order=created_at",
         )
         for ((t, q) in tables) {
@@ -283,6 +297,8 @@ class Repository(private val ctx: Context) {
         val chat = rows("tempus_chat") { json.decodeFromJsonElement<RChat>(it) }.sortedBy { ms(it.created_at) }.toMutableList()
         val sessions = rows("tempus_chat_sessions") { json.decodeFromJsonElement<RChatSession>(it) }.toMutableList()
         val cardState = mutableMapOf<String, String>() // chat message id -> status shown while the PC works on it
+        val money = rows("tempus_money") { json.decodeFromJsonElement<RMoney>(it) }.toMutableList()
+        val moneyState = state.firstOrNull { it.key == "money" }?.let { runCatching { json.decodeFromJsonElement<MoneyState>(it.value) }.getOrNull() } ?: MoneyState()
         val goalComments = rows("tempus_goal_comments") { json.decodeFromJsonElement<RGoalComment>(it) }.toMutableList()
         val goalApplied = mutableMapOf<String, String>()
         val chosen = mutableMapOf<String, String>() // comment id -> option key you tapped (not applied yet)
@@ -328,6 +344,11 @@ class Repository(private val ctx: Context) {
                             if (kind == "task") "Task: ${fid?.let { tasks[it]?.title } ?: ""}" else focusName(kind), updated_at = at)
                     }
                 }
+                "money.add" -> money.add(0, RMoney("local-${op.id}", p["occurred_on"]?.jsonPrimitive?.content ?: LocalDate.now().toString(),
+                    p["amount"]!!.jsonPrimitive.double, p["direction"]?.jsonPrimitive?.content ?: "expense",
+                    (p["category"]?.jsonPrimitive?.content ?: "other").lowercase(), p["necessity"]?.jsonPrimitive?.content ?: "useful",
+                    p["note"]?.jsonPrimitive?.content ?: "", local = true))
+                "money.delete" -> money.removeAll { it.id == p["id"]?.jsonPrimitive?.content }
                 "assistant.undo" -> cardState["chat-${p["message_id"]!!.jsonPrimitive.content}"] = "undoing"
                 "assistant.choose" -> answered += "chat-${p["message_id"]!!.jsonPrimitive.content}"
                 "assistant.apply", "assistant.discard" -> {
@@ -395,6 +416,7 @@ class Repository(private val ctx: Context) {
                 m.copy(card = c)
             },
             sessions = sessions.sortedByDescending { it.updated_at },
+            money = money.sortedByDescending { it.occurred_on }, moneyState = moneyState,
             activity = rows("tempus_ai_activity") { json.decodeFromJsonElement<RActivity>(it) }.sortedByDescending { it.created_at },
             freeTime = rows("tempus_free_time") { json.decodeFromJsonElement<RFreeTime>(it) }.filter { ms(it.end_at) > System.currentTimeMillis() },
             ledger = ledger.values.sortedBy { it.created_at }, pc = pc, pendingOps = pending.size, startedAt = started,

@@ -3,6 +3,16 @@
 Newest first. Every UI change adds an entry: what changed, and what it needs from the backend (or
 "nothing"). Rules: `android/AGENTS.md`.
 
+## 2026-12-11: Goals tab (goals, money, stats), PC listening status
+
+Changed:
+- **Goals tab** (`GoalsTab.kt`, replaces the Stats tab): Goals (habit goals, savings goals with progress),
+  Money (quick add: amount, category, needed/useful/not needed, note; this month's spent/earned/net;
+  where it went; "What Tempus sees" insights; recent entries with delete), Stats (the old screen).
+- **Chat**: the header says whether the PC is listening live, checking every 15 s, or not listening.
+
+Needs from backend: nothing.
+
 ## 2026-12-10: black theme, tiles, the PC's assistant, keyboard, running task, alarms check
 
 Changed:

@@ -318,9 +318,17 @@ def events(after: int = 0):
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
+@router.post("/catchup")
+def catchup_now():
+    """Settle what happened while the PC was off and re-plan (also runs at start-up)."""
+    from tempus.services import catchup
+
+    return catchup.run()
+
+
 @router.get("/live/status")
 def live_status():
     from tempus import relay
     from tempus.services import live, realtime
 
-    return {"version": live.version(), "relay": relay.enabled(), "realtime": realtime.state}
+    return {"version": live.version(), "relay": relay.enabled(), "listening": realtime.mode(), "realtime": realtime.state}

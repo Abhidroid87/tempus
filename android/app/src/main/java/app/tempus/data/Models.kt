@@ -121,7 +121,24 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
     val days: List<DayFocus> = emptyList(), val areas: Map<String, Int> = emptyMap(),
 )
 
-@Serializable data class PcState(val state: String = "offline", val last_push: String? = null, val tz: String? = null)
+/** listening: how the PC hears the phone right now: "realtime" | "watching" (checks every 15 s) | "off". */
+@Serializable data class PcState(val state: String = "offline", val last_push: String? = null, val tz: String? = null, val listening: String = "")
+
+// Money (mirrored from the PC; the owner allowed finance on the relay)
+@Serializable data class RMoney(
+    val id: String, val occurred_on: String, val amount: Double, val direction: String = "expense", val category: String = "other",
+    val necessity: String = "useful", val note: String = "", val goal_slug: String? = null, val local: Boolean = false,
+)
+@Serializable data class MonthMoney(
+    val month: String = "", val income: Double = 0.0, val spend: Double = 0.0, val net: Double = 0.0,
+    val by_category: Map<String, Double> = emptyMap(), val by_necessity: Map<String, Double> = emptyMap(),
+)
+@Serializable data class MoneyInsight(val kind: String = "", val text: String = "", val category: String? = null, val goal: String? = null)
+@Serializable data class SavingsGoal(val slug: String, val title: String, val target: Double = 0.0, val saved: Double = 0.0, val target_date: String? = null)
+@Serializable data class MoneyState(
+    val month: MonthMoney = MonthMoney(), val insights: List<MoneyInsight> = emptyList(), val goals: List<SavingsGoal> = emptyList(),
+    val categories: List<String> = emptyList(), val currency: String = "",
+)
 @Serializable data class RSyncState(val key: String, val value: JsonElement)
 
 @Serializable data class RemoteOutbox(val id: String, val status: String, val result: JsonElement? = null)

@@ -56,5 +56,8 @@ without asking in the changelog. Test on a small phone (360 dp wide) and with th
   `sending | waiting | error: …` for messages the PC hasn't answered yet.
 - Blocks: `repo.start(b)`, `repo.pause(b, reason, "later", note, startedAt)`, `repo.complete(...)`, `repo.extend(b, 10)`.
 - Tasks: `repo.updateChecklist(taskId, items)` (steps, with `notes`), `repo.updateTask(...)`.
+- Money: `snap.money` (last 60 days), `snap.moneyState` (month, insights, savings goals, categories, currency),
+  `repo.addMoney(amount, direction, category, necessity, note, day)`, `repo.deleteMoney(id)`.
+- `snap.pc.listening`: `realtime | watching | off` (how the PC hears the phone).
 - Reusable pieces: `Conversation`, `assistantMessages`, `AssistantInput` (`ui/Assistant.kt`); `Pill`, `PillNav`,
   `Ring`, `CircleIcon` (`ui/Brand.kt`).

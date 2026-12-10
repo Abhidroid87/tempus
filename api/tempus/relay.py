@@ -248,6 +248,38 @@ def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
 
         t = _task(s, p)
         return {"task_id": t.id, "summary": taskchat.apply_option(s, t, int(p["comment_id"]), str(p["key"]), source="mobile")}
+    if op == "money.add":  # an expense or income logged on the phone (owner: finance may use the relay)
+        from decimal import Decimal
+
+        from tempus.models import Transaction
+        from tempus.services import moneycoach
+        from tempus.services.taskchat import log as ai_log
+
+        amount = Decimal(str(p["amount"]))
+        if amount <= 0:
+            raise ValueError("amount must be positive")
+        cid = str(p.get("client_id") or op_id)[:64]
+        if (t := s.scalar(select(Transaction).where(Transaction.source == "mobile", Transaction.note.like(f"%[{cid}]")))) is not None:
+            return {"transaction_id": t.id, "duplicate": True}
+        goal = s.scalar(select(Goal).where(Goal.slug == p["goal_slug"])) if p.get("goal_slug") else None
+        t = Transaction(occurred_on=date.fromisoformat(str(p.get("occurred_on") or now.date().isoformat())[:10]), amount=amount,
+                        direction="income" if p.get("direction") == "income" else "expense",
+                        category=str(p.get("category") or "other").lower()[:40],
+                        necessity=p.get("necessity") if p.get("necessity") in ("essential", "useful", "waste") else "useful",
+                        note=(str(p.get("note") or "")[:200] + f" [{cid}]").strip(), goal_id=goal.id if goal else None, source="mobile")
+        s.add(t)
+        s.flush()
+        note = moneycoach.after_expense(s, t)
+        if note:
+            ai_log(s, "advised", note)
+        return {"transaction_id": t.id, "advice": note}
+    if op == "money.delete":
+        from tempus.models import Transaction
+
+        t = s.get(Transaction, int(str(p["id"]).removeprefix("tx-")))
+        if t is not None:
+            s.delete(t)
+        return {"deleted": bool(t)}
     if op.startswith("assistant."):  # the same assistant as the PC chat (services/agent.py)
         return _assistant(s, op, p)
     if op == "chat.message":  # (legacy phone app) planning chat: the PC's model answers (one question at a time)
@@ -400,6 +432,35 @@ def _assistant(s: Session, op: str, p: dict) -> dict:
     return {"session_id": cs.id, "replies": [m.id for m in out]}
 
 
+def _money_mirror(s: Session, now: datetime) -> list[dict]:
+    """The last 60 days of transactions (the note without its phone de-duplication tag)."""
+    import re
+
+    from tempus.models import Transaction
+
+    slugs = {g.id: g.slug for g in s.scalars(select(Goal))}
+    return [{"id": f"tx-{t.id}", "occurred_on": t.occurred_on.isoformat(), "amount": float(t.amount), "direction": t.direction,
+             "category": t.category, "necessity": t.necessity, "note": re.sub(r"\s*\[[^\]]+\]$", "", t.note),
+             "goal_slug": slugs.get(t.goal_id), "updated_at": now.isoformat()}
+            for t in s.scalars(select(Transaction).where(Transaction.occurred_on >= now.date() - timedelta(days=60))
+                               .order_by(Transaction.occurred_on.desc(), Transaction.id.desc()))]
+
+
+def money_state(s: Session, now: datetime) -> dict:
+    """This month at a glance, insights, and savings goals (for the phone's Money section)."""
+    from tempus.models import Transaction
+    from tempus.services import finance, moneycoach
+
+    month = finance.summary(s, f"{now:%Y-%m}")
+    month.pop("transactions", None)
+    goals = [{"slug": g.slug, "title": g.title, "target": float(g.target_amount or 0), "saved": round(finance.progress(s, g), 2),
+              "target_date": g.target_date.isoformat() if g.target_date else None}
+             for g in s.scalars(select(Goal).where(Goal.kind == "finance", Goal.status == "active"))]
+    cats = sorted(set(s.scalars(select(Transaction.category).distinct())) | {"food", "shopping", "transport", "bills", "fun", "health"})
+    return {"month": month, "insights": moneycoach.insights(s, now.date()), "goals": goals, "categories": cats,
+            "currency": moneycoach.CUR}
+
+
 def _chat_card(card: dict | None) -> dict | None:
     return {k: v for k, v in card.items() if k != "undo"} if card else None
 
@@ -489,6 +550,7 @@ def mirror_rows(s: Session, now: datetime) -> dict[str, list[dict]]:
                                  for c in s.scalars(select(GoalComment).where(GoalComment.created_at >= now - timedelta(days=30)))
                                  if c.goal_id in goals],
         "tempus_chat": _chat_mirror(s),
+        "tempus_money": _money_mirror(s, now),
         "tempus_chat_sessions": _session_mirror(s),
         "tempus_free_time": [{"id": g["start_at"], **g, "updated_at": now.isoformat()} for g in free_time(s)],
         "tempus_reward_ledger": rewards.ledger(s),
@@ -500,7 +562,7 @@ def mirror_rows(s: Session, now: datetime) -> dict[str, list[dict]]:
 
 KEYS = {"tempus_tasks": "id", "tempus_blocks": "id", "tempus_goals": "slug", "tempus_pending_strategies": "id",
         "tempus_comments": "id", "tempus_free_time": "id", "tempus_reward_ledger": "id", "tempus_ai_activity": "id",
-        "tempus_chat": "id", "tempus_goal_comments": "id", "tempus_chat_sessions": "id"}
+        "tempus_chat": "id", "tempus_goal_comments": "id", "tempus_chat_sessions": "id", "tempus_money": "id"}
 HISTORY = {"tempus_comments", "tempus_reward_ledger", "tempus_ai_activity", "tempus_goal_comments"}  # append-only on the phone side
 
 
@@ -513,12 +575,17 @@ def push(s: Session, rest: Rest, now: datetime, pc_state: str) -> dict:
     from tempus.services import daystyle, detectors, experiments
     from tempus.services import insights as ins
 
+    from tempus.services import realtime
+
     rest.upsert("tempus_sync_state", [{"key": "pc", "value": {
-        "state": pc_state, "last_push": now.isoformat(), "tz": settings().tz}, "updated_at": now.isoformat()},
+        "state": pc_state, "last_push": now.isoformat(), "tz": settings().tz,
+        "listening": realtime.mode() if pc_state == "online" else "off"}, "updated_at": now.isoformat()},
         {"key": "day", "value": {**daystyle.day_plan(s), "experiment": experiments.today(s)}, "updated_at": now.isoformat()},
         {"key": "nudge", "value": detectors.as_dict(detectors.current(s)), "updated_at": now.isoformat()},
         # the phone's Stats screen: today's numbers, the last 7 days, and Tempus's read of how it's going
-        {"key": "stats", "value": {**ins.build(s), "days": ins.days(s, 7)}, "updated_at": now.isoformat()}], "key")
+        {"key": "stats", "value": {**ins.build(s), "days": ins.days(s, 7)}, "updated_at": now.isoformat()},
+        # the phone's Money section: this month, insights (services/moneycoach.py) and savings goals
+        {"key": "money", "value": money_state(s, now), "updated_at": now.isoformat()}], "key")
     return {t: len(d) for t, d in rows.items()}
 
 

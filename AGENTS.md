@@ -28,13 +28,17 @@ This file is the contract for every coding session. Read it fully before changin
      Ollama runs as a CPU-quota'd *user* systemd unit, started only by `tempus up`.
    - BLAS is pinned to 1 thread in containers. No background loops, no polling faster than 15 minutes,
      no embedding during the day (the nightly review embeds in a batch). Owner-approved exceptions
-     (2026-12-10), both event-driven and inside the API process: the debounced push after each change
-     (`services/live.py`) and the Supabase Realtime listener for phone ops (`services/realtime.py`).
+     (2026-12-10/11), inside the API process: the debounced push after each change (`services/live.py`), the
+     Supabase Realtime listener for phone ops and its fallback outbox watch (one tiny pending-check every 15 s
+     while Realtime is down, 60 s while up; `services/realtime.py`), and the start-up catch-up
+     (`services/catchup.py`).
    - Heavy libraries stay out of the API image: PyMC lives only in `batch/`. GLiNER2 (Phase 1b) must
      lazy-load and unload after idle.
 3. **Local-first; cloud only as an opt-in relay.** The Supabase relay (`api/tempus/relay.py`,
    `supabase/migrations/`) mirrors only tasks, blocks, goals, pending strategies, comments and PC state.
-   Never mirror journals, finance, embeddings, raw plan texts or LLM logs. The phone writes only to
+   Never mirror journals, embeddings, raw plan texts or LLM logs. Finance is the owner's exception (2026-12-11:
+   "it's only for me"): the last 60 days of transactions (`tempus_money`) and the month summary/insights
+   (`sync_state.money`) are mirrored, owner-only by RLS, so expenses can be logged and read on the phone. The phone writes only to
    `tempus_mobile_outbox` (RLS); every op is applied once (`relay_ops`) and interpreted on the PC.
    **The LLM stays local:** `TEMPUS_CLOUD_LLM=off`. The cloud hook in `api/tempus/llm.py` must stay inert
    unless the owner turns it on, and any adapter must redact personal data and log `remote=true`.

@@ -69,8 +69,13 @@ fun ChatTab(repo: Repository, snap: Snapshot, act: (String, suspend () -> Unit) 
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Assistant", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-                Text(if (snap.pc.state == "online") "Your PC is online" else "Your PC is off; it answers when it's back",
-                    fontSize = 12.sp, color = if (snap.pc.state == "online") Status.Progress else Brand.Muted)
+                Text(when {
+                    snap.pc.state != "online" -> "Your PC is off; it answers when it's back"
+                    snap.pc.listening == "realtime" -> "Your PC is online and listening live"
+                    snap.pc.listening == "watching" -> "Your PC is online and checks for your messages every 15 s"
+                    snap.pc.listening == "off" -> "Your PC is online but not listening: run tempus supabase setup"
+                    else -> "Your PC is online"
+                }, fontSize = 12.sp, color = if (snap.pc.state == "online" && snap.pc.listening != "off") Status.Progress else Brand.Muted)
             }
             Box(Modifier.clip(RoundedCornerShape(50)).background(Brand.Violet).clickable { picking = true }
                 .padding(horizontal = 16.dp, vertical = 10.dp)) {
@@ -191,7 +196,8 @@ fun LazyListScope.assistantMessages(msgs: List<RChat>, repo: Repository, cs: RCh
         ThinkingAura(when {
             last.local_state == "sending" -> "Sending… (it goes out when you're online)"
             snap.pc.state != "online" -> "Your PC is off. Tempus answers when it's back on."
-            waited > 2 * 60_000 -> "Your PC picks this up on its next sync. Live sync makes this instant (tempus supabase setup)."
+            snap.pc.listening == "off" -> "Your PC isn't listening for the phone. On the PC: tempus supabase setup, then tempus up."
+            waited > 2 * 60_000 -> "Still waiting for your PC. If this stays, check the PC is running the latest Tempus (tempus up)."
             else -> "Tempus is working on it on your PC…"
         })
     }
