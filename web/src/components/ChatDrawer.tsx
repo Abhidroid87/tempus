@@ -301,7 +301,7 @@ type Turn = { q: string; a: string };
 
 // Adaptive interview: the model picks each next question from what you just said, one at a time,
 // and stops when it knows enough. "Start over" wipes the old profile first.
-function Interview({ profile, onDone, onSkip }: { profile: Profile; onDone: (p: Profile) => void; onSkip: () => void }) {
+export function Interview({ profile, onDone, onSkip }: { profile: Profile; onDone: (p: Profile) => void; onSkip: () => void }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [q, setQ] = useState<string | null>(null);
   const [text, setText] = useState("");

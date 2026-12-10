@@ -33,6 +33,7 @@ RUN pip install --no-cache-dir --no-deps --no-build-isolation . && rm -rf build 
 COPY api/alembic.ini ./
 COPY api/alembic ./alembic
 COPY api/tests ./tests
+COPY api/evals ./evals
 COPY --from=web /web/dist ./web
 
 EXPOSE 8000

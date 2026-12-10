@@ -116,7 +116,8 @@ object Reminders {
             if (b.status == "planned" && lead != null && start - lead * 60_000L > now)
                 wanted[code] = start - lead * 60_000L to event(ctx, KIND_REMIND, b.id)
             val ringAtStart = s.startAlarm == "all" || (s.startAlarm == "fixed" && t?.fixed == true)
-            if (b.status == "planned" && ringAtStart && b.task_id != null && start > now) wanted[code + 3] = start to event(ctx, KIND_START, b.id)
+            val doable = b.task_id != null || b.kind == "goal"  // goal slots ring too (they used to be silent)
+            if (b.status == "planned" && ringAtStart && doable && start > now) wanted[code + 3] = start to event(ctx, KIND_START, b.id)
             if (b.task_id != null && s.notifyEnding && end - 5 * 60_000L > now && end - start > 15 * 60_000L)
                 wanted[code + 1] = end - 5 * 60_000L to event(ctx, KIND_ENDING, b.id)
             if (b.task_id != null && s.notifyEnd && end > now) wanted[code + 2] = end to event(ctx, KIND_END, b.id)
@@ -203,7 +204,7 @@ object Reminders {
             .setContentText("${HM.format(Instant.ofEpochMilli(ms(b.start_at)))}–${HM.format(Instant.ofEpochMilli(ms(b.end_at)))}" + if (fixed) " · fixed" else "")
             .setCategory(if (alarm) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH).setContentIntent(open(ctx, b.task_id, code = b.id.toInt() % 1000))
-            .apply { if (b.task_id != null) addAction(0, "Start now", LiveReceiver.pending(ctx, LiveReceiver.START, b.id)) }
+            .apply { if (b.task_id != null || b.kind == "goal") addAction(0, "Start now", LiveReceiver.pending(ctx, LiveReceiver.START, b.id)) }
             .addAction(0, "Snooze 5 min", PendingIntent.getBroadcast(ctx, 7300 + (b.id % 1000).toInt(), event(ctx, KIND_SNOOZE, b.id), FLAGS))
             .apply { if (alarm) setTimeoutAfter(5 * 60_000L) }
             .build()

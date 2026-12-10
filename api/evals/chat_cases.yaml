@@ -1,0 +1,38 @@
+# Conversations the assistant must handle, taken from real use. Each case is a list of turns in one chat;
+# `expect` describes what the turn must do. Run: tempus eval-chat (live model, nothing is saved).
+- name: plan the day from the owner's 2026-12-10 message
+  turns:
+    - say: >-
+        ok so its night so help me schedule for today planning from 9 o'clock. I'm making an ecommerce platform,
+        it's in testing so it needs time in the morning; AI research in the afternoon; and my time management
+        app project at 5 pm. add breaks.
+      expect: {intent: plan_day, min_creates: 3, same_day: true, min_minutes: {"commerce": 90},
+               starts: {"commerce": "09:00-12:30", "research": "12:30-17:00", "app": "17:00-17:00"}}
+    - say: move the AI research to 4 pm
+      expect: {intent: change, ops: [move_task], starts: {"research": "16:00-16:00"}}
+- name: free slots are answered from the schedule
+  turns:
+    - say: telm what slots I have free
+      expect: {intent: question, reply_has: "Free inside your usual hours"}
+- name: clean up the merged goal
+  turns:
+    - say: the "E-commerce Platform & AI Research" goal mixes two different things, remove it, I'll plan them as tasks
+      expect: {intent: [cleanup, change], ops: [drop_goal]}
+- name: learns about the person
+  turns:
+    - say: I'm really interested in research and I want to publish a paper this year. keep me off my phone while working.
+      expect: {remembers: 1, no_actions: true}
+- name: long-term habit becomes a flexible goal
+  turns:
+    - say: I want to learn piano long term, maybe 3 times a week for 45 minutes
+      expect: {ops: [create_goal], flexible: true, within_hours: "08:00-22:00"}
+- name: a reminder on something it just planned
+  turns:
+    - say: add a call with my mentor tomorrow at 6 pm for 30 minutes
+      expect: {ops: [create_task], starts: {"mentor": "+1 18:00-18:00"}}
+    - say: remind me 15 minutes before that call
+      expect: {ops: [set_reminder]}
+- name: never claims what it didn't do
+  turns:
+    - say: ok do it
+      expect: {no_false_claims: true, no_actions: true}

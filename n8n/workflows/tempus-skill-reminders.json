@@ -1,0 +1,156 @@
+{
+  "id": "tmpsSkillRemind",
+  "name": "Tempus · AI skill · reminder check",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7-22 * * *"
+            }
+          ]
+        }
+      },
+      "id": "ba49cb86-11e9-5a46-ad88-0e8f5b26fb73",
+      "name": "Every hour 07-22",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.TEMPUS_API_URL }}/v1/ai/skills/reminders/read",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Tempus-Key",
+              "value": "={{ $env.TEMPUS_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "id": "42724121-cd9e-59c3-ac6f-410a192db7dc",
+      "name": "GET read: what the reminders skill sees",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        280,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TEMPUS_API_URL }}/v1/ai/skills/reminders/check",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Tempus-Key",
+              "value": "={{ $env.TEMPUS_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "id": "ea51ac34-d0be-5be8-aa71-7861e966fa82",
+      "name": "POST check: add missing reminders",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        560,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TEMPUS_API_URL }}/v1/relay/sync",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Tempus-Key",
+              "value": "={{ $env.TEMPUS_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "id": "c02e86c6-b93a-56cf-a140-6f86959ae23b",
+      "name": "POST sync: send to the phone",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        840,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "continueOnFail": true
+    }
+  ],
+  "connections": {
+    "Every hour 07-22": {
+      "main": [
+        [
+          {
+            "node": "GET read: what the reminders skill sees",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET read: what the reminders skill sees": {
+      "main": [
+        [
+          {
+            "node": "POST check: add missing reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST check: add missing reminders": {
+      "main": [
+        [
+          {
+            "node": "POST sync: send to the phone",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true
+  },
+  "pinData": {}
+}

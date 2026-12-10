@@ -97,9 +97,10 @@ def _freetime(s: Session) -> Nudge | None:
         seen = s.scalar(select(Nudge).where(Nudge.kind == "freetime", Nudge.gap_start == start).limit(1))
         if seen is not None:
             continue
-        when = "now" if start <= now else f"from {start:%H:%M}"
-        return Nudge(kind="freetime", message=f"You're free {when} until {end:%H:%M} ({g['minutes']} min). Want to use it?",
-                     evidence="free time inside your usual hours", suggestions=g["suggestions"][:3], gap_start=start, gap_end=end)
+        when = "now" if start <= now else f"{start:%H:%M}"
+        # short enough to be a notification title on the phone and the PC
+        return Nudge(kind="freetime", message=f"Free {when}–{end:%H:%M} · {g['minutes']} min",
+                     evidence="", suggestions=g["suggestions"][:3], gap_start=start, gap_end=end)
     return None
 
 

@@ -7,6 +7,7 @@
 #   tempus status             what is running and what it costs
 #   tempus logs [service]     follow container logs
 #   tempus test               run the test suite inside the API image
+#   tempus eval-chat [--only NAME]  score the assistant on real conversations with the live model (changes nothing)
 #   tempus migrate            alembic upgrade head
 #   tempus seed [file]        load anchors/goals from config/anchors.yaml
 #   tempus batch              run the on-demand PyMC calibration job once
@@ -380,6 +381,13 @@ cmd_test() {
     tempus-api sh -c 'python -m pytest -q "$@"' _ "$@"
 }
 
+cmd_eval_chat() {
+  load_env
+  running tempus-api || die "Tempus is not running. Run: tempus up"
+  say "Scoring the assistant on api/evals/chat_cases.yaml with the live model (everything is rolled back)"
+  dc exec -T tempus-api python -m evals.chat_eval "$@"
+}
+
 cmd_seed() {
   load_env
   local file="${1:-config/anchors.yaml}"
@@ -683,6 +691,7 @@ case "${1:-}" in
   status) shift; cmd_status "$@" ;;
   logs) shift; cmd_logs "$@" ;;
   test) shift; cmd_test "$@" ;;
+  eval-chat) shift; cmd_eval_chat "$@" ;;
   migrate) shift; cmd_migrate "$@" ;;
   seed) shift; cmd_seed "$@" ;;
   batch) shift; cmd_batch "$@" ;;

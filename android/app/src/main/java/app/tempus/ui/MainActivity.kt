@@ -143,8 +143,10 @@ private enum class Tab(val title: String) { Home("Home"), Schedule("Schedule"), 
 /** Full-screen pages that open over the tabs. */
 private enum class Page { None, Add, Settings, AllTasks, Activity }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Main(repo: Repository, openTask: MutableState<Long?>, onSignedOut: () -> Unit) {
+    val keyboardOpen = WindowInsets.isImeVisible  // typing: the tab bar steps aside, the input sits on the keyboard
     val snap by repo.snapshot.collectAsStateWithLifecycle(Snapshot())
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var page by remember { mutableStateOf(Page.None) }
@@ -202,12 +204,12 @@ private fun Main(repo: Repository, openTask: MutableState<Long?>, onSignedOut: (
                 Tab.Home -> HomeScreen(repo, snap, act, open, onSettings = { page = Page.Settings }, onAdd = { page = Page.Add },
                     onAllTasks = { page = Page.AllTasks }, onActivity = { page = Page.Activity })
                 Tab.Schedule -> ScheduleScreen(snap, onAdd = { page = Page.Add }, open = open, openGoal = openGoal)
-                Tab.Chat -> Box(Modifier.statusBarsPadding().padding(bottom = 96.dp)) { ChatTab(repo, snap, act) }
+                Tab.Chat -> Box(Modifier.statusBarsPadding().padding(bottom = if (keyboardOpen) 0.dp else 96.dp)) { ChatTab(repo, snap, act) }
                 Tab.Stats -> StatsScreen(snap)
             }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))
-        PillNav(
+        if (!keyboardOpen) PillNav(
             items = listOf(NavItem("Home", "Home", Icons.Filled.Home), NavItem("Schedule", "Schedule", Icons.Filled.DateRange),
                 NavItem("Chat", "Assistant", Icons.Filled.Face), NavItem("Stats", "Stats", Icons.Filled.Star)),
             selected = tab.name, onSelect = { tab = Tab.valueOf(it) }, onAdd = { page = Page.Add },

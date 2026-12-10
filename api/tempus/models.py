@@ -29,6 +29,8 @@ class Goal(Base):
     target_date: Mapped[date | None]
     kind: Mapped[str] = mapped_column(default="habit")  # habit | finance
     area: Mapped[str] = mapped_column(default="other")  # life area: colour + cover in the UI
+    per_week: Mapped[int | None] = mapped_column(SmallInteger)  # flexible goal: sessions a week, placed by the solver
+    session_min: Mapped[int | None] = mapped_column(SmallInteger)
     target_amount: Mapped[Decimal | None]
     saved_amount: Mapped[Decimal] = mapped_column(default=Decimal("0"))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
@@ -310,9 +312,24 @@ class Transaction(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
+class ChatSession(Base):
+    """One conversation, about one thing (focus): a task, a goal, a plan, today, a new task or anything."""
+    __tablename__ = "chat_sessions"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    title: Mapped[str] = mapped_column(default="New chat")
+    focus_kind: Mapped[str] = mapped_column(default="general")
+    focus_id: Mapped[int | None] = mapped_column(BigInteger)
+    draft: Mapped[dict[str, Any] | None]  # pending changes the conversation is shaping (applied on Apply)
+    summary: Mapped[str] = mapped_column(default="")
+    status: Mapped[str] = mapped_column(default="open")
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
 class ChatMessage(Base):
     __tablename__ = "chat_messages"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    session_id: Mapped[int | None] = mapped_column(ForeignKey("chat_sessions.id", ondelete="CASCADE"))
     role: Mapped[str]
     content: Mapped[str]
     card: Mapped[dict[str, Any] | None]
@@ -348,6 +365,8 @@ class Profile(Base):
     id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, default=1)
     answers: Mapped[dict[str, Any]] = mapped_column(default=dict)
     summary: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    doc: Mapped[str] = mapped_column(Text, default="")  # "About me": Markdown the assistant keeps and you can edit
+    interview_done: Mapped[bool] = mapped_column(default=False)
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
 

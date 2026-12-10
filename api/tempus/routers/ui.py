@@ -92,9 +92,21 @@ def dashboard(s: Session = Depends(get_session)):
                                                Block.status.not_in(("superseded",)))))
     planned_min = sum(minutes(b.end_at - b.start_at) for b in today if b.status != "preempted")
     done_min = sum(x.actual_min for x in s.scalars(select(SessionLog).where(SessionLog.ended_at >= start)))
-    active = s.scalar(select(Block).where(Block.status == "active"))
+    # a block started and never finished stops being "current" an hour after its end (it's over)
+    active = s.scalar(select(Block).where(Block.status == "active", Block.end_at > now - timedelta(hours=1)).order_by(Block.start_at.desc()).limit(1))
     current = active or s.scalar(select(Block).where(Block.status == "planned", Block.start_at <= now, Block.end_at > now))
-    nxt = s.scalars(select(Block).where(Block.status == "planned", Block.start_at > now).order_by(Block.start_at).limit(4))
+    # up next: the next distinct tasks and goal sessions (no routines; one entry per task, the soonest)
+    routine_ids = set(s.scalars(select(Anchor.id).where(Anchor.kind == "routine")))
+    nxt, seen = [], set()
+    for b in s.scalars(select(Block).where(Block.status == "planned", Block.start_at > now,
+                                           Block.start_at < now + timedelta(days=2)).order_by(Block.start_at)):
+        key = ("t", b.task_id) if b.task_id else ("a", b.anchor_id)
+        if b.anchor_id in routine_ids or key in seen or (current is not None and b.task_id and b.task_id == current.task_id):
+            continue
+        seen.add(key)
+        nxt.append(b)
+        if len(nxt) == 4:
+            break
     focus = None
     if current and current.task_id:
         focus = task_detail(s, s.get(Task, current.task_id))

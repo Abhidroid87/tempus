@@ -191,7 +191,8 @@ def test_profile_interview_feeds_planning(client, tmp_path, fake_llm):
     from tempus.db import SessionLocal
     from tempus.services.profile import context
 
-    assert "Profile" in (settings().vault_path / "Profile.md").read_text()
+    note = (settings().vault_path / "Profile.md").read_text()
+    assert "# About me" in note and "## What derails me\n- phone" in note  # the About me document, in the vault
     with SessionLocal() as s:
         ctx = context(s)
     assert "backend developer" in ctx and "Ship a side project" in ctx and "phone" in ctx
@@ -648,7 +649,7 @@ def test_free_time_becomes_a_one_tap_suggestion(client, tmp_path, fake_llm):
                                    "availability": [{"days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "start": "09:00", "end": "12:00"}]}
     client.put("/v1/profile", json={"answers": {"doing": "dev"}})
     n = client.get("/v1/nudges/current").json()["nudge"]
-    assert n["kind"] == "freetime" and n["message"].startswith("You're free") and n["suggestions"]
+    assert n["kind"] == "freetime" and n["message"].startswith("Free ") and "min" in n["message"] and n["suggestions"]
     pick = next(i for i, x in enumerate(n["suggestions"]) if x["source"] == "profile")
     out = client.post(f"/v1/nudges/{n['id']}/use", json={"index": pick}).json()
     t = next(x for x in client.get("/v1/tasks").json() if x["id"] == out["task_id"])
@@ -750,3 +751,20 @@ def test_evening_offers_to_repeat_today_and_free_time_ideas_say_why(client, tmp_
     client.put("/v1/profile", json={"answers": {"doing": "dev"}})
     ideas = client.get("/v1/suggestions/free-time").json()[0]["suggestions"]
     assert any(i["why"] == "you said you want to learn Spanish (travel)" for i in ideas)
+
+
+def test_up_next_lists_distinct_work_and_a_finished_block_stops_being_current(client, tmp_path):
+    seed(tmp_path)
+    t = client.post("/v1/tasks", json={"title": "Long report", "estimate_min": 240, "max_block_min": 60}).json()["task"]
+    nxt = client.get("/v1/dashboard").json()["next"]
+    titles = [b["title"] for b in nxt]
+    assert "Lunch" not in titles and "Sleep" not in titles  # routines are not "work up next"
+    assert titles.count("Long report") <= 1  # one entry per task, not every chunk
+    b = min((x for x in client.get("/v1/schedule").json() if x["task_id"] == t["id"]), key=lambda x: x["start_at"])
+    client.post(f"/v1/blocks/{b['id']}/start")
+    assert client.get("/v1/dashboard").json()["current"]["id"] == b["id"]
+    from tempus.services import planner
+
+    planner.clock = lambda: NOW + timedelta(hours=8)  # started, never finished, long over
+    cur = client.get("/v1/dashboard").json()["current"]
+    assert cur is None or cur["id"] != b["id"]

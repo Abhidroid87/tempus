@@ -1,11 +1,9 @@
-import { ArrowLeft, Brain, CalendarClock, Check, Loader2, Pencil, Plus, Send, Sparkles, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import type { TaskChatReply, TaskDetail } from "../api";
+import { ArrowLeft, Brain, CalendarClock, Check, Loader2, NotebookPen, Pencil, Plus, Sparkles, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import type { ChatSessionInfo, TaskDetail } from "../api";
 import { api, hm } from "../api";
 import { Badge, Button, Card, ErrorText, Input, Textarea, TierBadge, cn } from "../components/ui";
-import { TaskOptions } from "../components/TaskOptions";
-import { ChangeSetCard } from "../components/ChangeSetCard";
-import { MicButton } from "../components/MicButton";
+import { AssistantChat } from "../components/AssistantChat";
 import { MoveCard } from "../components/MoveCard";
 import { PriorityPicker, ReminderPicker, WhenPicker } from "../components/TimeControls";
 import { AreaPicker } from "../components/AreaPicker";
@@ -73,7 +71,7 @@ export function TaskPage({ taskId, onEdit, onChanged, onBack }: {
         </Card>
         {t.status !== "done" && <MoveCard taskId={t.id} onMoved={() => { void load(); onChanged(); }} />}
         <Knows t={t} onSave={(context) => patch({ context })} />
-        <TaskChat t={t} onReply={(r) => setT(r.task)} onChanged={() => { void load(); onChanged(); }} />
+        <TaskAssistant t={t} onChanged={() => { void load(); onChanged(); }} />
       </aside>
     </div>
   );
@@ -96,7 +94,12 @@ function Subtasks({ t, onSave }: { t: TaskDetail; onSave: (c: TaskDetail["checkl
   const [add, setAdd] = useState("");
   const [popped, setPopped] = useState<string | null>(null);
   const [burst, setBurst] = useState(0);
+  const [openId, setOpenId] = useState<string | null>(null);
   const items = t.checklist ?? [];
+  const saveNote = (id: string, notes: string) => {
+    const cur = items.find((x) => x.id === id);
+    if (cur && (cur.notes ?? "") !== notes) onSave(items.map((x) => (x.id === id ? { ...x, notes } : x)));
+  };
   const done = items.filter((c) => c.done).length;
   return (
     <section>
@@ -108,7 +111,8 @@ function Subtasks({ t, onSave }: { t: TaskDetail; onSave: (c: TaskDetail["checkl
       <ul className="relative space-y-1">
         <Burst trigger={burst} color={areaColor(t.area)} />
         {items.map((c) => (
-          <li key={c.id} className="group flex items-center gap-2 rounded-aw px-1 py-1 hover:bg-hover">
+          <li key={c.id} className={cn("rounded-aw", openId === c.id && "bg-hover")}>
+          <div className="group flex items-center gap-2 rounded-aw px-1 py-1 hover:bg-hover">
             <button onClick={() => {
               const next = items.map((x) => (x.id === c.id ? { ...x, done: !x.done } : x));
               if (!c.done) { setPopped(c.id); if (next.every((x) => x.done)) setBurst((n) => n + 1); }
@@ -118,8 +122,20 @@ function Subtasks({ t, onSave }: { t: TaskDetail; onSave: (c: TaskDetail["checkl
               style={c.done ? { background: areaColor(t.area), borderColor: areaColor(t.area), color: "white" } : { borderColor: "var(--color-muted)" }}>
               {c.done && <Check size={10} />}
             </button>
-            <span className={cn("flex-1 text-sm", c.done && "text-muted line-through")}>{c.title}</span>
+            <button onClick={() => setOpenId(openId === c.id ? null : c.id)} title="Open: notes on what you did or how you'll approach it"
+              className={cn("flex flex-1 items-center gap-1.5 text-left text-sm", c.done && "text-muted line-through")}>
+              {c.title}
+              {c.notes?.trim() && <NotebookPen size={12} className="shrink-0 text-muted" />}
+            </button>
             <button className="invisible text-muted group-hover:visible" aria-label="Remove" onClick={() => onSave(items.filter((x) => x.id !== c.id))}><X size={14} /></button>
+          </div>
+          {openId === c.id && (
+            <div className="px-7 pb-2">
+              <Textarea autoFocus defaultValue={c.notes ?? ""} onBlur={(e) => saveNote(c.id, e.target.value)}
+                placeholder="What you did, your approach, links, what's left… (Tempus reads this too)" className="min-h-20 text-sm" />
+              <p className="mt-1 text-[11px] text-muted">Saved when you click away.</p>
+            </div>
+          )}
           </li>
         ))}
       </ul>
@@ -168,53 +184,22 @@ function Knows({ t, onSave }: { t: TaskDetail; onSave: (c: Record<string, string
   );
 }
 
-function TaskChat({ t, onReply, onChanged }: { t: TaskDetail; onReply: (r: TaskChatReply) => void; onChanged: () => void }) {
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
+// This task's own conversation with the assistant: it already knows the task (details, steps, notes),
+// changes it (or schedules other work) itself and shows what happened, with Undo.
+function TaskAssistant({ t, onChanged }: { t: TaskDetail; onChanged: () => void }) {
+  const [sid, setSid] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const end = useRef<HTMLDivElement>(null);
-  useEffect(() => { void end.current?.scrollIntoView({ block: "nearest" }); }, [t.comments.length, busy]);
-  const send = async () => {
-    const body = text.trim();
-    if (!body) return;
-    setBusy(true); setError(null); setText("");
-    try { onReply(await api<TaskChatReply>(`/tasks/${t.id}/chat`, { json: { body } })); }
-    catch (e) { setError((e as Error).message); setText(body); }
-    finally { setBusy(false); }
-  };
+  useEffect(() => {
+    api<ChatSessionInfo>("/chat/sessions", { json: { focus_kind: "task", focus_id: t.id } }).then((x) => setSid(x.id)).catch((e) => setError(e.message));
+  }, [t.id]);
   return (
-    <Card className="flex max-h-[70vh] flex-col p-0">
+    <Card className="flex h-[70vh] flex-col p-0">
       <p className="flex items-center gap-1.5 border-b border-line px-4 py-2.5 text-xs font-medium uppercase tracking-wide text-muted">
-        <Sparkles size={12} /> Talk about this task only
+        <Sparkles size={12} /> Talk about this task
       </p>
-      <div className="flex-1 space-y-2 overflow-y-auto p-3">
-        {t.comments.length === 0 && (
-          <div className="space-y-1.5 text-xs text-muted">
-            <p>Ask anything about this task. Try:</p>
-            {["Break it down for me", "I don't think I can finish this today", "Done means it's live on my domain"].map((s) => (
-              <button key={s} onClick={() => setText(s)} className="block rounded-full border border-line px-2.5 py-1 hover:bg-hover">{s}</button>
-            ))}
-          </div>
-        )}
-        {t.comments.map((c) => (
-          <div key={c.id} className={cn("max-w-[90%] rounded-lg px-3 py-2 text-sm", c.source === "ai" ? "bg-wash" : "ml-auto bg-ink text-paper")}>
-            <p className="whitespace-pre-wrap">{c.body}</p>
-            {c.source === "ai" && c.change_set && <ChangeSetCard taskId={t.id} commentId={c.id} cs={c.change_set} area={t.area} onApplied={onChanged} />}
-            {c.source === "ai" && c.options && c.options.length > 0 && <TaskOptions taskId={t.id} commentId={c.id} options={c.options} onApplied={onChanged} />}
-            <p className={cn("mt-0.5 text-[10px]", c.source === "ai" ? "text-muted" : "text-paper/60")}>
-              {c.source === "mobile" ? "from phone · " : ""}{hm(c.created_at)}{c.intent && c.intent !== "note" && c.source !== "ai" ? ` · ${c.intent.replace("_", " ")}` : ""}
-            </p>
-          </div>
-        ))}
-        {busy && <div className="ai-aura rounded-lg px-3 py-2 text-xs text-muted">Thinking about “{t.title}”…</div>}
-        <ErrorText error={error} />
-        <div ref={end} />
-      </div>
-      <form className="flex gap-2 border-t border-line p-2.5" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-        <MicButton onText={setText} />
-        <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Message about this task…" disabled={busy} />
-        <Button variant="primary" disabled={busy || !text.trim()} aria-label="Send"><Send size={14} /></Button>
-      </form>
+      <ErrorText error={error} />
+      {sid && <AssistantChat sessionId={sid} onChanged={onChanged} className="min-h-0 flex-1" placeholder={`About “${t.title}”…`}
+        starters={["Break it down for me", "I can't finish this today, move it to tomorrow evening", "Remind me 10 minutes before"]} />}
     </Card>
   );
 }

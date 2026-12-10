@@ -1,13 +1,13 @@
-import { ArrowUpRight, Check, Flame, Lightbulb, MessageCircle, Play, Search, Sparkles, Star, Timer, TrendingUp, Zap } from "lucide-react";
+import { ArrowUpRight, Check, Flame, Lightbulb, MessageCircle, Play, Sparkles, Star, Timer, TrendingUp, Zap } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { Block, Dashboard, Task } from "../api";
 import { api, hm, mins } from "../api";
 import { DayRibbon } from "../components/DayRibbon";
-import { NudgeCard } from "../components/NudgeCard";
 import { YourDay } from "../components/YourDay";
 import { cn } from "../components/ui";
 import { AREA_LABEL, areaColor, areaOf } from "../lib/areas";
 import { isoDay, openGoalPage, openTaskPage } from "../lib/router";
+import { STATUS, blockStatus, tint } from "../lib/status";
 
 interface Insights {
   stats: { focus_today_min: number; focus_yesterday_min: number; blocks_done: number; blocks_planned: number; streak_days: number;
@@ -22,7 +22,7 @@ const hrs = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).p
 
 // The Dashboard (owner's reference: lavender, big rounded tiles, a violet hero, activity bars, a week
 // strip and a to-do list). Everything clickable leads to the task's page, where its chat lives.
-export function DashboardView({ dash, tasks, version, onChanged, onReview, onChat, onPalette }: {
+export function DashboardView({ dash, tasks, version, onChanged, onReview, onChat }: {
   dash: Dashboard; tasks: Record<number, Task>; version: number; onChanged: () => void; onReview: () => void;
   onChat: (prefill: string) => void; onPalette: () => void;
 }) {
@@ -40,8 +40,8 @@ export function DashboardView({ dash, tasks, version, onChanged, onReview, onCha
     <div className="space-y-5">
       <section className="grid gap-5 xl:grid-cols-12">
         <div className="space-y-3 xl:col-span-7">
-          <p className="text-sm text-muted">{greeting()} · {new Date().toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}</p>
-          <AskBar onChat={onChat} onPalette={onPalette} />
+          <p className="text-sm text-muted">{new Date().toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}</p>
+          <h1 className="text-3xl font-semibold tracking-tight">{greeting()}</h1>
         </div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:col-span-5">
           <Stat label="Focus today" value={st ? hrs(st.focus_today_min) : "–"} delta={st ? st.focus_today_min - st.focus_yesterday_min : 0} unit="m" />
@@ -58,7 +58,6 @@ export function DashboardView({ dash, tasks, version, onChanged, onReview, onCha
       </section>
 
       <YourDay blocks={blocks} version={version} onReview={onReview} onChanged={onChanged} />
-      <NudgeCard version={version} onChanged={onChanged} onChat={onChat} />
 
       <section className="grid gap-5 lg:grid-cols-12">
         <WeekSchedule version={version} className="lg:col-span-7" />
@@ -81,19 +80,6 @@ export function DashboardView({ dash, tasks, version, onChanged, onReview, onCha
 
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; };
 
-function AskBar({ onChat, onPalette }: { onChat: (t: string) => void; onPalette: () => void }) {
-  const [q, setQ] = useState("");
-  return (
-    <form onSubmit={(e) => { e.preventDefault(); if (q.trim()) onChat(q.trim()); }}
-      className="flex items-center gap-3 border-b-2 border-line pb-2 focus-within:border-accent">
-      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask Tempus or plan something…"
-        className="min-w-0 flex-1 bg-transparent font-display text-3xl tracking-tight outline-none placeholder:text-ink/80" />
-      <button type="button" onClick={onPalette} title="Search tasks & commands (Ctrl K)"
-        className="grid h-10 w-10 place-items-center rounded-full bg-paper shadow-sm hover:text-accent"><Search size={18} /></button>
-    </form>
-  );
-}
-
 function Stat({ label, value, delta, unit, icon }: { label: string; value: string; delta?: number; unit?: string; icon?: React.ReactNode }) {
   return (
     <div className="space-y-1">
@@ -110,7 +96,8 @@ function Stat({ label, value, delta, unit, icon }: { label: string; value: strin
   );
 }
 
-// The violet hero: what you're on right now, how long is left, and one click into its page.
+// What you're on right now: lit in its status colour (green while running, cyan before it starts),
+// time left, progress, and one click into its page.
 function NowCard({ dash, tasks, onChanged, className }: { dash: Dashboard; tasks: Record<number, Task>; onChanged: () => void; className?: string }) {
   const b = dash.current;
   const task = b?.task_id ? tasks[b.task_id] : undefined;
@@ -118,45 +105,50 @@ function NowCard({ dash, tasks, onChanged, className }: { dash: Dashboard; tasks
   const left = b ? Math.max(0, Math.round((new Date(b.end_at).getTime() - now) / 60000)) : 0;
   const total = b ? Math.max(1, (new Date(b.end_at).getTime() - new Date(b.start_at).getTime()) / 60000) : 1;
   const steps = task?.checklist ?? [];
+  const st = b ? blockStatus(b) : null;
+  const color = st ? STATUS[st].color : "var(--color-line)";
   const open = () => (b?.task_id ? openTaskPage(b.task_id) : b?.kind === "goal" && dash.focus && "goal" in dash.focus && dash.focus.goal ? openGoalPage(dash.focus.goal.slug) : undefined);
   return (
-    <div className={cn("relative flex min-h-[230px] flex-col overflow-hidden rounded-[26px] bg-gradient-to-br from-[#8f73ff] via-accent to-[#6b4bea] p-5 text-white shadow-[0_18px_40px_-18px] shadow-accent", className)}>
-      <div className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-white/10" />
-      <div className="pointer-events-none absolute -bottom-16 -left-6 h-44 w-44 rounded-full bg-white/10" />
+    <div className={cn("tile relative flex min-h-[230px] flex-col overflow-hidden p-5", st === "progress" && "glow-progress", className)}
+      style={{ background: st ? tint(st, 10) : undefined, borderColor: st ? `color-mix(in srgb, ${color} 45%, transparent)` : undefined }}>
+      <div className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full blur-3xl" style={{ background: color, opacity: 0.18 }} />
       <div className="flex items-start justify-between">
-        <p className="text-sm font-medium text-white/80">{b ? (b.status === "active" ? "In progress" : "Now") : "Nothing running"}</p>
+        <p className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider" style={{ color }}>
+          <span className={cn("h-2 w-2 rounded-full", st === "progress" && "animate-pulse")} style={{ background: color }} />
+          {b ? STATUS[st!].label : "Nothing running"}
+        </p>
         {b && (
           <div className="flex gap-1.5">
-            {b.task_id && <button onClick={() => openTaskPage(b.task_id!)} title="Talk about this task" className="grid h-8 w-8 place-items-center rounded-full bg-white/20 hover:bg-white/30"><MessageCircle size={15} /></button>}
-            <button onClick={open} title="Open" className="grid h-8 w-8 place-items-center rounded-full bg-white/20 hover:bg-white/30"><ArrowUpRight size={16} /></button>
+            {b.task_id && <button onClick={() => openTaskPage(b.task_id!)} title="Talk about this task" className="grid h-8 w-8 place-items-center rounded-full border border-line hover:bg-hover"><MessageCircle size={15} /></button>}
+            <button onClick={open} title="Open" className="grid h-8 w-8 place-items-center rounded-full border border-line hover:bg-hover"><ArrowUpRight size={16} /></button>
           </div>
         )}
       </div>
       {b ? (
         <>
-          <p className="mt-2 line-clamp-2 font-display text-xl leading-snug">{b.title}</p>
-          {task?.deadline && <p className="text-xs text-white/75">due {new Date(task.deadline).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}</p>}
+          <p className="mt-2 line-clamp-2 text-xl font-semibold leading-snug">{b.title}</p>
+          {task?.deadline && <p className="text-xs text-muted">due {new Date(task.deadline).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}</p>}
           <div className="mt-auto space-y-2 pt-4">
             <div className="flex items-end gap-2">
-              <span className="font-display text-5xl tabular-nums leading-none">{left}</span>
-              <span className="pb-1 text-xs text-white/80">min left · {hm(b.start_at)}–{hm(b.end_at)}{steps.length ? ` · ${steps.filter((x) => x.done).length}/${steps.length} steps` : ""}</span>
+              <span className="text-5xl font-semibold tabular-nums leading-none" style={{ color }}>{left}</span>
+              <span className="pb-1 text-xs text-muted">min left · {hm(b.start_at)}–{hm(b.end_at)}{steps.length ? ` · ${steps.filter((x) => x.done).length}/${steps.length} steps` : ""}</span>
             </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-white/25"><div className="h-full rounded-full bg-white" style={{ width: `${Math.min(100, (1 - left / total) * 100)}%` }} /></div>
+            <div className="h-1.5 overflow-hidden rounded-full bg-hover"><div className="h-full rounded-full" style={{ width: `${Math.min(100, (1 - left / total) * 100)}%`, background: color }} /></div>
             {b.task_id && (
               <div className="flex gap-2 pt-1">
                 {b.status === "planned" && (
                   <button onClick={() => api(`/blocks/${b.id}/start`, { method: "POST" }).then(onChanged)}
-                    className="flex items-center gap-1 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-accent"><Play size={12} /> Start</button>
+                    className="flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold text-black" style={{ background: "var(--color-s-progress)" }}><Play size={12} /> Start</button>
                 )}
-                <button onClick={() => openTaskPage(b.task_id!)} className="rounded-full bg-white/20 px-3 py-1.5 text-xs font-medium hover:bg-white/30">Open task</button>
+                <button onClick={() => openTaskPage(b.task_id!)} className="rounded-full border border-line px-3 py-1.5 text-xs font-medium hover:bg-hover">Open task</button>
               </div>
             )}
           </div>
         </>
       ) : (
         <div className="mt-auto">
-          <p className="font-display text-xl">{dash.next[0] ? dash.next[0].title : "Your day is clear"}</p>
-          <p className="text-xs text-white/80">{dash.next[0] ? `next at ${hm(dash.next[0].start_at)}` : "Ask Tempus to plan something"}</p>
+          <p className="text-xl font-semibold">{dash.next[0] ? dash.next[0].title : "Your day is clear"}</p>
+          <p className="text-xs text-muted">{dash.next[0] ? `next at ${hm(dash.next[0].start_at)}` : "Ask Tempus to plan something"}</p>
         </div>
       )}
     </div>
@@ -167,14 +159,14 @@ function UpNext({ blocks, className }: { blocks: Block[]; className?: string }) 
   return (
     <div className={cn("tile flex flex-col gap-3 p-5", className)}>
       <p className="flex items-center justify-between font-semibold">Up next <Timer size={16} className="text-muted" /></p>
-      {blocks.length === 0 && <p className="text-sm text-muted">Nothing else planned today.</p>}
+      {blocks.length === 0 && <p className="text-sm text-muted">Nothing planned next.</p>}
       {blocks.slice(0, 4).map((b) => (
         <button key={b.id} onClick={() => (b.task_id ? openTaskPage(b.task_id) : b.goal_slug ? openGoalPage(b.goal_slug) : undefined)}
           className="group flex items-center gap-3 rounded-2xl bg-wash px-3 py-2.5 text-left transition hover:bg-accent-soft">
           <span className="h-9 w-1.5 shrink-0 rounded-full" style={{ background: areaColor(b.area) }} />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium">{b.title}</span>
-            <span className="text-xs text-muted">{hm(b.start_at)}–{hm(b.end_at)} · {b.kind === "goal" ? "goal" : AREA_LABEL[areaOf(b.area)]}</span>
+            <span className="text-xs text-muted">{isoDay(new Date(b.start_at)) !== isoDay(new Date()) ? `${new Date(b.start_at).toLocaleDateString([], { weekday: "short" })} ` : ""}{hm(b.start_at)}–{hm(b.end_at)} · {b.kind === "goal" ? "goal" : AREA_LABEL[areaOf(b.area)]}</span>
           </span>
           {b.task_id && <MessageCircle size={15} className="text-muted opacity-0 transition group-hover:opacity-100" />}
         </button>

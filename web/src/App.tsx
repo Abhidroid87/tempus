@@ -1,13 +1,12 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
-import type { Dashboard, Ghost, Task, TaskDetail } from "./api";
+import type { Dashboard, Ghost, ProfileDoc, Task, TaskDetail } from "./api";
 import { ApiError, api, captureKeyFromUrl, clearKey, getKey, setKey } from "./api";
-import { ChatDrawer } from "./components/ChatDrawer";
+import { ChatView } from "./views/ChatView";
+import { subscribeLive } from "./lib/live";
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
 import { DayFillDialog } from "./components/DayFill";
-import { DriftNudge } from "./components/DriftNudge";
 import { CompleteDialog, PauseDialog } from "./components/FocusCard";
 import { FocusMode } from "./components/FocusMode";
-import { FreeTimePrompt } from "./components/FreeTimePrompt";
 import { ReviewDialog } from "./components/ReviewDialog";
 import { TopNav } from "./components/TopNav";
 import { TaskForm } from "./components/TaskForm";
@@ -44,7 +43,7 @@ export function App() {
   const [review, setReview] = useState(false);
   const [focus, setFocus] = useState(false);
   const [dialog, setDialog] = useState<"pause" | "done" | null>(null);
-  const [interviewReq, setInterviewReq] = useState(0);
+  const [interviewReq, setInterviewReq] = useState(false);
   const [chatPrefill, setChatPrefill] = useState<string | undefined>();
   const [fillOpen, setFillOpen] = useState(false);
 
@@ -63,15 +62,27 @@ export function App() {
     }
   }, []);
 
-  // 30 s refresh only while the tab is visible: no background load when you're elsewhere.
+  // Live: refresh whenever anything changes (this browser, the phone or the AI); a slow safety-net poll
+  // only while the tab is visible, and a refresh when you come back to it.
   useEffect(() => {
     if (!authed) return;
     refresh();
+    const stop = subscribeLive(() => { if (document.visibilityState === "visible") void refresh(); });
     const tick = () => { if (document.visibilityState === "visible") refresh(); };
-    const id = setInterval(tick, 30_000);
+    const id = setInterval(tick, 5 * 60_000);
     document.addEventListener("visibilitychange", tick);
-    return () => { clearInterval(id); document.removeEventListener("visibilitychange", tick); };
+    return () => { stop(); clearInterval(id); document.removeEventListener("visibilitychange", tick); };
   }, [authed, refresh]);
+
+  // The profile interview is asked once, on the Profile page, never in chat.
+  useEffect(() => {
+    if (!authed) return;
+    api<ProfileDoc>("/profile/doc").then((p) => {
+      let asked = false;
+      try { asked = !!localStorage.getItem("tempus.profileAsked"); localStorage.setItem("tempus.profileAsked", "1"); } catch { /* ignore */ }
+      if (!p.interview_done && !asked) { setInterviewReq(true); go("memory"); }
+    }).catch(() => undefined);
+  }, [authed]);
 
   // Clicking a task opens its page (details, notes, chat); the form is for new tasks and schedule edits.
   const editTask = useCallback((id: number | null) => setForm({ open: true, taskId: id }), []);
@@ -80,7 +91,7 @@ export function App() {
   const focusTask = dash?.focus && "id" in dash.focus ? (dash.focus as TaskDetail) : null;
 
   const actions = useMemo<PaletteAction[]>(() => [
-    ...VIEWS.map((v) => ({ id: `go-${v}`, group: "Go to", label: { today: "Dashboard", tracker: "Time tracker", chat: "Chat", tasks: "Tasks", calendar: "Calendar", plans: "Plans & backlog", goals: "Goals & finance", analytics: "Analytics", memory: "What Tempus knows", task: "Task", goal: "Goal" }[v], run: () => go(v) })),
+    ...VIEWS.map((v) => ({ id: `go-${v}`, group: "Go to", label: { today: "Dashboard", tracker: "Time tracker", chat: "Chat", tasks: "Tasks", calendar: "Calendar", plans: "Plans & backlog", goals: "Goals & finance", analytics: "Analytics", memory: "Profile & what Tempus knows", task: "Task", goal: "Goal" }[v], run: () => go(v) })),
     { id: "add", group: "Do", label: "Add a task", hint: "verified before it's saved", run: () => openTask(null) },
     { id: "chat", group: "Do", label: "Plan with chat", run: () => go("chat") },
     ...(dash?.next[0] && dash.next[0].status === "planned" && !current ? [{ id: "start", group: "Do", label: `Start: ${dash.next[0].title}`, run: () => api(`/blocks/${dash.next[0].id}/start`, { method: "POST" }).then(refresh) }] : []),
@@ -89,7 +100,7 @@ export function App() {
     ...(current ? [{ id: "done", group: "Do", label: "Complete current block", run: () => setDialog("done") }] : []),
     { id: "review", group: "Do", label: "End-of-day review", run: () => setReview(true) },
     { id: "fill", group: "Do", label: "Fill my free time (profile-based day strategy)", run: () => setFillOpen(true) },
-    { id: "profile", group: "Settings", label: "Edit my profile (what I do, want, why, how I work)", run: () => { go("chat"); setInterviewReq((n) => n + 1); } },
+    { id: "profile", group: "Settings", label: "My profile (About me, the interview)", run: () => go("memory") },
     { id: "today", group: "Go to", label: "Jump to today", run: () => go("today", isoDay(new Date())) },
     { id: "theme", group: "Settings", label: "Toggle theme (light / dark / system)", run: () => { cycleTheme(); } },
   ], [dash, current, openTask, refresh]);
@@ -101,11 +112,11 @@ export function App() {
     <div className="flex min-h-screen">
       <main className="min-w-0 flex-1">
         <TopNav view={view} version={version} onReview={() => setReview(true)} onAdd={() => openTask(null)}
+          onChanged={refresh} onChat={(t) => { setChatPrefill(t); go("chat"); }}
           onPalette={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))} />
         <div className="mx-auto max-w-[1400px] p-5">
           <ErrorText error={error} />
-          {view === "chat" && <ChatDrawer open asPage onClose={() => go("today")} onChanged={refresh}
-            onGhost={(g) => { setGhost(g); if (g) go("today"); }} interviewRequest={interviewReq} prefill={chatPrefill} />}
+          {view === "chat" && <ChatView onChanged={refresh} prefill={chatPrefill} />}
           {view === "tasks" && <TasksView version={version} onChanged={refresh} />}
           {view === "goal" && goalSlug && <GoalPage slug={goalSlug} onChanged={refresh} onBack={() => history.back()} />}
           {view === "task" && taskId !== null && <TaskPage taskId={taskId} onEdit={editTask} onChanged={refresh} onBack={() => history.back()} />}
@@ -121,7 +132,7 @@ export function App() {
           <Suspense fallback={<p className="text-sm text-muted">Loading view…</p>}>
             {view === "goals" && <GoalsFinanceView goals={dash.goals} version={version} onChanged={refresh} />}
             {view === "analytics" && <AnalyticsView version={version} />}
-            {view === "memory" && <MemoryView version={version} onProfile={() => { go("chat"); setInterviewReq((n) => n + 1); }} />}
+            {view === "memory" && <MemoryView version={version} startInterview={interviewReq} onInterviewDone={() => setInterviewReq(false)} />}
           </Suspense>
         </div>
       </main>
@@ -131,8 +142,6 @@ export function App() {
       <CommandPalette actions={actions} tasks={Object.values(tasks)} onOpenTask={openTask} />
       <ReviewDialog open={review} onClose={() => setReview(false)} onDone={refresh} />
       <DayFillDialog open={fillOpen} onClose={() => setFillOpen(false)} onDone={refresh} />
-      <DriftNudge onChanged={refresh} />
-      <FreeTimePrompt onChanged={refresh} onChat={(t) => { setChatPrefill(t); go("chat"); }} />
       {focus && current && (
         <FocusMode block={current} task={focusTask} onExit={() => setFocus(false)} onPause={() => setDialog("pause")} onComplete={() => setDialog("done")} />
       )}

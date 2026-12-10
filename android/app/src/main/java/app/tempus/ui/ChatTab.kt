@@ -33,13 +33,15 @@ import kotlinx.serialization.json.put
  * phone; when your PC is on, its model answers one question at a time and proposes something you
  * confirm here. Task-specific talk lives on each task's page.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ChatTab(repo: Repository, snap: Snapshot, act: (String, suspend () -> Unit) -> Unit) {
     var text by remember { mutableStateOf(UiRequests.chat.value ?: "") }
     LaunchedEffect(Unit) { UiRequests.chat.value = null }
     val list = rememberLazyListState()
     val msgs = snap.chat
-    LaunchedEffect(msgs.size) { if (msgs.isNotEmpty()) list.animateScrollToItem(msgs.size - 1) }
+    val typing = WindowInsets.isImeVisible
+    LaunchedEffect(msgs.size, typing) { if (msgs.isNotEmpty()) list.animateScrollToItem(msgs.size - 1) }  // newest stays above the keyboard
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {

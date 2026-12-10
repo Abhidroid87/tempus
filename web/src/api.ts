@@ -49,7 +49,7 @@ export interface Block {
   id: number; task_id: number | null; anchor_id: number | null; start_at: string; end_at: string;
   status: string; why: string; title: string; kind?: "task" | "goal" | "routine"; area?: string; goal_slug?: string | null;
 }
-export interface ChecklistItem { id: string; title: string; done: boolean }
+export interface ChecklistItem { id: string; title: string; done: boolean; notes?: string }
 export interface TaskOption { key: string; label: string; detail: string; kind: string; minutes: number; until: string; chosen?: boolean }
 export interface ChangeRow { id: string; field: string; label: string; key?: string; from?: unknown; to: unknown }
 export interface ChangeSet {
@@ -155,3 +155,31 @@ export interface DailyAnalytics {
 
 // Refetch helper: a number that changes whenever something mutates data, so views reload.
 export type Reload = { version: number; bump: () => void };
+
+// ---- assistant (contract: web/AGENTS.md "Backend contract")
+export type FocusKind = "general" | "task" | "goal" | "plan" | "day" | "new_task";
+export interface PipelineStage { stage: string; detail: string; ms: number }
+export interface SkillTrace { skill: string; read: boolean; wrote: string[] }
+export interface ChangeLine { text: string; ok: boolean; op: string; task_id?: number | null }
+export interface PendingAction { id: string; op: string; label: string; task_id?: number }
+export interface AssistantCard {
+  kind: "changes" | "which" | "info";
+  status?: "applied" | "pending" | "undone" | "superseded";
+  lines?: ChangeLine[];
+  actions?: PendingAction[];
+  candidates?: { kind: "task" | "plan"; id: number; title: string; detail?: string }[];
+  answered?: boolean;
+  trace?: SkillTrace[];
+  pipeline?: PipelineStage[];
+}
+export interface AssistantMsg { id: number; session_id: number; role: "user" | "assistant"; content: string; card: AssistantCard | null; created_at: string }
+export interface ChatSessionInfo {
+  id: number; title: string; focus_kind: FocusKind; focus_id: number | null; focus_label: string;
+  status: "open" | "archived"; summary: string; pending: number; updated_at: string; messages?: AssistantMsg[];
+}
+export interface FocusOptions {
+  tasks: { id: number; title: string; area: string; next_at: string | null; minutes: number }[];
+  goals: { id: number; title: string; area: string }[];
+  plans: { id: number; title: string; status: string }[];
+}
+export interface ProfileDoc { doc: string; sections: string[]; interview_done: boolean; updated_at?: string | null }

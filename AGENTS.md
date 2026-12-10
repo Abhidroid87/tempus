@@ -27,7 +27,9 @@ This file is the contract for every coding session. Read it fully before changin
    - Every Ollama call passes `num_thread` (`TEMPUS_OLLAMA_NUM_THREAD`, half the cores) and `keep_alive=5m`.
      Ollama runs as a CPU-quota'd *user* systemd unit, started only by `tempus up`.
    - BLAS is pinned to 1 thread in containers. No background loops, no polling faster than 15 minutes,
-     no embedding during the day (the nightly review embeds in a batch).
+     no embedding during the day (the nightly review embeds in a batch). Owner-approved exceptions
+     (2026-12-10), both event-driven and inside the API process: the debounced push after each change
+     (`services/live.py`) and the Supabase Realtime listener for phone ops (`services/realtime.py`).
    - Heavy libraries stay out of the API image: PyMC lives only in `batch/`. GLiNER2 (Phase 1b) must
      lazy-load and unload after idle.
 3. **Local-first; cloud only as an opt-in relay.** The Supabase relay (`api/tempus/relay.py`,
@@ -45,7 +47,9 @@ This file is the contract for every coding session. Read it fully before changin
 6. **Postgres is the source of truth.** The vault is a projection plus two input channels (journals, inbox).
 7. **Never schedule without consent for new plans.** Strategies stay in `pending_strategy`, `negotiating` or
    `awaiting_confirmation` until the owner picks an option. Automatic replans cover only what is already
-   agreed: tasks the owner added, AI-generated Tier 3 practice, pauses and completions.
+   agreed: tasks the owner added, AI-generated Tier 3 practice, pauses and completions. A chat request is
+   consent (owner's call, 2026-12-10): the assistant applies what you asked at once and offers Undo;
+   "Ask before changing" switches it back to Apply.
 8. **All changes go through Alembic.** Never edit an applied migration; add a new revision. Status columns use
    CHECK constraints, not ENUMs. Embedding columns are `vector(768)` (nomic-embed-text); a different embed
    model needs a migration.
@@ -93,6 +97,46 @@ This file is the contract for every coding session. Read it fully before changin
 - `replan()` is the **only** writer of `planned` blocks. The DB `EXCLUDE` constraint
   `schedule_blocks_no_overlap` enforces zero overlap independently.
 
+## The assistant (chat and every task's chat)
+
+`services/agent.py` + `skills/` + `routers/assistant.py`; UI contract in `web/AGENTS.md`. The model only
+understands; facts come from code. Each message runs a fixed, recorded pipeline (shown under each reply):
+
+1. **route** (small call, `ROUTE_SCHEMA`): question / change / plan_day / cleanup / reminders / talk, and
+   which task or goal it's about. Ambiguous names, or a different task than this chat's, get "Are you
+   talking about…?" before anything changes.
+2. **gather**: only the skills that intent needs (`NEEDS`) contribute facts (`skills/*.read`).
+3. **plan & act** (`SCHEMA`): the model writes its plan steps, then actions from a closed set
+   (create/update/move/drop/defer task, add steps, set reminder, create/update/drop goal, fill free time,
+   start a plan) and facts to remember.
+4. **check**: `validate()` plus a dry run in a rolled-back SAVEPOINT (`preview()`). A slot that's taken, an
+   unknown id, no room, or **pushing a fixed item aside** counts as a problem.
+5. **repair**: problems go back to the model once (evaluator-optimizer); kept only if it's better.
+6. **apply & report**: `execute()` + one replan; the reply lines are read back from the schedule
+   (`report()`), never taken from the model. Undo records live on the card.
+7. **learn**: `profile.remember()` adds facts to the About me document.
+
+Rules: free-time questions are answered by code (`free_answer`), not the model. A reply that claims a
+change without one is replaced (`CLAIM`). Questions never change anything. Created or changed tasks are
+filled in afterwards (`autosteps.enrich`: steps, how to approach it, suggestions, under the person's own
+words in the notes). **Skills** (`skills/`): context, schedule, timeline, reminders, rewards, cognitive; each has
+`read`, owned `ops`, and optionally a background `check` (n8n `tempus-skill-*.json`, `POST /v1/ai/skills/<key>/check`).
+**Goals** default to flexible (`goals.per_week`, `services/goalsessions.py`: weekly sessions as tasks the solver
+fits around everything else); a fixed slot only when a time was named.
+**Evals**: `api/evals/chat_cases.yaml` (real conversations) and `python -m evals.chat_eval` against the live
+model, all in a rolled-back transaction. Add a case for every failure you fix.
+Legacy: `services/chat.py` + `converse.py` still serve the phone's `chat.message` op until the phone moves to sessions.
+
+## Live sync and notifications
+
+- Any mutating `/v1` request bumps `live.version` (middleware in `main.py`): dashboards refresh via
+  `GET /v1/events` (SSE), and a debounced relay sync pushes to the phone 3 s later. `realtime.py` listens for
+  phone outbox inserts (Supabase migration `20261214000000_tempus_realtime.sql`); the 10-min n8n sync stays.
+- Suggestions, check-ins and feedback go to the bell and to desktop notifications (`web/src/lib/notify.ts`);
+  never pop-ups over the page. Phone: notification channels (`live/Reminders.kt`).
+- Reminder policy (`skills/reminders.py`): fixed or important items 10 min before (alarm if asked); deep work
+  (40+ min) 5 min before; short or flexible items at the start only.
+
 ## Web UI (Milestones 1 + 2)
 
 Views (hash routes, collapsible sidebar): Today (`#/today/YYYY-MM-DD`), Calendar (week timeblock +
@@ -107,7 +151,7 @@ guided end-of-day review (`/v1/review/shutdown` runs the nightly review early).
 - **Profile** (`/v1/profile`, `services/profile.py`): fixed interview questions; the model only
   summarises. `profile.context()` is prepended to plan drafts, chat routing, alignment and nightly
   practice; `profile.availability()` is the default time window for new work.
-- **Chat is a conversation** (`services/converse.py`): the model asks ONE question per turn, decides
+- **(Legacy, phone only) Chat is a conversation** (`services/converse.py`): the model asks ONE question per turn, decides
   itself whether you mean a long-term `goal` (gets a recurring anchor slot), a `goal_item` (a lesson/song
   inside a goal: `tasks.practice=true`, never scheduled alone, shown as a subtask in every slot of that
   goal until marked learned via `/v1/practice/{id}/note`), a `task` or a `plan` (the chat's answers fill the
@@ -139,15 +183,22 @@ guided end-of-day review (`/v1/review/shutdown` runs the nightly review early).
 - **`tempus reset`**: backs up DB, vault and anchors.yaml, then empties everything (and the Supabase mirror).
 - **Profile interview is adaptive** (`/v1/profile/interview`): the model picks each next question from the
   transcript; `/v1/profile/reset` forgets everything. Fixed `QUESTIONS` are only the offline fallback.
+  Asked once, on the Profile page, never in chat (`profile.interview_done`).
+- **About me** (`profile.doc`, Markdown with fixed sections): what every prompt reads (`profile.context`). It is
+  seeded from the interview, grown by `profile.remember()` from chats, edited by the owner, compacted nightly
+  above 4000 chars, and projected to the vault as Profile.md.
+- **UI work by another model/agent**: follow `web/AGENTS.md` (UI only, contract, `web/UI_CHANGELOG.md`).
 
 ## Design system (owner's references in design/refs/sample, git-ignored)
 
-- **PC**: top pill navigation (`components/TopNav.tsx`), lavender page, big rounded white `.tile` cards.
+- **PC**: true black by default, Notion-like flat `.tile` cards with hairline borders, top pill navigation
+  (`components/TopNav.tsx`). **Colour means status** (`web/src/lib/status.ts`, tokens `--color-s-*`): green in
+  progress, cyan planned, red missed/overdue, amber paused, dim green done.
   Dashboard (`views/DashboardView.tsx`, from pcdashboard.png): ask/search bar, stat counters (`/v1/insights`),
   violet "Now" hero, Up next, "Track your activity" bars, week schedule circles, today's to-do, Insights &
   feedback, today's timeline. Time tracker (`views/TrackerView.tsx`, from timetracker.png): gradient area tiles,
   status lanes, week grid with a now-line. Past days still use `TodayView`.
-- **Violet is reserved** for the AI and primary actions. Life areas are hue-separated from it
+- **Violet is reserved** for the AI and primary actions (the phone still uses the older lavender look until its round). Life areas are hue-separated from it
   (work cobalt, learning amber, health green, home coral, money teal, people rose) on PC and phone.
 - **Phone** (from mobile.png / dashmob.png): `Brand.kt` (lavender wash, SoftCard, one GlassCard per screen,
   Ring, PillNav with a centre +). Tabs Home / Schedule / Assistant / Stats; Add task, Settings, All tasks and

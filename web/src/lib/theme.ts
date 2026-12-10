@@ -1,8 +1,8 @@
-// Light / dark / system, remembered per browser. aw-webui ships the same three-way choice.
+// Dark (true black, the default) / light / system, remembered per browser.
 export type Theme = "light" | "dark" | "system";
 const KEY = "tempus.theme";
 
-export const getTheme = (): Theme => (localStorage.getItem(KEY) as Theme) || "system";
+export const getTheme = (): Theme => { try { return (localStorage.getItem(KEY) as Theme) || "dark"; } catch { return "dark"; } };
 
 export function applyTheme(t: Theme = getTheme()): void {
   const dark = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
