@@ -59,9 +59,9 @@ fun ScheduleScreen(snap: Snapshot, onAdd: () -> Unit, open: (Long?) -> Unit, ope
                 val count = snap.blocks.count { it.kind != "routine" && Instant.ofEpochMilli(ms(it.start_at)).atZone(zone).toLocalDate() == d }
                 Column(Modifier.width(52.dp).clip(RoundedCornerShape(26.dp)).background(if (on) Brand.Ink else MaterialTheme.colorScheme.surface)
                     .clickable { day = d }.padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(d.format(DateTimeFormatter.ofPattern("EEE")), fontSize = 12.sp, color = if (on) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
-                    Box(Modifier.padding(top = 6.dp).size(30.dp).clip(CircleShape).background(if (on) Color.White.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant),
-                        contentAlignment = Alignment.Center) { Text("${d.dayOfMonth}", fontWeight = FontWeight.SemiBold, color = if (on) Color.White else MaterialTheme.colorScheme.onSurface) }
+                    Text(d.format(DateTimeFormatter.ofPattern("EEE")), fontSize = 12.sp, color = if (on) Brand.OnInk else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Box(Modifier.padding(top = 6.dp).size(30.dp).clip(CircleShape).background(if (on) Color.Black.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center) { Text("${d.dayOfMonth}", fontWeight = FontWeight.SemiBold, color = if (on) Brand.OnInk else MaterialTheme.colorScheme.onSurface) }
                     Box(Modifier.padding(top = 6.dp).size(5.dp).clip(CircleShape).background(if (count > 0) Brand.Violet else Color.Transparent))
                 }
             }

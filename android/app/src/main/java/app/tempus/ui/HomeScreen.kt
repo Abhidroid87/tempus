@@ -28,8 +28,9 @@ import app.tempus.data.ms
 import kotlinx.coroutines.delay
 import java.util.Calendar
 
-/** Home: greeting, today's progress (the one glass card), the focus ring, the AI's one suggestion,
- *  the morning "are you in?", and today's tasks by state. Every task opens its page. */
+/** Home, as tiles: the block you're in (lit in its status colour), four stat tiles (progress, next up,
+ *  missed, earned), the morning "are you in?", the AI's one suggestion, and today's tasks by state.
+ *  Every task opens its page. Status colours: Brand.kt (Status). */
 @Composable
 fun HomeScreen(repo: Repository, snap: Snapshot, act: (String, suspend () -> Unit) -> Unit, open: (Long?) -> Unit,
                onSettings: () -> Unit, onAdd: () -> Unit, onAllTasks: () -> Unit, onActivity: () -> Unit) {
@@ -37,10 +38,9 @@ fun HomeScreen(repo: Repository, snap: Snapshot, act: (String, suspend () -> Uni
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Header(repo, snap, onSettings, onAdd, onActivity)
-        Text("Let's make\ntoday productive", fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.SemiBold)
         NotificationOptIn()
-        ProgressGlass(snap, now)
-        snap.current(now)?.let { FocusCard(repo, snap, it, now, act, open) }
+        (snap.current(now) ?: snap.paused(now))?.let { FocusCard(repo, snap, it, now, act, open) }
+        StatTiles(snap, now, open)
         MorningPlan(repo, snap, now, act)
         snap.day?.let { YourDayCard(it, act, repeat = { items -> repo.repeatDay(items) }) { r, h, t, n -> repo.reviewDay(r, h, t, n) } }
         snap.nudge?.let { n ->
@@ -82,66 +82,78 @@ private fun Header(repo: Repository, snap: Snapshot, onSettings: () -> Unit, onA
     }
 }
 
+/** Four tiles, two by two: today's progress, what's next, what was missed, what you earned. */
 @Composable
-private fun ProgressGlass(snap: Snapshot, now: Long) {
+private fun StatTiles(snap: Snapshot, now: Long, open: (Long?) -> Unit) {
     val today = snap.blocks.filter { it.kind != "routine" && sameDay(ms(it.start_at), now) }
     val done = today.count { it.status == "done" }
-    val pending = today.count { it.status in setOf("planned", "active", "paused") }
+    val missed = today.filter { Status.of(it, now) == Status.Missed }
+    val next = snap.upcoming(now).firstOrNull()
     val pct = if (today.isEmpty()) 0f else done.toFloat() / today.size
-    GlassCard(Modifier.fillMaxWidth()) {
-        Text("Today's progress", Modifier.padding(start = 20.dp, top = 18.dp), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Ring(pct, 116.dp, 16.dp) { Text("${(pct * 100).toInt()}%", fontSize = 24.sp, fontWeight = FontWeight.Bold) }
-            Spacer(Modifier.width(18.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Stat(Icons.Filled.DateRange, "${today.size}", "Total blocks")
-                Stat(Icons.Filled.CheckCircle, "$done", "Completed")
-                Stat(Icons.Filled.Refresh, "$pending", "Pending")
-                Stat(Icons.Filled.Star, "${snap.balance} min", "Earned")
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Tile(Modifier.weight(1f), "TODAY", Brand.Violet) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Ring(pct, 54.dp, 7.dp, color = Status.Progress) { Text("${(pct * 100).toInt()}%", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    Text("$done of ${today.size}\nblocks done", Modifier.padding(start = 10.dp), fontSize = 13.sp, lineHeight = 17.sp)
+                }
+            }
+            Tile(Modifier.weight(1f).clickable(enabled = next?.task_id != null) { open(next?.task_id) }, "NEXT UP", Status.Planned) {
+                Text(next?.title ?: "Nothing planned", fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                next?.let { Text("${hm(it.start_at)} – ${hm(it.end_at)}", fontSize = 12.sp, color = Status.Planned) }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Tile(Modifier.weight(1f).clickable(enabled = missed.isNotEmpty()) { open(missed.firstOrNull()?.task_id) }, "MISSED", Status.Missed) {
+                Text("${missed.size}", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = if (missed.isEmpty()) Brand.Muted else Status.Missed)
+                Text(missed.firstOrNull()?.title ?: "Nothing missed", fontSize = 12.sp, color = Brand.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Tile(Modifier.weight(1f), "EARNED", Status.Paused) {
+                Text("${snap.balance}", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Text("unlock minutes", fontSize = 12.sp, color = Brand.Muted)
             }
         }
     }
 }
 
 @Composable
-private fun Stat(icon: androidx.compose.ui.graphics.vector.ImageVector, value: String, label: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.8f)), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = Brand.Violet, modifier = Modifier.size(16.dp))
-        }
-        Column(Modifier.padding(start = 10.dp)) {
-            Text(value, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            Text(label, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun Tile(modifier: Modifier, label: String, color: Color, content: @Composable ColumnScope.() -> Unit) {
+    SoftCard(modifier.heightIn(min = 104.dp)) {
+        Box(Modifier.fillMaxWidth().height(2.dp).background(color))
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(label, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp, color = color)
+            content()
         }
     }
 }
 
-/** The focus ring (mobile reference): big countdown, and the controls you need mid-block. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FocusCard(repo: Repository, snap: Snapshot, b: RBlock, now0: Long, act: (String, suspend () -> Unit) -> Unit, open: (Long?) -> Unit) {
     val now = rememberNow(1_000)
     val task = b.task_id?.let { snap.tasks[it] }
     val start = snap.startedAt[b.id] ?: ms(b.start_at)
     val end = ms(b.end_at)
-    val left = (end - now).coerceAtLeast(0)
+    val paused = b.status == "paused"
+    // paused: the countdown stops where it was (the PC moves the rest of the task to a later block)
+    val pausedAt = remember(b.id, paused) { if (paused) now else 0L }
+    val left = (end - (if (paused) pausedAt else now)).coerceAtLeast(0)
     val pct = 1f - left.toFloat() / (end - start).coerceAtLeast(1)
-    val c = areaColor(task?.area ?: b.area)
+    val c = Status.of(b, now)  // green running, cyan about to start, amber paused
     var sheet by remember { mutableStateOf<String?>(null) }
-    SoftCard(Modifier.fillMaxWidth()) {
+    StatusCard(c, Modifier.fillMaxWidth()) {
         Row(Modifier.padding(start = 20.dp, end = 12.dp, top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(if (b.status == "active") "Focus in progress" else if (b.kind == "goal") "Goal session" else "Starts now",
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(when { paused -> "PAUSED"; b.status == "active" -> "IN PROGRESS"; b.kind == "goal" -> "GOAL SESSION"; else -> "STARTS NOW" },
+                    fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp, color = c)
                 Text(b.title, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             if (b.task_id != null) IconButton(onClick = { open(b.task_id) }) { Icon(Icons.Filled.Email, "Talk about this task", tint = Brand.Violet) }
         }
         Box(Modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
-            Ring(pct, 210.dp, 16.dp, color = c, track = c.copy(alpha = 0.12f)) {
+            Ring(pct, 210.dp, 16.dp, color = c, track = c.copy(alpha = 0.14f)) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("%d:%02d".format(left / 60000, (left / 1000) % 60), fontSize = 46.sp, fontWeight = FontWeight.Bold)
-                    Text("until ${hm(b.end_at)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (paused) "paused" else "until ${hm(b.end_at)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -151,8 +163,14 @@ private fun FocusCard(repo: Repository, snap: Snapshot, b: RBlock, now0: Long, a
         }
         if (b.task_id != null) Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
             RoundControl("+10") { act("10 more minutes") { repo.extend(b, 10) } }
-            if (b.status == "planned") RoundControl("▶", big = true) { act("Started") { repo.start(b) } }
-            else RoundControl("❚❚", big = true) { sheet = "pause" }
+            when (b.status) {
+                "planned" -> RoundControl("▶", big = true) { act("Started") { repo.start(b) } }
+                "paused" -> RoundControl("▶", big = true) {
+                    val next = snap.resumeTarget(b, System.currentTimeMillis())
+                    if (next != null) act("Resumed") { repo.start(next) } else act("Your PC is moving the rest; it shows up after the next sync") {}
+                }
+                else -> RoundControl("❚❚", big = true) { sheet = "pause" }
+            }
             RoundControl("✓") { sheet = "done" }
         }
     }
@@ -168,7 +186,7 @@ private fun FocusCard(repo: Repository, snap: Snapshot, b: RBlock, now0: Long, a
 private fun RoundControl(label: String, big: Boolean = false, onClick: () -> Unit) {
     Box(Modifier.size(if (big) 64.dp else 52.dp).clip(CircleShape).background(if (big) Brand.Ink else MaterialTheme.colorScheme.surfaceVariant)
         .clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Text(label, color = if (big) Color.White else MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = if (big) 20.sp else 15.sp)
+        Text(label, color = if (big) Brand.OnInk else MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = if (big) 20.sp else 15.sp)
     }
 }
 
@@ -201,8 +219,9 @@ private fun MorningPlan(repo: Repository, snap: Snapshot, now: Long, act: (Strin
 private fun TodayTasks(snap: Snapshot, now: Long, open: (Long?) -> Unit, onAll: () -> Unit) {
     val today = snap.blocks.filter { it.kind != "routine" && it.task_id != null && sameDay(ms(it.start_at), now) }
     val groups = listOf(
-        "To do" to today.filter { it.status == "planned" },
+        "To do" to today.filter { Status.of(it, now) == Status.Planned },
         "In progress" to today.filter { it.status in setOf("active", "paused") },
+        "Missed" to today.filter { Status.of(it, now) == Status.Missed },
         "Done" to today.filter { it.status == "done" },
     )
     var sel by remember { mutableIntStateOf(0) }
@@ -224,9 +243,13 @@ private fun TodayTasks(snap: Snapshot, now: Long, open: (Long?) -> Unit, onAll: 
 fun TaskCard(snap: Snapshot, b: RBlock, onClick: () -> Unit) {
     val t = b.task_id?.let { snap.tasks[it] }
     val c = areaColor(t?.area ?: b.area)
+    val st = Status.of(b)
     val (pLabel, pColor) = when ((t?.importance ?: 3).coerceIn(3, 5)) { 5 -> "Must happen" to Tier1; 4 -> "High priority" to Color(0xFFF08A24); else -> "Normal" to Brand.Muted }
-    SoftCard(Modifier.fillMaxWidth().clickable(onClick = onClick), radius = 22.dp) {
+    SoftCard(Modifier.fillMaxWidth().clickable(onClick = onClick), radius = 16.dp, border = st.copy(alpha = 0.35f)) {
+        Row(Modifier.height(IntrinsicSize.Min)) {
+        Box(Modifier.width(4.dp).fillMaxHeight().background(st))
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(Status.label(b).uppercase(), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp, color = st)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.clip(RoundedCornerShape(50)).background(pColor.copy(alpha = 0.10f)).padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -247,8 +270,9 @@ fun TaskCard(snap: Snapshot, b: RBlock, onClick: () -> Unit) {
             }
             t?.checklist?.takeIf { it.isNotEmpty() }?.let { steps ->
                 LinearProgressIndicator(progress = { steps.count { it.done }.toFloat() / steps.size }, Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
-                    color = c, trackColor = c.copy(alpha = 0.12f))
+                    color = st, trackColor = Brand.Raised)
             }
+        }
         }
     }
 }

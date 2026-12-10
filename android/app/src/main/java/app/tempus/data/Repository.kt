@@ -33,6 +33,7 @@ data class Snapshot(
     val comments: List<RComment> = emptyList(),
     val activity: List<RActivity> = emptyList(),
     val chat: List<RChat> = emptyList(),
+    val sessions: List<RChatSession> = emptyList(),
     val day: DayInfo? = null,
     val nudge: RNudge? = null,
     val stats: StatsInfo? = null,
@@ -44,8 +45,13 @@ data class Snapshot(
     val startedAt: Map<Long, Long> = emptyMap(),
 ) {
     val balance: Int get() = ledger.sumOf { if (it.kind == "earn") it.minutes else -it.minutes }
-    fun current(now: Long): RBlock? = blocks.firstOrNull { it.status == "active" }
+    // a block started and never finished stops being "now" an hour after its end (it's over)
+    fun current(now: Long): RBlock? = blocks.firstOrNull { it.status == "active" && ms(it.end_at) + 3_600_000L > now }
         ?: blocks.firstOrNull { it.kind != "routine" && it.status == "planned" && ms(it.start_at) <= now && ms(it.end_at) > now }
+    /** A block you paused whose time isn't over: shown as "Paused" with Resume. */
+    fun paused(now: Long): RBlock? = blocks.lastOrNull { it.status == "paused" && it.kind != "routine" && ms(it.end_at) > now }
+    /** Where the rest of a paused task went (the PC moves it), so Resume can start it now. */
+    fun resumeTarget(b: RBlock, now: Long): RBlock? = blocks.firstOrNull { it.task_id == b.task_id && it.id != b.id && it.status == "planned" && ms(it.end_at) > now }
     /** One task's conversation with the AI, oldest first (your unsent messages included). */
     fun thread(taskId: Long): List<RComment> = comments.filter { it.task_id == taskId }.sortedBy { ms(it.created_at) }
     fun goalThread(slug: String): List<RGoalComment> = goalComments.filter { it.goal_slug == slug }.sortedBy { ms(it.created_at) }
@@ -63,7 +69,7 @@ fun ms(iso: String): Long = OffsetDateTime.parse(iso).toInstant().toEpochMilli()
 class Repository(private val ctx: Context) {
     val settings = Settings(ctx)
     private val dao = TempusDb.get(ctx).dao()
-    private val api = Supabase(settings)
+    val api = Supabase(settings)  // also used by sync/Live.kt (refresh the session before listening)
     private val device = "${Build.MANUFACTURER} ${Build.MODEL}".take(60)
 
     val snapshot: Flow<Snapshot> = combine(dao.cacheFlow(), dao.outboxFlow()) { cache, outbox -> build(cache, outbox) }
@@ -157,6 +163,34 @@ class Repository(private val ctx: Context) {
     })
     suspend fun answerNudge(id: Long, action: String) = enqueue("nudge.answer", buildJsonObject { put("nudge_id", id); put("action", action) })
     suspend fun chat(text: String) = enqueue("chat.message", buildJsonObject { put("text", text) })
+
+    /** Tick a step or save its notes (the PC keeps the same steps; its assistant reads the notes). */
+    suspend fun updateChecklist(taskId: Long, items: List<ChecklistItem>) = enqueue("task.update", buildJsonObject {
+        put("task_id", taskId)
+        put("checklist", json.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(ChecklistItem.serializer()), items))
+    })
+
+    // ---- the assistant (same as the PC chat; the PC runs it and mirrors the result back)
+    /** A conversation about something; tasks and goals reuse theirs, new ones get a client key. */
+    fun sessionFor(snap: Snapshot, focusKind: String, focusId: Long? = null): RChatSession =
+        (if (focusKind in setOf("task", "goal") && focusId != null) snap.sessions.firstOrNull { it.focus_kind == focusKind && it.focus_id == focusId } else null)
+            ?: RChatSession(-System.currentTimeMillis(), "m-${UUID.randomUUID().toString().take(12)}", "New chat", focusKind, focusId,
+                if (focusKind == "task") "Task: ${focusId?.let { snap.tasks[it]?.title } ?: ""}" else focusName(focusKind))
+
+    suspend fun assistantSend(cs: RChatSession, text: String, mode: String) = enqueue("assistant.message", buildJsonObject {
+        if (cs.id > 0) put("session_id", cs.id)
+        cs.client_key?.let { put("client_key", it) }
+        put("focus_kind", cs.focus_kind); cs.focus_id?.let { put("focus_id", it) }
+        put("text", text); put("mode", mode)
+    })
+
+    suspend fun assistantOp(op: String, cs: RChatSession, extra: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {}) =
+        enqueue("assistant.$op", buildJsonObject {
+            if (cs.id > 0) put("session_id", cs.id)
+            cs.client_key?.let { put("client_key", it) }
+            put("mode", settings.chatMode)
+            extra()
+        })
     suspend fun answerProposal(messageId: String, accept: Boolean, edited: JsonObject? = null) = enqueue("chat.proposal", buildJsonObject {
         put("message_id", messageId.removePrefix("chat-").toLong()); put("accept", accept); edited?.let { put("proposal", it) }
     })
@@ -211,6 +245,7 @@ class Repository(private val ctx: Context) {
             "tempus_reward_ledger" to "select=*&order=created_at", "tempus_sync_state" to "select=*",
             "tempus_ai_activity" to "select=*&order=created_at.desc&limit=50",
             "tempus_chat" to "select=*&order=created_at",
+            "tempus_chat_sessions" to "select=*&order=updated_at.desc",
             "tempus_goal_comments" to "select=*&order=created_at",
         )
         for ((t, q) in tables) {
@@ -246,6 +281,8 @@ class Repository(private val ctx: Context) {
         val started = mutableMapOf<Long, Long>()
         val comments = rows("tempus_comments") { json.decodeFromJsonElement<RComment>(it) }.toMutableList()
         val chat = rows("tempus_chat") { json.decodeFromJsonElement<RChat>(it) }.sortedBy { ms(it.created_at) }.toMutableList()
+        val sessions = rows("tempus_chat_sessions") { json.decodeFromJsonElement<RChatSession>(it) }.toMutableList()
+        val cardState = mutableMapOf<String, String>() // chat message id -> status shown while the PC works on it
         val goalComments = rows("tempus_goal_comments") { json.decodeFromJsonElement<RGoalComment>(it) }.toMutableList()
         val goalApplied = mutableMapOf<String, String>()
         val chosen = mutableMapOf<String, String>() // comment id -> option key you tapped (not applied yet)
@@ -278,6 +315,26 @@ class Repository(private val ctx: Context) {
                 "chat.message" -> chat += RChat("local-${op.id}", "user", p["text"]!!.jsonPrimitive.content, null,
                     Instant.ofEpochMilli(op.createdAt).toString())
                 "chat.proposal" -> answered += "chat-${p["message_id"]!!.jsonPrimitive.content}"
+                "assistant.message" -> {
+                    val sid = p["session_id"]?.jsonPrimitive?.longOrNull
+                    val key = p["client_key"]?.jsonPrimitive?.contentOrNull
+                    val at = Instant.ofEpochMilli(op.createdAt).toString()
+                    chat += RChat("local-${op.id}", "user", p["text"]!!.jsonPrimitive.content, null, at, sid, key,
+                        if (op.state == "LOCAL") "sending" else "waiting")
+                    if (sid == null && key != null && sessions.none { it.client_key == key }) {
+                        val kind = p["focus_kind"]?.jsonPrimitive?.contentOrNull ?: "general"
+                        val fid = p["focus_id"]?.jsonPrimitive?.longOrNull
+                        sessions += RChatSession(-op.createdAt, key, "New chat", kind, fid,
+                            if (kind == "task") "Task: ${fid?.let { tasks[it]?.title } ?: ""}" else focusName(kind), updated_at = at)
+                    }
+                }
+                "assistant.undo" -> cardState["chat-${p["message_id"]!!.jsonPrimitive.content}"] = "undoing"
+                "assistant.choose" -> answered += "chat-${p["message_id"]!!.jsonPrimitive.content}"
+                "assistant.apply", "assistant.discard" -> {
+                    val sid = p["session_id"]?.jsonPrimitive?.longOrNull
+                    chat.filter { it.session_id == sid && it.card?.status == "pending" }
+                        .forEach { cardState[it.id] = if (op.op == "assistant.apply") "applying" else "superseded" }
+                }
                 "task.apply" -> applied["pc-${p["comment_id"]!!.jsonPrimitive.content}"] =
                     if (p["discard"]?.jsonPrimitive?.content == "true") "discarded" else "applied"
                 "nudge.answer" -> if (nudge?.id == p["nudge_id"]?.jsonPrimitive?.longOrNull) nudge = null
@@ -287,7 +344,10 @@ class Repository(private val ctx: Context) {
                 "goal.apply" -> goalApplied["g-${p["comment_id"]!!.jsonPrimitive.content}"] =
                     if (p["discard"]?.jsonPrimitive?.content == "true") "discarded" else "applied"
                 "task.update" -> p["task_id"]?.jsonPrimitive?.longOrNull?.let { id ->
-                    tasks[id]?.let { t ->
+                    if (p["checklist"] != null) tasks[id]?.let { t ->
+                        tasks[id] = t.copy(checklist = json.decodeFromJsonElement(kotlinx.serialization.builtins.ListSerializer(ChecklistItem.serializer()), p["checklist"]!!))
+                    }
+                    if (p["not_before"] != null || p["fixed"] != null || p["importance"] != null) tasks[id]?.let { t ->
                         tasks[id] = t.copy(not_before = p["not_before"]?.jsonPrimitive?.contentOrNull,
                             fixed = p["fixed"]?.jsonPrimitive?.booleanOrNull ?: t.fixed,
                             importance = p["importance"]?.jsonPrimitive?.intOrNull ?: t.importance,
@@ -309,6 +369,14 @@ class Repository(private val ctx: Context) {
                 }
             }
         }
+        // a message your PC couldn't run (bad request, unknown chat): show it with the reason and "Try again"
+        for (op in outbox.filter { it.op == "assistant.message" && it.state == "REJECTED" && System.currentTimeMillis() - it.createdAt < 24 * 3600_000L }) {
+            val p = json.parseToJsonElement(op.payload).jsonObject
+            val why = runCatching { json.parseToJsonElement(op.result ?: "{}").jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
+            chat += RChat("local-${op.id}", "user", p["text"]!!.jsonPrimitive.content, null, Instant.ofEpochMilli(op.createdAt).toString(),
+                p["session_id"]?.jsonPrimitive?.longOrNull, p["client_key"]?.jsonPrimitive?.contentOrNull, "error: ${why ?: "your PC couldn't run this"}")
+        }
+        chat.sortBy { ms(it.created_at) }
         return Snapshot(
             tasks = tasks, blocks = blocks.sortedBy { it.start_at },
             goals = rows("tempus_goals") { json.decodeFromJsonElement<RGoal>(it) },
@@ -320,7 +388,13 @@ class Repository(private val ctx: Context) {
             nudge = nudge, stats = stats,
             goalComments = goalComments.map { c -> goalApplied[c.id]?.let { st -> c.copy(change_set = c.change_set?.copy(status = st)) } ?: c },
             day = day,
-            chat = chat.map { m -> if (m.id in answered && m.card != null) m.copy(card = m.card.copy(answered = true)) else m },
+            chat = chat.map { m ->
+                var c = m.card
+                if (m.id in answered && c != null) c = c.copy(answered = true)
+                cardState[m.id]?.let { st -> c = c?.copy(status = st) }
+                m.copy(card = c)
+            },
+            sessions = sessions.sortedByDescending { it.updated_at },
             activity = rows("tempus_ai_activity") { json.decodeFromJsonElement<RActivity>(it) }.sortedByDescending { it.created_at },
             freeTime = rows("tempus_free_time") { json.decodeFromJsonElement<RFreeTime>(it) }.filter { ms(it.end_at) > System.currentTimeMillis() },
             ledger = ledger.values.sortedBy { it.created_at }, pc = pc, pendingOps = pending.size, startedAt = started,
@@ -328,6 +402,8 @@ class Repository(private val ctx: Context) {
     }
 
     private fun now() = Instant.now().toString()
+
+    private fun focusName(kind: String) = when (kind) { "day" -> "Plan my day"; "new_task" -> "New task"; "goal" -> "Goal"; else -> "Chat" }
 
     companion object {
         @Volatile private var instance: Repository? = null

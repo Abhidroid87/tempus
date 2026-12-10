@@ -16,6 +16,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Color
 import app.tempus.data.ChangeSet
 import app.tempus.data.RComment
 import app.tempus.data.RTask
@@ -40,10 +42,12 @@ fun TaskScreen(
     act: (String, suspend () -> Unit) -> Unit, onBack: () -> Unit,
 ) {
     val task = snap.tasks[taskId]
-    val thread = snap.thread(taskId)
-    var text by remember { mutableStateOf("") }
+    // this task's own conversation with the assistant (the same one as on the PC's task page)
+    val draft = remember(taskId) { repo.sessionFor(snap, "task", taskId) }
+    val cs = snap.sessions.firstOrNull { it.focus_kind == "task" && it.focus_id == taskId } ?: draft
+    val msgs = snap.chat.filter { cs.owns(it) }
     val list = rememberLazyListState()
-    LaunchedEffect(thread.size) { if (thread.isNotEmpty()) list.animateScrollToItem(thread.size + 1) }
+    LaunchedEffect(msgs.size) { if (msgs.isNotEmpty()) list.animateScrollToItem(list.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -52,21 +56,7 @@ fun TaskScreen(
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = {
-            Surface(tonalElevation = 3.dp) {
-                Row(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    MicButton(prompt = "About this task") { text = it }
-                    OutlinedTextField(
-                        text, { text = it }, Modifier.weight(1f), maxLines = 4, shape = RoundedCornerShape(18.dp),
-                        placeholder = { Text("About this task only: ask, add context, “not today”…") },
-                    )
-                    IconButton(enabled = text.isNotBlank() && task != null, onClick = {
-                        val body = text.trim(); text = ""
-                        act("Sent; Tempus answers on the next sync") { repo.comment(taskId, body) }
-                    }) { Icon(Icons.AutoMirrored.Filled.Send, "Send") }
-                }
-            }
-        },
+        bottomBar = { AssistantInput(repo, cs, act, placeholder = "About this task: ask, add context, “not today”…") },
     ) { pad ->
         if (task == null) {
             Box(Modifier.padding(pad).fillMaxSize(), contentAlignment = Alignment.Center) { Text("This task isn't on the phone yet. Sync and try again.") }
@@ -90,17 +80,62 @@ fun TaskScreen(
                     act(if (fixed) "Pinned; your PC moves the rest" else "Saved") { repo.updateTask(task.id, nb, fixed, imp, rm, alarm) }
                 }
             }
-            item {
-                Text("Conversation", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(top = 8.dp))
-                if (thread.isEmpty()) Text("Tell Tempus anything about this task: what “done” means, what blocks you, " +
-                    "or ask it to break the task down. It keeps what it learns.",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            item { Steps(task) { items -> act("Saved") { repo.updateChecklist(task.id, items) } } }
+            if (task.notes.isNotBlank()) item { TaskNotes(task.notes) }
+            item { Text("Talk about this task", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp)) }
+            if (msgs.isEmpty()) item { Text("Ask it to break this down, move it, or tell it what “done” means. It changes the task itself and shows you what changed.",
+                color = Brand.Muted, fontSize = 13.sp) }
+            assistantMessages(msgs, repo, cs, snap, act)
+        }
+    }
+}
+
+/** Steps: tick them, tap one to write what you did or your approach (the assistant reads it). */
+@Composable
+private fun Steps(t: RTask, onSave: (List<app.tempus.data.ChecklistItem>) -> Unit) {
+    if (t.checklist.isEmpty()) return
+    var openId by remember { mutableStateOf<String?>(null) }
+    val done = t.checklist.count { it.done }
+    SoftCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Steps", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text("$done/${t.checklist.size}", fontSize = 12.sp, color = Brand.Muted)
             }
-            items(thread, key = { it.id }) { c ->
-                Bubble(c, onApply = { rows, discard ->
-                    act(if (discard) "Discarded" else "Applying on your PC's next sync") { repo.applyChanges(taskId, c.id, rows, discard) }
-                }) { key -> act("Got it; your PC applies it on the next sync") { repo.chooseOption(taskId, c.id, key) } }
+            LinearProgressIndicator({ done / t.checklist.size.toFloat() }, Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                color = Status.Progress, trackColor = Brand.Raised)
+            t.checklist.forEach { c ->
+                Row(Modifier.fillMaxWidth().clickable { openId = if (openId == c.id) null else c.id }.padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(c.done, { v -> onSave(t.checklist.map { if (it.id == c.id) it.copy(done = v) else it }) },
+                        colors = CheckboxDefaults.colors(checkedColor = Status.Progress, checkmarkColor = Color.Black))
+                    Text(c.title + if (c.notes.isNotBlank()) "  ✎" else "", Modifier.weight(1f),
+                        color = if (c.done) Brand.Muted else Brand.Ink, fontSize = 14.sp)
+                }
+                if (openId == c.id) {
+                    var note by remember(c.id) { mutableStateOf(c.notes) }
+                    OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth().padding(start = 12.dp), minLines = 2,
+                        placeholder = { Text("What you did, your approach, what's left…") })
+                    TextButton(onClick = { onSave(t.checklist.map { if (it.id == c.id) it.copy(notes = note) else it }); openId = null },
+                        modifier = Modifier.padding(start = 4.dp)) { Text("Save note") }
+                }
+            }
+        }
+    }
+}
+
+/** The task's notes: what you said about it, then the AI's "How to approach it" and "Suggestions". */
+@Composable
+private fun TaskNotes(notes: String) {
+    SoftCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            notes.lines().filter { it.isNotBlank() }.forEach { line ->
+                when {
+                    line.startsWith("## ") -> Text(line.removePrefix("## ").uppercase(), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                        color = Brand.Violet, letterSpacing = 0.8.sp, modifier = Modifier.padding(top = 6.dp))
+                    line.startsWith("- ") -> Text("•  " + line.removePrefix("- "), fontSize = 14.sp)
+                    else -> Text(line, fontSize = 14.sp)
+                }
             }
         }
     }
@@ -119,17 +154,10 @@ private fun TaskHeader(t: RTask, snap: Snapshot) {
                 next?.let { AssistChip({}, { Text("next ${WHEN.format(Instant.ofEpochMilli(ms(it.start_at)))}") }) }
             }
             if (t.why.isNotBlank()) Text("Why: ${t.why}")
-            if (t.checklist.isNotEmpty()) {
-                Text("Subtasks", style = MaterialTheme.typography.labelLarge)
-                t.checklist.forEach { c ->
-                    Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(c.done, null); Text(c.title, Modifier.padding(start = 8.dp)) }
-                }
-            }
             if (t.context.isNotEmpty()) {
                 Text("What Tempus knows", style = MaterialTheme.typography.labelLarge)
                 t.context.forEach { (k, v) -> Text("• ${k.replace('_', ' ')}: $v", style = MaterialTheme.typography.bodyMedium) }
             }
-            if (t.notes.isNotBlank()) Text(t.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

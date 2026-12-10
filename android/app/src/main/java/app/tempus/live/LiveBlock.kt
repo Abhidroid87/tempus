@@ -52,8 +52,8 @@ object LiveBlock {
         val now = System.currentTimeMillis()
         scheduleNext(ctx, snap, now)
         val nm = NotificationManagerCompat.from(ctx)
-        val b = current(snap, now)
-        if (b == null || !allowed(ctx)) { nm.cancel(ID); return }
+        val b = current(snap, now) ?: snap.paused(now)
+        if (b == null || !allowed(ctx)) { nm.cancel(ID); NowPlaying.release(); return }
         ensureChannel(ctx)
         val task = b.task_id?.let { snap.tasks[it] }
         val start = snap.startedAt[b.id] ?: ms(b.start_at)
@@ -63,7 +63,7 @@ object LiveBlock {
         val nextStep = task?.checklist?.firstOrNull { !it.done }?.title
         val steps = task?.checklist.orEmpty()
         val text = buildString {
-            append(if (b.status == "active") "In progress" else "Starts now")
+            append(when (b.status) { "active" -> "In progress"; "paused" -> "Paused"; else -> "Starts now" })
             nextStep?.let { append(" · next: $it") }
             if (steps.isNotEmpty()) append(" · ${steps.count { it.done }}/${steps.size} steps")
         }
@@ -88,7 +88,15 @@ object LiveBlock {
             if (b.status == "active") n.addAction(0, "Pause", LiveReceiver.pending(ctx, LiveReceiver.PAUSE, b.id))
             n.addAction(0, "+10 min", LiveReceiver.pending(ctx, LiveReceiver.EXTEND, b.id))
         }
-        val built = if (Build.VERSION.SDK_INT >= 36) liveUpdate(ctx, b, task, start, end, total, done, text, open) else n.build()
+        if (b.status == "paused") n.setUsesChronometer(false).setShowWhen(false).clearActions()
+            .addAction(0, "Resume", LiveReceiver.pending(ctx, LiveReceiver.RESUME, b.id))
+            .addAction(0, "Done", LiveReceiver.pending(ctx, LiveReceiver.DONE, b.id))
+        val settings = app.tempus.data.Settings(ctx)
+        val built = when {
+            settings.runningStyle == "media" -> NowPlaying.notification(ctx, n, b, task, start, end, now)
+            Build.VERSION.SDK_INT >= 36 && b.status != "paused" -> liveUpdate(ctx, b, task, start, end, total, done, text, open)
+            else -> n.build()
+        }
         try { nm.notify(ID, built) } catch (_: SecurityException) { /* permission revoked meanwhile */ }
     }
 

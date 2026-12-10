@@ -137,7 +137,9 @@ object Reminders {
             val pi = PendingIntent.getBroadcast(ctx, code, v.second, FLAGS)
             if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, v.first, pi) else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, v.first, pi)
         }
-        prefs.edit().putString("alarm_codes", wanted.keys.joinToString(",")).apply()
+        prefs.edit().putString("alarm_codes", wanted.keys.joinToString(","))
+            .putLong("next_alarm_at", wanted.values.minOfOrNull { it.first } ?: 0L).putBoolean("alarms_exact", exact)
+            .putInt("alarms_count", wanted.size).apply()
         upNext(ctx, snap, s)
         freeTime(ctx, snap, s)
     }
@@ -223,6 +225,23 @@ object Reminders {
             .addAction(0, "Snooze 5 min", PendingIntent.getBroadcast(ctx, 7500 + (b.id % 1000).toInt(), event(ctx, KIND_SNOOZE_START, b.id), FLAGS))
             .build()
         post(ctx, TaskAlarmActivity.NOTIFICATION_ID, n)
+    }
+
+    /** "Test alarm": the same full-screen alarm and sound as a real block start, 10 seconds from now. */
+    fun testAlarm(ctx: Context) {
+        channels(ctx)
+        val am = ctx.getSystemService(AlarmManager::class.java)
+        val pi = PendingIntent.getBroadcast(ctx, 990_001, Intent(ctx, ReminderReceiver::class.java).setAction(KIND_TEST), FLAGS)
+        val at = System.currentTimeMillis() + 10_000
+        if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+    }
+
+    fun fireTest(ctx: Context) {
+        val full = PendingIntent.getActivity(ctx, 5999, TaskAlarmActivity.intent(ctx, -1, "Test alarm: this is how a block start looks"), FLAGS)
+        post(ctx, TaskAlarmActivity.NOTIFICATION_ID, base(ctx, ALARM).setContentTitle("Test alarm").setContentText("If this rang, alarms work.")
+            .setCategory(NotificationCompat.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_MAX)
+            .setFullScreenIntent(full, true).setContentIntent(full).setTimeoutAfter(60_000).build())
     }
 
     fun canFullScreen(ctx: Context): Boolean = Build.VERSION.SDK_INT < 34 ||
@@ -313,6 +332,7 @@ object Reminders {
     const val KIND_REFRESH = "app.tempus.n.REFRESH"
     const val KIND_SNOOZE = "app.tempus.n.SNOOZE"
     const val KIND_START = "app.tempus.n.START"
+    const val KIND_TEST = "app.tempus.n.TEST"
     const val KIND_SNOOZE_START = "app.tempus.n.SNOOZE_START"
     const val KIND_ACCEPT = "app.tempus.n.ACCEPT"
     const val KIND_REPEAT = "app.tempus.n.REPEAT"
@@ -337,6 +357,7 @@ class ReminderReceiver : BroadcastReceiver() {
                     }
                     Reminders.KIND_SNOOZE -> Reminders.snooze(ctx, block)
                     Reminders.KIND_SNOOZE_START -> Reminders.snoozeStart(ctx, block)
+                    Reminders.KIND_TEST -> Reminders.fireTest(ctx)
                     Reminders.KIND_ACCEPT -> {
                         snap.day?.let { repo.acceptDay(it.summary); repo.settings.setFlag("accepted_${it.date}") }
                         NotificationManagerCompat.from(ctx).cancel(5500); app.tempus.sync.SyncWorker.now(ctx)

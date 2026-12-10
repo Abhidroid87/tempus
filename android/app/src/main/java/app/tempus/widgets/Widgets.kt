@@ -27,7 +27,6 @@ import app.tempus.data.Snapshot
 import app.tempus.data.ms
 import app.tempus.live.LiveBlock
 import app.tempus.live.LiveReceiver
-import app.tempus.ui.Areas
 import app.tempus.ui.MainActivity
 import kotlinx.coroutines.flow.first
 import java.time.Instant
@@ -49,18 +48,22 @@ object Widgets {
 
 private val HM = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
 private fun hm(iso: String) = HM.format(Instant.ofEpochMilli(ms(iso)))
-private val card = ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF1E2128))
-private val ink = ColorProvider(day = Color(0xFF16202E), night = Color(0xFFE5EBF3))
-private val muted = ColorProvider(day = Color(0xFF5B6878), night = Color(0xFF9AA7B8))
-private val wash = ColorProvider(day = Color(0xFFEEF3FA), night = Color(0xFF2A2F38))
-private fun area(a: String?) = ColorProvider(day = Areas.color(a, false), night = Areas.color(a, true))
+// Same look as the app: black tiles, status colours (green running, cyan next, amber paused, red missed).
+private fun fixed(c: Long) = ColorProvider(day = Color(c), night = Color(c))
+private val card = fixed(0xFF0E0E10)
+private val ink = fixed(0xFFEDEDEE)
+private val muted = fixed(0xFF8B8B92)
+private val wash = fixed(0xFF19191C)
+private val black = fixed(0xFF000000)
+private fun status(b: app.tempus.data.RBlock) = ColorProvider(day = app.tempus.ui.Status.of(b), night = app.tempus.ui.Status.of(b))
+private val planned = ColorProvider(day = app.tempus.ui.Status.Planned, night = app.tempus.ui.Status.Planned)
 private fun openApp(ctx: Context, taskId: Long? = null, quickAdd: Boolean = false) = actionStartActivity(
     Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         .apply { taskId?.let { putExtra(MainActivity.EXTRA_TASK, it) }; if (quickAdd) putExtra(MainActivity.EXTRA_QUICK_ADD, true) },
 )
 
 @Composable
-private fun Label(text: String) = Text(text.uppercase(), style = TextStyle(color = muted, fontSize = 10.sp, fontWeight = FontWeight.Medium))
+private fun Label(text: String, color: androidx.glance.unit.ColorProvider = muted) = Text(text.uppercase(), style = TextStyle(color = color, fontSize = 10.sp, fontWeight = FontWeight.Bold))
 
 // (a) Now: the block you're in, minutes left, the next subtask, and Done.
 class NowWidget : GlanceAppWidget() {
@@ -72,29 +75,37 @@ class NowWidget : GlanceAppWidget() {
 
 @Composable
 private fun NowContent(ctx: Context, snap: Snapshot) {
-    val b = LiveBlock.current(snap)
-    val next = snap.upcoming(System.currentTimeMillis()).firstOrNull()
-    Column(GlanceModifier.fillMaxSize().background(card).cornerRadius(24.dp).padding(14.dp).clickable(openApp(ctx, b?.task_id))) {
-        Label(if (b != null) "Now" else "Next")
+    val now = System.currentTimeMillis()
+    val b = LiveBlock.current(snap) ?: snap.paused(now)
+    val next = snap.upcoming(now).firstOrNull()
+    Column(GlanceModifier.fillMaxSize().background(card).cornerRadius(20.dp).padding(14.dp).clickable(openApp(ctx, b?.task_id ?: next?.task_id))) {
         if (b != null) {
             val task = b.task_id?.let { snap.tasks[it] }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(GlanceModifier.size(10.dp).background(area(task?.area ?: b.area)).cornerRadius(5.dp)) {}
-                Spacer(GlanceModifier.width(6.dp))
-                Text(b.title, maxLines = 2, style = TextStyle(color = ink, fontSize = 15.sp, fontWeight = FontWeight.Bold))
-            }
-            Text("until ${hm(b.end_at)} · ${((ms(b.end_at) - System.currentTimeMillis()) / 60000).coerceAtLeast(0)} min left",
+            val c = status(b)
+            Label(app.tempus.ui.Status.label(b), c)
+            Spacer(GlanceModifier.height(4.dp))
+            Text(b.title, maxLines = 2, style = TextStyle(color = ink, fontSize = 15.sp, fontWeight = FontWeight.Bold))
+            Text(if (b.status == "paused") "paused" else "until ${hm(b.end_at)} · ${((ms(b.end_at) - now) / 60000).coerceAtLeast(0)} min left",
                 style = TextStyle(color = muted, fontSize = 12.sp))
             task?.checklist?.firstOrNull { !it.done }?.let { Text("Next: ${it.title}", maxLines = 1, style = TextStyle(color = ink, fontSize = 12.sp)) }
             Spacer(GlanceModifier.defaultWeight())
-            if (b.task_id != null) Box(
-                GlanceModifier.fillMaxWidth().background(area(task?.area ?: b.area)).cornerRadius(99.dp).padding(vertical = 7.dp)
-                    .clickable(actionSendBroadcast(LiveReceiver.intent(ctx, LiveReceiver.DONE, b.id))),
-                contentAlignment = Alignment.Center,
-            ) { Text("Done", style = TextStyle(color = ColorProvider(Color.White, Color.White), fontWeight = FontWeight.Medium)) }
+            if (b.task_id != null || b.kind == "goal") Row(GlanceModifier.fillMaxWidth()) {
+                val second = when (b.status) { "active" -> "Pause" to LiveReceiver.PAUSE; "paused" -> "Resume" to LiveReceiver.RESUME; else -> "Start" to LiveReceiver.START }
+                Box(GlanceModifier.defaultWeight().background(wash).cornerRadius(99.dp).padding(vertical = 7.dp)
+                    .clickable(actionSendBroadcast(LiveReceiver.intent(ctx, second.second, b.id))), contentAlignment = Alignment.Center) {
+                    Text(second.first, style = TextStyle(color = ink, fontWeight = FontWeight.Medium))
+                }
+                Spacer(GlanceModifier.width(8.dp))
+                Box(GlanceModifier.defaultWeight().background(c).cornerRadius(99.dp).padding(vertical = 7.dp)
+                    .clickable(actionSendBroadcast(LiveReceiver.intent(ctx, LiveReceiver.DONE, b.id))), contentAlignment = Alignment.Center) {
+                    Text("Done", style = TextStyle(color = black, fontWeight = FontWeight.Bold))
+                }
+            }
         } else {
+            Label("Next up", planned)
+            Spacer(GlanceModifier.height(4.dp))
             Text(next?.title ?: "Nothing planned", maxLines = 2, style = TextStyle(color = ink, fontSize = 15.sp, fontWeight = FontWeight.Bold))
-            next?.let { Text("at ${hm(it.start_at)}", style = TextStyle(color = muted, fontSize = 12.sp)) }
+            next?.let { Text("at ${hm(it.start_at)}", style = TextStyle(color = planned, fontSize = 12.sp)) }
         }
     }
 }
@@ -113,8 +124,8 @@ private fun TodayContent(ctx: Context, snap: Snapshot) {
     val day = java.time.LocalDate.now()
     val blocks = snap.blocks.filter { it.kind != "routine" && it.status != "superseded" &&
         Instant.ofEpochMilli(ms(it.start_at)).atZone(ZoneId.systemDefault()).toLocalDate() == day }
-    Column(GlanceModifier.fillMaxSize().background(card).cornerRadius(24.dp).padding(14.dp).clickable(openApp(ctx))) {
-        Label("Today")
+    Column(GlanceModifier.fillMaxSize().background(card).cornerRadius(20.dp).padding(14.dp).clickable(openApp(ctx))) {
+        Label("Today · ${blocks.count { it.status == "done" }}/${blocks.size} done")
         Spacer(GlanceModifier.height(6.dp))
         if (blocks.isEmpty()) Text("Nothing planned today", style = TextStyle(color = muted, fontSize = 13.sp))
         else {
@@ -127,14 +138,14 @@ private fun TodayContent(ctx: Context, snap: Snapshot) {
                     val gap = ((ms(b.start_at) - cursor) * width / span).toInt().coerceAtLeast(0)
                     if (gap > 0) Spacer(GlanceModifier.width(gap.dp))
                     val w = ((ms(b.end_at) - ms(b.start_at)) * width / span).toInt().coerceAtLeast(3)
-                    Box(GlanceModifier.width(w.dp).fillMaxHeight().background(area(b.area)).cornerRadius(5.dp)) {}
+                    Box(GlanceModifier.width(w.dp).fillMaxHeight().background(status(b)).cornerRadius(5.dp)) {}  // coloured by status
                     cursor = ms(b.end_at)
                 }
             }
             Spacer(GlanceModifier.height(8.dp))
             blocks.filter { ms(it.end_at) > now }.take(3).forEach { b ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(GlanceModifier.size(8.dp).background(area(b.area)).cornerRadius(4.dp)) {}
+                    Box(GlanceModifier.size(8.dp).background(status(b)).cornerRadius(4.dp)) {}
                     Spacer(GlanceModifier.width(6.dp))
                     Text("${hm(b.start_at)}  ${b.title}", maxLines = 1, style = TextStyle(color = ink, fontSize = 12.sp))
                 }
@@ -153,8 +164,8 @@ class RewardWidget : GlanceAppWidget() {
 
 @Composable
 private fun RewardContent(ctx: Context, snap: Snapshot) {
-    Column(GlanceModifier.fillMaxSize().background(card).cornerRadius(24.dp).padding(14.dp)) {
-        Label("Earned")
+    Column(GlanceModifier.fillMaxSize().background(card).cornerRadius(20.dp).padding(14.dp)) {
+        Label("Earned", ColorProvider(day = app.tempus.ui.Status.Paused, night = app.tempus.ui.Status.Paused))
         Text("${snap.balance} min", style = TextStyle(color = ink, fontSize = 24.sp, fontWeight = FontWeight.Bold))
         snap.day?.recap?.let { r -> Text("${r.blocks_done} of ${r.blocks_planned} blocks done as planned", style = TextStyle(color = muted, fontSize = 12.sp)) }
         Spacer(GlanceModifier.defaultWeight())

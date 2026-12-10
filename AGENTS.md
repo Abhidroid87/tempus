@@ -125,7 +125,11 @@ words in the notes). **Skills** (`skills/`): context, schedule, timeline, remind
 fits around everything else); a fixed slot only when a time was named.
 **Evals**: `api/evals/chat_cases.yaml` (real conversations) and `python -m evals.chat_eval` against the live
 model, all in a rolled-back transaction. Add a case for every failure you fix.
-Legacy: `services/chat.py` + `converse.py` still serve the phone's `chat.message` op until the phone moves to sessions.
+Phone: relay ops `assistant.*` (`relay._assistant`) run the same pipeline; sessions and messages are mirrored to
+`tempus_chat_sessions` / `tempus_chat` (Supabase migration `20261215000000_tempus_assistant.sql`). A chat started on
+the phone carries a `client_key` until the PC opens it. Legacy `chat.message` (old phone builds) still uses `chat.py`.
+Phone extras: running block as a now-playing media session (`live/NowPlaying.kt`), Realtime listener while the
+app is open (`sync/Live.kt`), "Are alarms working?" + test alarm in Settings.
 
 ## Live sync and notifications
 
@@ -187,7 +191,8 @@ guided end-of-day review (`/v1/review/shutdown` runs the nightly review early).
 - **About me** (`profile.doc`, Markdown with fixed sections): what every prompt reads (`profile.context`). It is
   seeded from the interview, grown by `profile.remember()` from chats, edited by the owner, compacted nightly
   above 4000 chars, and projected to the vault as Profile.md.
-- **UI work by another model/agent**: follow `web/AGENTS.md` (UI only, contract, `web/UI_CHANGELOG.md`).
+- **UI work by another model/agent**: PC: `web/AGENTS.md` (+ `web/UI_CHANGELOG.md`); phone: `android/AGENTS.md`
+  (+ `android/UI_CHANGELOG.md`). Both are UI-only with a data contract; anything else is asked for in the changelog.
 
 ## Design system (owner's references in design/refs/sample, git-ignored)
 
@@ -198,7 +203,7 @@ guided end-of-day review (`/v1/review/shutdown` runs the nightly review early).
   violet "Now" hero, Up next, "Track your activity" bars, week schedule circles, today's to-do, Insights &
   feedback, today's timeline. Time tracker (`views/TrackerView.tsx`, from timetracker.png): gradient area tiles,
   status lanes, week grid with a now-line. Past days still use `TodayView`.
-- **Violet is reserved** for the AI and primary actions (the phone still uses the older lavender look until its round). Life areas are hue-separated from it
+- **Violet is reserved** for the AI and primary actions. The phone matches the PC: black, tiles, the same status colours. Life areas are hue-separated from it
   (work cobalt, learning amber, health green, home coral, money teal, people rose) on PC and phone.
 - **Phone** (from mobile.png / dashmob.png): `Brand.kt` (lavender wash, SoftCard, one GlassCard per screen,
   Ring, PillNav with a centre +). Tabs Home / Schedule / Assistant / Stats; Add task, Settings, All tasks and

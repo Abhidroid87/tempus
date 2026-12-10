@@ -8,7 +8,7 @@ import kotlinx.serialization.json.JsonElement
 // so the PC can add columns without breaking older phone builds.
 val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
 
-@Serializable data class ChecklistItem(val id: String = "", val title: String = "", val done: Boolean = false)
+@Serializable data class ChecklistItem(val id: String = "", val title: String = "", val done: Boolean = false, val notes: String = "")
 
 @Serializable data class RTask(
     val id: Long, val title: String, val tier: Int = 2, val status: String = "pending", val importance: Int = 3,
@@ -63,8 +63,29 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
 @Serializable data class RExperiment(val id: Long, val task_id: Long? = null, val label: String)
 
 /** Planning chat (mirrored from the PC). card.kind == "proposal" means: confirm to set it up. */
-@Serializable data class ProposalCard(val kind: String = "", val answered: Boolean = false, val proposal: kotlinx.serialization.json.JsonObject? = null)
-@Serializable data class RChat(val id: String, val role: String, val content: String, val card: ProposalCard? = null, val created_at: String = "")
+// The assistant's cards (same contract as the PC chat; see web/AGENTS.md "Message cards").
+@Serializable data class ChangeLine(val text: String = "", val ok: Boolean = true, val op: String = "", val task_id: Long? = null)
+@Serializable data class PendingAction(val id: String = "", val op: String = "", val label: String = "", val task_id: Long? = null)
+@Serializable data class Candidate(val kind: String = "", val id: Long = 0, val title: String = "", val detail: String = "")
+@Serializable data class Stage(val stage: String = "", val detail: String = "", val ms: Int = 0)
+@Serializable data class SkillTrace(val skill: String = "", val read: Boolean = false, val wrote: List<String> = emptyList())
+@Serializable data class ChatCard(
+    val kind: String = "", val answered: Boolean = false, val proposal: kotlinx.serialization.json.JsonObject? = null,
+    val status: String = "", val lines: List<ChangeLine> = emptyList(), val actions: List<PendingAction> = emptyList(),
+    val candidates: List<Candidate> = emptyList(), val pipeline: List<Stage> = emptyList(), val trace: List<SkillTrace> = emptyList(),
+)
+@Serializable data class RChat(
+    val id: String, val role: String, val content: String, val card: ChatCard? = null, val created_at: String = "",
+    val session_id: Long? = null, val client_key: String? = null,
+    val local_state: String? = null, // only on the phone: "sending" | "waiting" | "error: …" (never from the PC)
+)
+/** One conversation (mirrored from the PC; a chat you just started on the phone has a negative id until the PC opens it). */
+@Serializable data class RChatSession(
+    val id: Long, val client_key: String? = null, val title: String = "New chat", val focus_kind: String = "general",
+    val focus_id: Long? = null, val focus_label: String = "Chat", val pending: Int = 0, val status: String = "open", val updated_at: String = "",
+) {
+    fun owns(m: RChat) = (id > 0 && m.session_id == id) || (client_key != null && m.client_key == client_key)
+}
 
 @Serializable data class Suggestion(
     val title: String, val minutes: Int, val why: String = "", val source: String = "",

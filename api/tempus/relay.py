@@ -208,6 +208,10 @@ def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
             t.remind_min = int(p["remind_min"]) if p["remind_min"] is not None else None
         if "alarm" in p:
             t.alarm = bool(p["alarm"])
+        if isinstance(p.get("checklist"), list):  # steps ticked or annotated on the phone
+            t.checklist = [{"id": str(c.get("id") or "")[:16], "title": str(c.get("title") or "")[:120], "done": bool(c.get("done")),
+                            **({"notes": str(c["notes"])[:2000]} if c.get("notes") else {})}
+                           for c in p["checklist"] if isinstance(c, dict) and c.get("title")]
         return {"task_id": t.id, "fixed": t.fixed, "not_before": t.not_before.isoformat() if t.not_before else None}
     if op == "goal.update":  # slot time / length / days / pause, set on the phone's goal screen
         from tempus.services import goalchat
@@ -244,7 +248,9 @@ def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
 
         t = _task(s, p)
         return {"task_id": t.id, "summary": taskchat.apply_option(s, t, int(p["comment_id"]), str(p["key"]), source="mobile")}
-    if op == "chat.message":  # planning chat from the phone: the PC's model answers (one question at a time)
+    if op.startswith("assistant."):  # the same assistant as the PC chat (services/agent.py)
+        return _assistant(s, op, p)
+    if op == "chat.message":  # (legacy phone app) planning chat: the PC's model answers (one question at a time)
         from tempus.services import chat
 
         before = s.scalar(select(func.max(ChatMessage.id))) or 0
@@ -342,6 +348,89 @@ def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
 
 
 # ------------------------------------------------------------------ mirror
+def _assistant(s: Session, op: str, p: dict) -> dict:
+    """Phone ops for the assistant. A new chat arrives with a client_key (and its focus); the PC opens
+    the session once and reuses it for every later op with that key."""
+    from tempus.models import ChatSession
+    from tempus.services import agent
+
+    mode = "ask" if p.get("mode") == "ask" else "auto"
+    cs = s.get(ChatSession, int(p["session_id"])) if p.get("session_id") else None
+    if cs is None and p.get("client_key"):
+        cs = s.scalar(select(ChatSession).where(ChatSession.client_key == str(p["client_key"])))
+    if cs is None and op == "assistant.message":
+        kind = p.get("focus_kind") if p.get("focus_kind") in ("general", "task", "goal", "plan", "day", "new_task") else "general"
+        cs = agent.open_session(s, kind, int(p["focus_id"]) if p.get("focus_id") else None)
+        if p.get("client_key") and cs.client_key is None:
+            cs.client_key = str(p["client_key"])[:64]
+    if cs is None:
+        raise ValueError("chat not found")
+    try:
+        if op == "assistant.message":
+            out = agent.turn(s, cs, str(p["text"])[:4000], mode)
+        elif op == "assistant.apply":
+            actions = (cs.draft or {}).get("actions") or []
+            if not actions:
+                return {"session_id": cs.id, "ignored": "nothing pending"}
+            for m in s.scalars(select(ChatMessage).where(ChatMessage.session_id == cs.id)):
+                if m.card and m.card.get("kind") == "changes" and m.card.get("status") == "pending":
+                    m.card = {**m.card, "status": "superseded"}
+            out = [agent.apply(s, cs, actions)]
+        elif op == "assistant.discard":
+            cs.draft = None
+            out = [agent._say(s, cs, "Okay, nothing changed.")]
+        elif op == "assistant.pending.remove":
+            actions = [a for a in (cs.draft or {}).get("actions") or [] if a.get("id") != p.get("action_id")]
+            cs.draft = {"actions": actions} if actions else None
+            out = [agent._say(s, cs, "Updated the pending changes." if actions else "Nothing pending now.",
+                              {"kind": "changes", "status": "pending", "lines": agent.preview(s, actions), "actions": actions} if actions else None)]
+        elif op == "assistant.undo":
+            out = [agent.undo(s, cs, s.get(ChatMessage, int(p["message_id"])))]
+        elif op == "assistant.choose":
+            out = agent.choose(s, cs, s.get(ChatMessage, int(p["message_id"])), str(p.get("kind") or "new"),
+                               int(p["id"]) if p.get("id") else None, mode)
+        else:
+            raise ValueError(f"unknown assistant op {op}")
+    except llm.LlmUnavailable as e:
+        s.rollback()
+        raise Deferred(str(e)) from e
+    if any(m.content.startswith("The local model isn't running") for m in out):
+        s.rollback()
+        raise Deferred("local model unavailable")
+    return {"session_id": cs.id, "replies": [m.id for m in out]}
+
+
+def _chat_card(card: dict | None) -> dict | None:
+    return {k: v for k, v in card.items() if k != "undo"} if card else None
+
+
+def _sessions_for_phone(s: Session) -> list:
+    from tempus.models import ChatSession
+
+    return list(s.scalars(select(ChatSession).where(ChatSession.status == "open").order_by(ChatSession.updated_at.desc()).limit(15)))
+
+
+def _session_mirror(s: Session) -> list[dict]:
+    from tempus.services import agent
+
+    return [{"id": cs.id, "client_key": cs.client_key, "title": cs.title, "focus_kind": cs.focus_kind, "focus_id": cs.focus_id,
+             "focus_label": agent.focus_label(s, cs), "pending": len((cs.draft or {}).get("actions") or []), "status": cs.status,
+             "updated_at": cs.updated_at.isoformat()} for cs in _sessions_for_phone(s)]
+
+
+def _chat_mirror(s: Session) -> list[dict]:
+    """The last 30 messages of the 15 most recent chats (plus the old single-thread chat's last 20)."""
+    rows = []
+    for cs in _sessions_for_phone(s):
+        msgs = list(s.scalars(select(ChatMessage).where(ChatMessage.session_id == cs.id).order_by(ChatMessage.id.desc()).limit(30)))[::-1]
+        rows += [{"id": f"chat-{m.id}", "session_id": cs.id, "client_key": cs.client_key, "role": m.role, "content": m.content,
+                  "card": _chat_card(m.card), "created_at": m.created_at.isoformat()} for m in msgs]
+    legacy = list(s.scalars(select(ChatMessage).where(ChatMessage.session_id.is_(None)).order_by(ChatMessage.id.desc()).limit(20)))[::-1]
+    rows += [{"id": f"chat-{m.id}", "session_id": None, "client_key": None, "role": m.role, "content": m.content,
+              "card": _chat_card(m.card), "created_at": m.created_at.isoformat()} for m in legacy]
+    return rows
+
+
 def mirror_rows(s: Session, now: datetime) -> dict[str, list[dict]]:
     goals = {g.id: g for g in s.scalars(select(Goal))}
     tasks = list(s.scalars(select(Task).where(
@@ -399,9 +488,8 @@ def mirror_rows(s: Session, now: datetime) -> dict[str, list[dict]]:
                                   "change_set": c.change_set, "created_at": c.created_at.isoformat()}
                                  for c in s.scalars(select(GoalComment).where(GoalComment.created_at >= now - timedelta(days=30)))
                                  if c.goal_id in goals],
-        "tempus_chat": [{"id": f"chat-{m.id}", "role": m.role, "content": m.content, "card": m.card,
-                         "created_at": m.created_at.isoformat()}
-                        for m in list(s.scalars(select(ChatMessage).order_by(ChatMessage.id.desc()).limit(40)))[::-1]],
+        "tempus_chat": _chat_mirror(s),
+        "tempus_chat_sessions": _session_mirror(s),
         "tempus_free_time": [{"id": g["start_at"], **g, "updated_at": now.isoformat()} for g in free_time(s)],
         "tempus_reward_ledger": rewards.ledger(s),
         "tempus_ai_activity": [{"id": f"ai-{a.id}", "kind": a.kind, "summary": a.summary, "task_id": a.task_id,
@@ -412,7 +500,7 @@ def mirror_rows(s: Session, now: datetime) -> dict[str, list[dict]]:
 
 KEYS = {"tempus_tasks": "id", "tempus_blocks": "id", "tempus_goals": "slug", "tempus_pending_strategies": "id",
         "tempus_comments": "id", "tempus_free_time": "id", "tempus_reward_ledger": "id", "tempus_ai_activity": "id",
-        "tempus_chat": "id", "tempus_goal_comments": "id"}
+        "tempus_chat": "id", "tempus_goal_comments": "id", "tempus_chat_sessions": "id"}
 HISTORY = {"tempus_comments", "tempus_reward_ledger", "tempus_ai_activity", "tempus_goal_comments"}  # append-only on the phone side
 
 

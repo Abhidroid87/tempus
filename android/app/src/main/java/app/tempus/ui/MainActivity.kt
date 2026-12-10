@@ -53,6 +53,10 @@ private fun label(s: String) = s.replace('_', ' ').replaceFirstChar { it.upperca
 class MainActivity : ComponentActivity() {
     private val openTask = mutableStateOf<Long?>(null)
 
+    // live while open: hear the PC's changes at once (sync/Live.kt); closed in the background
+    override fun onStart() { super.onStart(); app.tempus.sync.Live.start(this) }
+    override fun onStop() { app.tempus.sync.Live.stop(); super.onStop() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -80,6 +84,7 @@ class MainActivity : ComponentActivity() {
 object UiRequests {
     val goal = mutableStateOf<String?>(null) // goal page open on the phone
     val chat = mutableStateOf<String?>(null) // open the Chat tab with this text ready to send
+    val fullScreen = mutableStateOf(false)   // a conversation is open: no tab bar
     val pause = mutableStateOf(false)
     val quickAdd = mutableStateOf(false)
     fun take(intent: Intent) {
@@ -204,12 +209,12 @@ private fun Main(repo: Repository, openTask: MutableState<Long?>, onSignedOut: (
                 Tab.Home -> HomeScreen(repo, snap, act, open, onSettings = { page = Page.Settings }, onAdd = { page = Page.Add },
                     onAllTasks = { page = Page.AllTasks }, onActivity = { page = Page.Activity })
                 Tab.Schedule -> ScheduleScreen(snap, onAdd = { page = Page.Add }, open = open, openGoal = openGoal)
-                Tab.Chat -> Box(Modifier.statusBarsPadding().padding(bottom = if (keyboardOpen) 0.dp else 96.dp)) { ChatTab(repo, snap, act) }
+                Tab.Chat -> Box(if (UiRequests.fullScreen.value) Modifier.fillMaxSize() else Modifier.statusBarsPadding()) { ChatTab(repo, snap, act) }
                 Tab.Stats -> StatsScreen(snap)
             }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))
-        if (!keyboardOpen) PillNav(
+        if (!keyboardOpen && !(tab == Tab.Chat && UiRequests.fullScreen.value)) PillNav(
             items = listOf(NavItem("Home", "Home", Icons.Filled.Home), NavItem("Schedule", "Schedule", Icons.Filled.DateRange),
                 NavItem("Chat", "Assistant", Icons.Filled.Face), NavItem("Stats", "Stats", Icons.Filled.Star)),
             selected = tab.name, onSelect = { tab = Tab.valueOf(it) }, onAdd = { page = Page.Add },
@@ -771,6 +776,19 @@ private fun NotificationSettings(repo: Repository) {
             }
         }
     }
+    AlarmCheck()
+    SectionTitle("Running task")
+    SoftCard(Modifier.fillMaxWidth()) {
+        var style by remember { mutableStateOf(s.runningStyle) }
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Show the block you're in as", fontWeight = FontWeight.Medium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("media" to "Now-playing card (top of the shade)", "live" to "Live Update chip (Android 16)").forEach { (k, l) ->
+                    FilterChip(style == k, { style = k; s.runningStyle = k; apply() }, label = { Text(l, fontSize = 12.sp) })
+                }
+            }
+        }
+    }
     SectionTitle("Sounds")
     SoftCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(vertical = 6.dp)) {
@@ -790,5 +808,55 @@ private fun ToggleRow(title: String, subtitle: String, on: Boolean, onChange: (B
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.Medium); EmptyHint(subtitle) }
         Switch(on, onChange)
+    }
+}
+
+
+/** "Are alarms working?": everything Android needs for reminders and the block-start alarm, each with a fix. */
+@Composable
+private fun AlarmCheck() {
+    val ctx = LocalContext.current
+    var tick by remember { mutableIntStateOf(0) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycle) {  // re-check when you come back from a system settings screen
+        val o = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) tick++ }
+        lifecycle.lifecycle.addObserver(o); onDispose { lifecycle.lifecycle.removeObserver(o) }
+    }
+    val prefs = ctx.getSharedPreferences("tempus", android.content.Context.MODE_PRIVATE)
+    val am = ctx.getSystemService(android.app.AlarmManager::class.java)
+    val pm = ctx.getSystemService(android.os.PowerManager::class.java)
+    key(tick) {
+        val rows = listOf(
+            Triple("Notifications allowed", app.tempus.live.LiveBlock.allowed(ctx)) {
+                ctx.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+            },
+            Triple("Exact alarms allowed", android.os.Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
+                ctx.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:" + ctx.packageName)))
+            },
+            Triple("Full-screen alarms allowed", app.tempus.live.Reminders.canFullScreen(ctx)) {
+                ctx.startActivity(Intent("android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT", android.net.Uri.parse("package:" + ctx.packageName)))
+            },
+            Triple("Not limited by battery saving", pm.isIgnoringBatteryOptimizations(ctx.packageName)) {
+                ctx.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            },
+        )
+        SectionTitle("Are alarms working?")
+        SoftCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                rows.forEach { (label, ok, fix) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(if (ok) Status.Progress else Status.Missed))
+                        Text(label, Modifier.weight(1f).padding(start = 10.dp))
+                        if (!ok) TextButton(onClick = fix) { Text("Fix") } else Text("OK", color = Status.Progress, fontSize = 12.sp)
+                    }
+                }
+                val next = prefs.getLong("next_alarm_at", 0L)
+                Text(if (next > System.currentTimeMillis())
+                    "Next alarm: " + java.time.format.DateTimeFormatter.ofPattern("EEE HH:mm").withZone(java.time.ZoneId.systemDefault())
+                        .format(java.time.Instant.ofEpochMilli(next)) + " · ${prefs.getInt("alarms_count", 0)} scheduled"
+                else "No alarms scheduled yet: they're set from your plan after each sync.", fontSize = 12.sp, color = Brand.Muted)
+                OutlinedButton(onClick = { app.tempus.live.Reminders.testAlarm(ctx) }) { Text("Test alarm in 10 seconds") }
+            }
+        }
     }
 }

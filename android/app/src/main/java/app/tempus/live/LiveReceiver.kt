@@ -35,9 +35,10 @@ class LiveReceiver : BroadcastReceiver() {
                         repo.complete(it, "balanced", finished = (task?.remaining_min ?: 0) <= blockMin, startedAt = snap.startedAt[it.id])
                     }
                     EXTEND -> b?.let { repo.extend(it, 10) }
-                    PAUSE -> ctx.startActivity(Intent(ctx, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                        .putExtra(MainActivity.EXTRA_PAUSE, true)) // the reason is asked in the app
+                    PAUSE -> b?.takeIf { it.status == "active" }?.let { repo.pause(it, "break", "later", "paused from the notification", snap.startedAt[it.id]) }
+                    RESUME -> b?.let { p ->  // the PC moved the rest of a paused task to a later block: start it now
+                        (if (p.status == "paused") snap.resumeTarget(p, System.currentTimeMillis()) else p)?.let { repo.start(it) }
+                    }
                 }
                 if (intent.action != REFRESH) SyncWorker.now(ctx)
                 repo.refreshSurfaces()
@@ -52,6 +53,7 @@ class LiveReceiver : BroadcastReceiver() {
         const val START = "app.tempus.live.START"
         const val DONE = "app.tempus.live.DONE"
         const val PAUSE = "app.tempus.live.PAUSE"
+        const val RESUME = "app.tempus.live.RESUME"
         const val EXTEND = "app.tempus.live.EXTEND"
         private const val EXTRA_BLOCK = "block_id"
 

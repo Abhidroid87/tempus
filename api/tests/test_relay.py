@@ -231,3 +231,45 @@ def test_phone_sets_a_fixed_time_with_a_reminder_and_moves_a_goal_slot(client, t
     b = next(x for x in relay_on.tables["tempus_blocks"].values() if x["task_id"] == t["id"])
     assert b["start_at"][:16] == at.isoformat()[:16]
     assert relay_on.tables["tempus_goals"]["piano"]["slot"]["start"] == "06:00"
+
+
+def test_phone_talks_to_the_same_assistant_and_can_undo(client, tmp_path, relay_on, fake_llm):
+    seed(tmp_path)
+    from tests.test_assistant import act, at, route
+
+    fake_llm["agent_route"] = route("change", "new")
+    fake_llm["agent"] = act("", [{"op": "create_task", "title": "Gym", "minutes": 60, "start_at": at(18)}], title="Evening gym")
+    relay_on.enqueue("a-1", "assistant.message", {"client_key": "k1", "focus_kind": "general", "text": "gym at 6 pm for an hour"})
+    out = run_sync(relay_on)
+    sid = out["applied"][0]["result"]["session_id"]
+    sess = relay_on.tables["tempus_chat_sessions"][str(sid)]
+    assert sess["client_key"] == "k1" and sess["title"] == "Evening gym"
+    msgs = sorted((m for m in relay_on.tables["tempus_chat"].values() if m["session_id"] == sid), key=lambda m: m["created_at"])
+    done = msgs[-1]
+    assert done["card"]["status"] == "applied" and "undo" not in done["card"]  # bookkeeping stays on the PC
+    assert any(b["title"] == "Gym" for b in blocks(client))
+
+    relay_on.enqueue("a-2", "assistant.undo", {"client_key": "k1", "message_id": int(done["id"].split("-")[1])}, minute=1)
+    run_sync(relay_on)
+    assert not any(b["title"] == "Gym" for b in blocks(client))
+
+    fake_llm["agent"] = act("", [{"op": "create_task", "title": "Read", "minutes": 30, "start_at": at(20)}])
+    relay_on.enqueue("a-3", "assistant.message", {"session_id": sid, "text": "reading at 8", "mode": "ask"}, minute=2)
+    run_sync(relay_on)
+    assert relay_on.tables["tempus_chat_sessions"][str(sid)]["pending"] == 1
+    relay_on.enqueue("a-4", "assistant.apply", {"session_id": sid}, minute=3)
+    run_sync(relay_on)
+    assert any(b["title"] == "Read" for b in blocks(client))
+
+
+def test_phone_assistant_waits_while_the_model_is_off(client, tmp_path, relay_on, monkeypatch):
+    seed(tmp_path)
+    from tempus import llm
+
+    def off(*a, **k):
+        raise llm.LlmUnavailable("off")
+
+    monkeypatch.setattr(llm, "complete_json", off)
+    relay_on.enqueue("a-1", "assistant.message", {"client_key": "k2", "text": "plan my day"})
+    out = run_sync(relay_on)
+    assert out["deferred"] and relay_on.tables["tempus_mobile_outbox"]["a-1"]["status"] == "pending"  # tried again later

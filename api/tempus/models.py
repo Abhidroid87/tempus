@@ -322,6 +322,7 @@ class ChatSession(Base):
     draft: Mapped[dict[str, Any] | None]  # pending changes the conversation is shaping (applied on Apply)
     summary: Mapped[str] = mapped_column(default="")
     status: Mapped[str] = mapped_column(default="open")
+    client_key: Mapped[str | None]  # set when the phone started it (before the PC assigned an id)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 

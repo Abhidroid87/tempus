@@ -31,52 +31,81 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * The phone's visual system, from the owner's references: a soft lavender wash behind everything,
- * white rounded cards, one glass card per screen, violet only for the AI and the primary action,
+ * The phone's visual system, the same as the PC: true black, Notion-like flat tiles with hairline
+ * borders, colour that means status (Status below), violet only for the AI and the primary action,
  * a floating pill navigation with a raised centre "+".
  */
 object Brand {
-    val Violet = Color(0xFF7C5CFC)
-    val VioletDeep = Color(0xFF5B3FD6)
-    val VioletSoft = Color(0xFFECE7FF)
-    val Ink = Color(0xFF1F1D2B)
-    val Muted = Color(0xFF7A7891)
-    val Mist = Color(0xFFF5F3FC)
-    val Good = Color(0xFF2F9E6E)
-    val Warn = Color(0xFFF0506E)
+    val Violet = Color(0xFFA18BFF)
+    val VioletDeep = Color(0xFF7C5CFC)
+    val VioletSoft = Color(0xFF1D1733)
+    val Ink = Color(0xFFEDEDEE)        // strong neutral: selected pills (with OnInk text)
+    val OnInk = Color(0xFF000000)
+    val Muted = Color(0xFF8B8B92)
+    val Mist = Color(0xFF000000)       // page
+    val Surface = Color(0xFF0E0E10)    // tiles
+    val Raised = Color(0xFF19191C)     // pressed / selected surfaces
+    val Line = Color(0xFF26262B)       // hairline borders
+    val Good = Color(0xFF22E58B)
+    val Warn = Color(0xFFFF4D6D)
 }
 
-/** Lavender wash with two soft glows, like the reference phones. */
-fun Modifier.lavender(dark: Boolean): Modifier = this.background(
-    Brush.verticalGradient(
-        if (dark) listOf(Color(0xFF1B1730), Color(0xFF13121B))
-        else listOf(Color(0xFFEDE6FF), Color(0xFFF7F3FF), Color(0xFFF5F3FC)),
-    ),
-)
+/** Status colours, the same everywhere (PC: web/src/lib/status.ts). */
+object Status {
+    val Progress = Color(0xFF22E58B)   // running / in progress
+    val Planned = Color(0xFF38BDF8)    // upcoming
+    val Done = Color(0xFF2FA36B)
+    val Missed = Color(0xFFFF4D6D)     // missed, overdue, not done
+    val Paused = Color(0xFFFBBF24)
 
+    fun of(block: app.tempus.data.RBlock, now: Long = System.currentTimeMillis()): Color = when {
+        block.status == "active" -> Progress
+        block.status == "done" -> Done
+        block.status == "paused" -> Paused
+        block.status == "missed" || (block.status == "planned" && app.tempus.data.ms(block.end_at) < now) -> Missed
+        else -> Planned
+    }
+
+    fun label(block: app.tempus.data.RBlock, now: Long = System.currentTimeMillis()): String = when (of(block, now)) {
+        Progress -> "In progress"; Done -> "Done"; Paused -> "Paused"; Missed -> "Missed"; else -> "Planned"
+    }
+}
+
+/** The page: true black (the name stays so every screen keeps working). */
+fun Modifier.lavender(@Suppress("UNUSED_PARAMETER") dark: Boolean = true): Modifier = this.background(Brand.Mist)
+
+/** A flat tile with a hairline border (Notion-like). */
 @Composable
-fun SoftCard(modifier: Modifier = Modifier, radius: Dp = 24.dp, color: Color = MaterialTheme.colorScheme.surface, content: @Composable ColumnScope.() -> Unit) {
+fun SoftCard(modifier: Modifier = Modifier, radius: Dp = 16.dp, color: Color = MaterialTheme.colorScheme.surface, border: Color = Brand.Line,
+             content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.clip(RoundedCornerShape(radius)).background(color).border(1.dp, border, RoundedCornerShape(radius)), content = content)
+}
+
+/** A tile lit in a status colour (the running block, a missed one): tinted surface, coloured border. */
+@Composable
+fun StatusCard(color: Color, modifier: Modifier = Modifier, radius: Dp = 18.dp, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier.shadow(10.dp, RoundedCornerShape(radius), ambientColor = Brand.Violet.copy(alpha = 0.10f), spotColor = Brand.Violet.copy(alpha = 0.14f))
-            .clip(RoundedCornerShape(radius)).background(color),
+        modifier.clip(RoundedCornerShape(radius))
+            .background(Brush.linearGradient(listOf(color.copy(alpha = 0.16f), Brand.Surface, Brand.Surface)))
+            .border(1.dp, color.copy(alpha = 0.55f), RoundedCornerShape(radius)),
         content = content,
     )
 }
 
-/** The one glass surface per screen (progress card). */
+/** The one highlighted surface per screen (progress card): a faint violet sheen on black. */
 @Composable
 fun GlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier.clip(RoundedCornerShape(28.dp))
-            .background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.78f), Brand.VioletSoft.copy(alpha = 0.55f))))
-            .border(1.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(28.dp)),
+        modifier.clip(RoundedCornerShape(20.dp))
+            .background(Brush.linearGradient(listOf(Brand.VioletSoft, Brand.Surface)))
+            .border(1.dp, Brand.Violet.copy(alpha = 0.25f), RoundedCornerShape(20.dp)),
         content = content,
     )
 }
 
 /** Progress ring (today's progress, focus countdown). */
 @Composable
-fun Ring(progress: Float, size: Dp, stroke: Dp, color: Color = Brand.Violet, track: Color = Brand.VioletSoft, content: @Composable BoxScope.() -> Unit = {}) {
+fun Ring(progress: Float, size: Dp, stroke: Dp, color: Color = Brand.Violet, track: Color = Brand.Raised, content: @Composable BoxScope.() -> Unit = {}) {
     val p by animateFloatAsState(progress.coerceIn(0f, 1f), tween(900), label = "ring")
     Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
@@ -95,14 +124,15 @@ fun Ring(progress: Float, size: Dp, stroke: Dp, color: Color = Brand.Violet, tra
 fun Pill(text: String, selected: Boolean, count: Int? = null, onClick: () -> Unit) {
     Row(
         Modifier.clip(RoundedCornerShape(50)).background(if (selected) Brand.Ink else MaterialTheme.colorScheme.surface)
+            .border(1.dp, if (selected) Brand.Ink else Brand.Line, RoundedCornerShape(50))
             .clickable(onClick = onClick).padding(start = if (count != null) 6.dp else 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         count?.let {
-            Box(Modifier.size(26.dp).clip(CircleShape).background(if (selected) Color(0xFFC9F27A) else MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center) { Text("$it", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Brand.Ink) }
+            Box(Modifier.size(26.dp).clip(CircleShape).background(if (selected) Brand.OnInk else MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center) { Text("$it", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = if (selected) Brand.Ink else MaterialTheme.colorScheme.onSurface) }
         }
-        Text(text, color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+        Text(text, color = if (selected) Brand.OnInk else MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium, fontSize = 14.sp)
     }
 }
 
@@ -112,8 +142,8 @@ data class NavItem(val key: String, val label: String, val icon: ImageVector)
 @Composable
 fun PillNav(items: List<NavItem>, selected: String, onSelect: (String) -> Unit, onAdd: () -> Unit, modifier: Modifier = Modifier) {
     Row(
-        modifier.shadow(18.dp, RoundedCornerShape(36.dp), spotColor = Brand.Violet.copy(alpha = 0.3f))
-            .clip(RoundedCornerShape(36.dp)).background(MaterialTheme.colorScheme.surface).padding(horizontal = 10.dp, vertical = 8.dp),
+        modifier.clip(RoundedCornerShape(36.dp)).background(Brand.Surface.copy(alpha = 0.96f))
+            .border(1.dp, Brand.Line, RoundedCornerShape(36.dp)).padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         val half = items.size / 2
@@ -125,12 +155,12 @@ fun PillNav(items: List<NavItem>, selected: String, onSelect: (String) -> Unit, 
             }
             val on = it.key == selected
             Column(
-                Modifier.clip(RoundedCornerShape(22.dp)).background(if (on) Brand.VioletSoft else Color.Transparent)
+                Modifier.clip(RoundedCornerShape(22.dp)).background(if (on) Brand.Raised else Color.Transparent)
                     .clickable { onSelect(it.key) }.padding(horizontal = 12.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Icon(it.icon, it.label, tint = if (on) Brand.Violet else Brand.Muted, modifier = Modifier.size(22.dp))
-                Text(it.label, fontSize = 11.sp, color = if (on) Brand.Violet else Brand.Muted, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+                Icon(it.icon, it.label, tint = if (on) Brand.Ink else Brand.Muted, modifier = Modifier.size(22.dp))
+                Text(it.label, fontSize = 11.sp, color = if (on) Brand.Ink else Brand.Muted, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
             }
         }
     }
@@ -140,6 +170,7 @@ fun PillNav(items: List<NavItem>, selected: String, onSelect: (String) -> Unit, 
 fun CircleIcon(icon: ImageVector, desc: String, onClick: () -> Unit, filled: Boolean = false, dot: Boolean = false) {
     Box {
         Box(Modifier.size(44.dp).clip(CircleShape).background(if (filled) Brand.Violet else MaterialTheme.colorScheme.surface)
+            .border(1.dp, if (filled) Brand.Violet else Brand.Line, CircleShape)
             .clickable(onClick = onClick), contentAlignment = Alignment.Center) {
             Icon(icon, desc, tint = if (filled) Color.White else MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
         }

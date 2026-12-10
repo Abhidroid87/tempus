@@ -147,6 +147,6 @@ private fun Field(value: String, onChange: (String) -> Unit, hint: String, modif
 private fun Choice(text: String, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(modifier.clip(RoundedCornerShape(50)).background(if (on) Brand.Ink else MaterialTheme.colorScheme.surface).clickable(onClick = onClick)
         .padding(horizontal = 16.dp, vertical = 11.dp), contentAlignment = Alignment.Center) {
-        Text(text, color = if (on) Color.White else MaterialTheme.colorScheme.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(text, color = if (on) Brand.OnInk else MaterialTheme.colorScheme.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }

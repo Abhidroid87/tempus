@@ -40,6 +40,10 @@ class Settings(ctx: Context) {
     // ---- notifications (Settings → Notifications)
     /** Minutes before every task block to remind you (a task's own reminder wins); null = off. */
     var leadMin: Int? get() = p.getInt("lead_min", 5).takeIf { it > 0 }; set(v) = p.edit().putInt("lead_min", v ?: 0).apply()
+    /** How the running block shows: "media" (a now-playing card at the top of the shade) or "live" (Android 16 chip). */
+    var runningStyle: String get() = p.getString("running_style", "media") ?: "media"; set(v) = p.edit().putString("running_style", v).apply()
+    /** "auto": the assistant changes things at once (Undo on the card); "ask": changes wait for Apply. */
+    var chatMode: String get() = p.getString("chat_mode", "auto") ?: "auto"; set(v) = p.edit().putString("chat_mode", v).apply()
     /** Full-screen alarm when a block starts: "all" blocks, only "fixed" ones (meetings), or "off". */
     var startAlarm: String get() = p.getString("start_alarm", "all") ?: "all"; set(v) = p.edit().putString("start_alarm", v).apply()
     var notifyEnding: Boolean get() = p.getBoolean("n_ending", true); set(v) = p.edit().putBoolean("n_ending", v).apply()
