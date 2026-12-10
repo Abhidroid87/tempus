@@ -1,9 +1,10 @@
-import { Archive, CalendarDays, ListTodo, MessageCircle, Plus, Sparkles, Target } from "lucide-react";
+import { Archive, ArrowUpRight, CalendarDays, ListTodo, MessageCircle, Plus, Sparkles, Target, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { ChatSessionInfo, FocusKind, FocusOptions } from "../api";
 import { api, hm } from "../api";
 import { AssistantChat } from "../components/AssistantChat";
 import { Card, ErrorText, cn } from "../components/ui";
+import { KIND, openFocus } from "../lib/chatKind";
 
 const LAST = "tempus.chatSession";
 const ICON: Record<FocusKind, typeof MessageCircle> = {
@@ -22,6 +23,7 @@ export function ChatView({ onChanged, prefill }: { onChanged: () => void; prefil
   const [active, setActive] = useState<number | null>(() => { try { return Number(localStorage.getItem(LAST)) || null; } catch { return null; } });
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<number | null>(null);
 
   const reload = useCallback(() => api<ChatSessionInfo[]>("/chat/sessions").then((s) => {
     setSessions(s);
@@ -44,6 +46,12 @@ export function ChatView({ onChanged, prefill }: { onChanged: () => void; prefil
     if (active === id) setActive(null);
     void reload();
   };
+  const remove = async (id: number) => {
+    setDeleting(null);
+    try { await api(`/chat/sessions/${id}`, { method: "DELETE" }); } catch (e) { setError((e as Error).message); }
+    if (active === id) setActive(null);
+    void reload();
+  };
   const current = sessions.find((s) => s.id === active);
 
   return (
@@ -55,15 +63,33 @@ export function ChatView({ onChanged, prefill }: { onChanged: () => void; prefil
         <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
           {sessions.map((s) => {
             const Icon = ICON[s.focus_kind] ?? MessageCircle;
+            const kind = KIND[s.focus_kind] ?? KIND.general;
+            const link = openFocus(s);
+            if (deleting === s.id) return (
+              <div key={s.id} className="flex items-center gap-2 rounded-xl bg-s-missed/10 px-2.5 py-2 text-sm">
+                <span className="min-w-0 flex-1 truncate">Delete “{s.title}”?</span>
+                <button onClick={() => void remove(s.id)} className="rounded-lg bg-s-missed px-2 py-0.5 text-xs font-medium text-white">Delete</button>
+                <button onClick={() => setDeleting(null)} className="rounded-lg px-2 py-0.5 text-xs text-muted hover:bg-hover">Keep</button>
+              </div>
+            );
             return (
               <div key={s.id} className={cn("group flex items-center gap-2 rounded-xl px-2.5 py-2 text-sm", s.id === active && !picking ? "bg-accent-soft" : "hover:bg-hover")}>
                 <button className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={() => { setActive(s.id); setPicking(false); }}>
                   <Icon size={14} className="shrink-0 text-muted" />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate">{s.title}</span>
+                    <span className="flex items-center gap-1.5">
+                      <span className={cn("shrink-0 rounded px-1.5 text-[10px] font-medium uppercase tracking-wide", kind.cls)}>{kind.label}</span>
+                      <span className="truncate">{s.title}</span>
+                    </span>
                     <span className="block truncate text-[11px] text-muted">{s.focus_label}{s.pending ? ` · ${s.pending} waiting` : ""} · {hm(s.updated_at)}</span>
                   </span>
                 </button>
+                {link && (
+                  <button onClick={link.go} title={link.label} aria-label={link.label} className="rounded p-1 text-muted hover:bg-paper hover:text-ink"><ArrowUpRight size={14} /></button>
+                )}
+                {s.focus_kind === "general" && (
+                  <button onClick={() => setDeleting(s.id)} aria-label="Delete chat" title="Delete chat" className="rounded p-1 text-muted opacity-0 hover:bg-paper hover:text-s-missed group-hover:opacity-100"><Trash2 size={13} /></button>
+                )}
                 <button onClick={() => void archive(s.id)} aria-label="Archive chat" className="rounded p-1 text-muted opacity-0 hover:bg-paper group-hover:opacity-100"><Archive size={13} /></button>
               </div>
             );

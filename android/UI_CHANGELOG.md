@@ -3,6 +3,13 @@
 Newest first. Every UI change adds an entry: what changed, and what it needs from the backend (or
 "nothing"). Rules: `android/AGENTS.md`.
 
+## 2026-12-11 (newest): chat list kinds, open task, delete
+
+Changed: chat rows show a kind badge, "Open task ↗" / "Open goal ↗" (also in the chat header), and plain chats
+have Delete (`repo.deleteChat`, op `assistant.delete`, hidden at once via `Settings.hiddenChats`).
+
+Needs from backend: nothing.
+
 ## 2026-12-11 (latest): studies, estimates, research fields, task research
 
 Changed: Habits cards show their studies (tap to read), Tempus's estimate and why; today's experiment says

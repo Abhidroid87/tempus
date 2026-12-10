@@ -52,6 +52,7 @@ phone, the AI). Use `subscribeLive()` from `src/lib/live.ts`; `App.tsx` already 
 - `POST /chat/sessions {focus_kind, focus_id?}` returns `ChatSessionInfo` with `messages`. `focus_kind` is
   `general | task | goal | plan | day | new_task`. Tasks, goals and plans reuse their one session.
 - `GET /chat/sessions/{id}` gives the session with `messages`. `PATCH` takes `{title?, status?}`; `DELETE` removes it.
+  Sessions carry `focus_slug` (goal chats; task chats link by `focus_id`); use `lib/chatKind.ts` (`KIND`, `openFocus`).
 - `POST /chat/sessions/{id}/messages {message, mode: "auto"|"ask"}` returns `{session, messages}` (the
   replies only; reload the session to get the user message with its real id).
 - Message cards (`AssistantCard`):

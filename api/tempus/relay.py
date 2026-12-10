@@ -441,7 +441,14 @@ def _assistant(s: Session, op: str, p: dict) -> dict:
         if p.get("client_key") and cs.client_key is None:
             cs.client_key = str(p["client_key"])[:64]
     if cs is None:
+        if op == "assistant.delete":  # already gone (deleted on the PC too)
+            return {"deleted": None}
         raise ValueError("chat not found")
+    if op == "assistant.delete":  # a chat you don't need any more (feedback, a side question)
+        sid = cs.id
+        s.delete(cs)
+        s.flush()
+        return {"deleted": sid}
     try:
         if op == "assistant.message":
             out = agent.turn(s, cs, str(p["text"])[:4000], mode)
@@ -520,7 +527,7 @@ def _session_mirror(s: Session) -> list[dict]:
     from tempus.services import agent
 
     return [{"id": cs.id, "client_key": cs.client_key, "title": cs.title, "focus_kind": cs.focus_kind, "focus_id": cs.focus_id,
-             "focus_label": agent.focus_label(s, cs), "pending": len((cs.draft or {}).get("actions") or []), "status": cs.status,
+             "focus_label": agent.focus_label(s, cs), "focus_slug": agent.focus_slug(s, cs), "pending": len((cs.draft or {}).get("actions") or []), "status": cs.status,
              "updated_at": cs.updated_at.isoformat()} for cs in _sessions_for_phone(s)]
 
 

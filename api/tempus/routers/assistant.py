@@ -32,7 +32,7 @@ def _msg(m: ChatMessage) -> dict:
 
 def _session(s: Session, cs: ChatSession, with_messages: bool = False) -> dict:
     out = {"id": cs.id, "title": cs.title, "focus_kind": cs.focus_kind, "focus_id": cs.focus_id,
-           "focus_label": agent.focus_label(s, cs), "status": cs.status, "summary": cs.summary,
+           "focus_label": agent.focus_label(s, cs), "focus_slug": agent.focus_slug(s, cs), "status": cs.status, "summary": cs.summary,
            "pending": len((cs.draft or {}).get("actions") or []),
            "updated_at": cs.updated_at.isoformat() if cs.updated_at else None}
     if with_messages:

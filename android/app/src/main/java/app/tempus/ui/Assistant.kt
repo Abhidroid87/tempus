@@ -55,6 +55,9 @@ fun ChatTab(repo: Repository, snap: Snapshot, act: (String, suspend () -> Unit) 
     var openKey by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf<RChatSession?>(null) }
     var picking by remember { mutableStateOf(false) }
+    var hidden by remember { mutableStateOf(repo.settings.hiddenChats.split(",").toSet()) }
+    var confirmDelete by remember { mutableStateOf<RChatSession?>(null) }
+    val sessions = snap.sessions.filter { it.id.toString() !in hidden }
     val prefill = UiRequests.chat.value
     LaunchedEffect(prefill) {
         if (prefill != null) { draft = repo.sessionFor(snap, "general"); openKey = draft!!.key(); picking = false }
@@ -86,21 +89,41 @@ fun ChatTab(repo: Repository, snap: Snapshot, act: (String, suspend () -> Unit) 
             }
         }
         if (picking) StartPicker(repo, snap) { cs -> draft = cs; openKey = cs.key(); picking = false }
-        else if (snap.sessions.isEmpty()) EmptyHint("No conversations yet. Start one: plan your day, add a task, or ask anything.")
+        else if (sessions.isEmpty()) EmptyHint("No conversations yet. Start one: plan your day, add a task, or ask anything.")
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 110.dp)) {
-            items(snap.sessions, key = { it.id }) { cs ->
+            items(sessions, key = { it.id }) { cs ->
+                val kind = chatKind(cs.focus_kind)
                 SoftCard(Modifier.fillMaxWidth().clickable { openKey = cs.key() }) {
+                  Column {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(36.dp).clip(CircleShape).background(Brand.Raised), contentAlignment = Alignment.Center) {
                             Text(focusGlyph(cs.focus_kind), fontSize = 16.sp)
                         }
                         Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                            Text(cs.title, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(kind.first.uppercase(), fontSize = 9.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp, color = kind.second,
+                                    modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(kind.second.copy(alpha = 0.15f)).padding(horizontal = 5.dp, vertical = 1.dp))
+                                Text(cs.title, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp))
+                            }
                             Text(cs.focus_label + (if (cs.pending > 0) " · ${cs.pending} waiting" else ""), fontSize = 12.sp, color = Brand.Muted, maxLines = 1)
                         }
                         if (cs.updated_at.isNotBlank()) Text(runCatching { DAY.format(Instant.ofEpochMilli(ms(cs.updated_at))) }.getOrDefault(""),
                             fontSize = 11.sp, color = Brand.Muted)
                     }
+                    val link = openFocus(cs)
+                    if (confirmDelete?.id == cs.id) Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Delete this chat?", Modifier.weight(1f), fontSize = 13.sp, color = Status.Missed)
+                        TextButton(onClick = { confirmDelete = null }) { Text("Keep") }
+                        TextButton(onClick = {
+                            confirmDelete = null; hidden = hidden + cs.id.toString()
+                            act("Chat deleted") { repo.deleteChat(cs) }
+                        }) { Text("Delete", color = Status.Missed) }
+                    } else if (link != null || cs.focus_kind == "general") Row(Modifier.fillMaxWidth().padding(start = 62.dp, end = 8.dp, bottom = 6.dp)) {
+                        if (link != null) TextButton(onClick = link.second) { Text(link.first + " ↗", fontSize = 13.sp) }
+                        Spacer(Modifier.weight(1f))
+                        if (cs.focus_kind == "general") TextButton(onClick = { confirmDelete = cs }) { Text("Delete", fontSize = 13.sp, color = Brand.Muted) }
+                    }
+                  }
                 }
             }
         }
@@ -108,6 +131,19 @@ fun ChatTab(repo: Repository, snap: Snapshot, act: (String, suspend () -> Unit) 
 }
 
 private fun RChatSession.key() = client_key?.let { "c:$it" } ?: "id:$id"
+/** Which kind of chat at a glance (same labels as the PC). */
+private fun chatKind(kind: String): Pair<String, Color> = when (kind) {
+    "task" -> "Task" to Status.Planned; "new_task" -> "New task" to Status.Planned; "goal" -> "Goal" to Brand.Violet
+    "day" -> "Day plan" to Status.Paused; "plan" -> "Plan" to Status.Paused; else -> "Chat" to Brand.Muted
+}
+
+/** "Open task" / "Open goal" for a chat about one, else null. */
+private fun openFocus(cs: RChatSession): Pair<String, () -> Unit>? = when {
+    cs.focus_kind == "task" && cs.focus_id != null -> "Open task" to { UiRequests.task.value = cs.focus_id }
+    cs.focus_kind == "goal" && !cs.focus_slug.isNullOrBlank() -> "Open goal" to { UiRequests.goal.value = cs.focus_slug }
+    else -> null
+}
+
 private fun focusGlyph(kind: String) = when (kind) { "day" -> "◷"; "task" -> "✓"; "goal" -> "◎"; "new_task" -> "+"; else -> "✦" }
 
 /** What a new chat is about: choosing first means the assistant never has to guess. */
@@ -169,6 +205,7 @@ fun Conversation(repo: Repository, snap: Snapshot, cs: RChatSession, act: (Strin
                 Text(cs.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(cs.focus_label, fontSize = 12.sp, color = Brand.Muted, maxLines = 1)
             }
+            openFocus(cs)?.let { (label, go) -> TextButton(onClick = go) { Text(label + " ↗", fontSize = 13.sp) } }
             AskFirstToggle(repo)
         }
         HorizontalDivider(color = Brand.Line)

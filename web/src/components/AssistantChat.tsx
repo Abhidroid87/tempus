@@ -2,6 +2,7 @@ import { AlertTriangle, Check, ChevronDown, ChevronRight, Loader2, Send, Undo2, 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AssistantCard, AssistantMsg, ChatSessionInfo } from "../api";
 import { api, hm } from "../api";
+import { openFocus } from "../lib/chatKind";
 import { openTaskPage } from "../lib/router";
 import { MicButton } from "./MicButton";
 import { Button, ErrorText, Input, cn } from "./ui";
@@ -52,6 +53,11 @@ export function AssistantChat({ sessionId, onChanged, onSession, starters, place
     <div className={cn("flex min-h-0 flex-col", className)}>
       <div className="flex items-center gap-2 border-b border-line px-4 py-2 text-xs text-muted">
         <span className="truncate">{session?.focus_label}</span>
+        {session && openFocus(session) && (
+          <button onClick={openFocus(session)!.go} className="shrink-0 rounded-full border border-line px-2 py-0.5 text-[11px] text-ink hover:bg-hover">
+            {openFocus(session)!.label} ↗
+          </button>
+        )}
         <label className="ml-auto flex cursor-pointer items-center gap-1.5" title="When on, changes wait for you to press Apply">
           <input type="checkbox" checked={mode === "ask"} onChange={(e) => setModeSaved(e.target.checked ? "ask" : "auto")} />
           Ask before changing

@@ -175,7 +175,7 @@ export interface AssistantCard {
 }
 export interface AssistantMsg { id: number; session_id: number; role: "user" | "assistant"; content: string; card: AssistantCard | null; created_at: string }
 export interface ChatSessionInfo {
-  id: number; title: string; focus_kind: FocusKind; focus_id: number | null; focus_label: string;
+  id: number; title: string; focus_kind: FocusKind; focus_id: number | null; focus_label: string; focus_slug: string | null;
   status: "open" | "archived"; summary: string; pending: number; updated_at: string; messages?: AssistantMsg[];
 }
 export interface FocusOptions {

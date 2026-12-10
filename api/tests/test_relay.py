@@ -422,3 +422,19 @@ def test_a_pause_from_the_notification_and_a_broken_op_never_stop_the_sync(clien
     out = run_sync(relay_on)
     assert [a["op"] for a in out["applied"]] == ["task.pause"] * 3
     assert len(out["rejected"]) == 1 and "RuntimeError" in out["rejected"][0]["result"]["error"]
+
+
+def test_chats_link_to_their_goal_and_the_phone_can_delete_one(client, tmp_path, relay_on):
+    seed(tmp_path)
+    client.post("/v1/goals", json={"slug": "fit", "title": "Get fit", "why": "energy"})
+    gid = next(g["id"] for g in client.get("/v1/goals").json() if g["slug"] == "fit")
+    goal_chat = client.post("/v1/chat/sessions", json={"focus_kind": "goal", "focus_id": gid}).json()
+    side = client.post("/v1/chat/sessions", json={"focus_kind": "general"}).json()
+    assert goal_chat["focus_slug"] == "fit" and side["focus_slug"] is None
+    run_sync(relay_on)
+    assert relay_on.tables["tempus_chat_sessions"][str(goal_chat["id"])]["focus_slug"] == "fit"
+    relay_on.enqueue("d-1", "assistant.delete", {"session_id": side["id"]})
+    relay_on.enqueue("d-2", "assistant.delete", {"session_id": side["id"]}, minute=1)  # twice: still fine
+    out = run_sync(relay_on)
+    assert not out["rejected"] and str(side["id"]) not in relay_on.tables["tempus_chat_sessions"]
+    assert client.get(f"/v1/chat/sessions/{side['id']}").status_code == 404

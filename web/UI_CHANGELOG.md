@@ -3,6 +3,14 @@
 Newest first. Every UI change adds an entry: what changed, and what it needs from the backend (or
 "nothing"). Rules: `web/AGENTS.md`.
 
+## 2026-12-11 (latest): chat list shows what each chat is about
+
+Changed: each chat has a kind badge (Task, New task, Goal, Day plan, Chat); task and goal chats get an
+"Open task" / "Open goal" link in the list and the chat header; plain chats can be deleted (with Keep/Delete).
+Helpers in `lib/chatKind.ts`. Session has `focus_slug` (goal chats).
+
+Needs from backend: nothing.
+
 ## 2026-12-11 (later): studies on every technique, research fields, task research
 
 Changed:

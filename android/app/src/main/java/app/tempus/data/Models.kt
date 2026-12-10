@@ -104,7 +104,7 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
 /** One conversation (mirrored from the PC; a chat you just started on the phone has a negative id until the PC opens it). */
 @Serializable data class RChatSession(
     val id: Long, val client_key: String? = null, val title: String = "New chat", val focus_kind: String = "general",
-    val focus_id: Long? = null, val focus_label: String = "Chat", val pending: Int = 0, val status: String = "open", val updated_at: String = "",
+    val focus_id: Long? = null, val focus_label: String = "Chat", val focus_slug: String? = null, val pending: Int = 0, val status: String = "open", val updated_at: String = "",
 ) {
     fun owns(m: RChat) = (id > 0 && m.session_id == id) || (client_key != null && m.client_key == client_key)
 }

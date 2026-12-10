@@ -163,6 +163,14 @@ HUMAN = {"create_task": "Add", "update_task": "Change", "move_task": "Move", "ad
 
 
 # ------------------------------------------------------------------------------------------- sessions
+def focus_slug(s: Session, cs: ChatSession) -> str | None:
+    """A goal chat links to its goal page by slug (task chats link by focus_id)."""
+    if cs.focus_kind == "goal" and cs.focus_id:
+        g = s.get(Goal, cs.focus_id)
+        return g.slug if g else None
+    return None
+
+
 def focus_label(s: Session, cs: ChatSession) -> str:
     if cs.focus_kind == "task" and (t := s.get(Task, cs.focus_id or 0)):
         return f"Task: {t.title}"

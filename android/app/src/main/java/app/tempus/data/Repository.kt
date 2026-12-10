@@ -209,6 +209,12 @@ class Repository(private val ctx: Context) {
         put("text", text); put("mode", mode)
     })
 
+    /** Delete a chat you don't need (feedback, a side question): hidden here now, removed on the PC next sync. */
+    suspend fun deleteChat(cs: RChatSession) {
+        settings.hiddenChats = (settings.hiddenChats.split(",").filter { it.isNotBlank() } + cs.id.toString()).takeLast(50).joinToString(",")
+        assistantOp("delete", cs)
+    }
+
     suspend fun assistantOp(op: String, cs: RChatSession, extra: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {}) =
         enqueue("assistant.$op", buildJsonObject {
             if (cs.id > 0) put("session_id", cs.id)

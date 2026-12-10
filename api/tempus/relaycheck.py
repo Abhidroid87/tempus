@@ -12,7 +12,7 @@ import httpx
 from sqlalchemy import select
 
 EXPECTED = {  # table -> columns this PC sends or the phone reads (newest first)
-    "tempus_tasks": ["id", "ai"], "tempus_chat": ["id", "session_id", "client_key"], "tempus_chat_sessions": ["id", "client_key"],
+    "tempus_tasks": ["id", "ai"], "tempus_chat": ["id", "session_id", "client_key"], "tempus_chat_sessions": ["id", "client_key", "focus_slug"],
     "tempus_money": ["id"], "tempus_sync_state": ["key"], "tempus_mobile_outbox": ["id", "op", "status", "result"],
 }
 
