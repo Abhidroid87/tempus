@@ -108,6 +108,14 @@ class Rest:
 
 
 # ------------------------------------------------------------------ apply phone ops
+PAUSE_REASONS = {"sleepy", "urgent_work", "blocked", "lost_focus", "break", "other"}
+
+
+def _pause_reason(r: Any) -> str:
+    """Whatever the phone sends ("break" from the notification, a newer app's reason) becomes one the DB keeps."""
+    return r if r in PAUSE_REASONS else ("lost_focus" if r is None else "other")
+
+
 def _at(payload: dict, key: str, default: datetime) -> datetime:
     raw = payload.get(key)
     if not raw:
@@ -163,7 +171,7 @@ def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
         if p.get("resume_mode", "later") == "later":
             t.not_before = _at(p, "at", now) + timedelta(minutes=60)
         s.add(PauseLog(task_id=t.id, block_id=p.get("block_id"), paused_at=_at(p, "at", now), minutes_done=done,
-                       resume_mode=p.get("resume_mode", "later"), reason=p.get("reason", "lost_focus"),
+                       resume_mode=p.get("resume_mode", "later"), reason=_pause_reason(p.get("reason")),
                        note=p.get("note", "")))
         return {"task_id": t.id, "remaining_min": t.remaining_min}
     if op == "task.complete":
@@ -658,6 +666,10 @@ def sync(s: Session, *, pc_state: str = "online", rest: Rest | None = None) -> d
                 continue
             except (ValueError, KeyError, TypeError) as e:
                 done = RelayOp(outbox_id=op_id, op=op, status="rejected", result={"error": str(e)[:300]})
+            except Exception as e:  # noqa: BLE001  anything else (a DB rule, a bug) rejects this one op, never the sync
+                log.exception("relay op %s (%s) failed", op_id, op)
+                done = RelayOp(outbox_id=op_id, op=op, status="rejected",
+                               result={"error": f"{type(e).__name__}: {str(e).splitlines()[0][:280]}"})
             s.add(done)
             s.flush()
         (applied if done.status == "applied" else rejected).append({"id": op_id, "op": op, "result": done.result})

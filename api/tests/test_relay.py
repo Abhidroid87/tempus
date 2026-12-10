@@ -397,3 +397,28 @@ def test_relay_check_names_the_broken_link(client, tmp_path, relay_on, monkeypat
     monkeypatch.setattr(relay, "enabled", lambda: False)
     out = relaycheck.run()
     assert out["ok"] is False and out["steps"][0]["fix"] == "Run: tempus supabase setup"
+
+
+
+def test_a_pause_from_the_notification_and_a_broken_op_never_stop_the_sync(client, tmp_path, relay_on, monkeypatch):
+    """The notification pauses with reason "break"; and any op that fails in an unexpected way is rejected
+    on its own while the ops after it (e.g. the chat message) still go through."""
+    seed(tmp_path)
+    from tempus import relay
+
+    tid = client.post("/v1/tasks", json={"title": "Report", "estimate_min": 60}).json()["task"]["id"]
+    relay_on.enqueue("p1", "task.pause", {"task_id": tid, "reason": "break", "note": "paused from the notification"}, 1)
+    relay_on.enqueue("p2", "task.pause", {"task_id": tid, "reason": "something-new"}, 2)
+    real = relay.apply_op
+
+    def boom(s, op, p, now, op_id=None):
+        if p.get("boom"):
+            raise RuntimeError("unexpected")
+        return real(s, op, p, now, op_id)
+
+    monkeypatch.setattr(relay, "apply_op", boom)
+    relay_on.enqueue("b1", "task.pause", {"task_id": tid, "boom": True}, 3)
+    relay_on.enqueue("p3", "task.pause", {"task_id": tid, "reason": "sleepy"}, 4)
+    out = run_sync(relay_on)
+    assert [a["op"] for a in out["applied"]] == ["task.pause"] * 3
+    assert len(out["rejected"]) == 1 and "RuntimeError" in out["rejected"][0]["result"]["error"]

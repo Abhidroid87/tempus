@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from tempus.models import Block, Checkin, Experiment, PauseLog, SessionLog, Task
 from tempus.services.planner import now_local
 
-REASON = {"sleepy": "feeling sleepy", "lost_focus": "losing focus", "urgent_work": "urgent work", "blocked": "being blocked"}
+REASON = {"sleepy": "feeling sleepy", "lost_focus": "losing focus", "urgent_work": "urgent work", "blocked": "being blocked", "break": "a break", "other": "something else"}
 
 
 def _span(day, zone):

@@ -167,7 +167,7 @@ class BlockOut(Orm):
 
 class PauseIn(BaseModel):
     resume_mode: Literal["immediate", "later"]
-    reason: Literal["sleepy", "urgent_work", "blocked", "lost_focus"]
+    reason: Literal["sleepy", "urgent_work", "blocked", "lost_focus", "break", "other"]
     note: str = ""
 
 
