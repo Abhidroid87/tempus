@@ -144,7 +144,8 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
 )
 
 /** listening: how the PC hears the phone right now: "realtime" | "watching" (checks every 15 s) | "off". */
-@Serializable data class PcState(val state: String = "offline", val last_push: String? = null, val tz: String? = null, val listening: String = "")
+@Serializable data class PcState(val state: String = "offline", val last_push: String? = null, val tz: String? = null, val listening: String = "",
+    val schema_behind: List<String> = emptyList())
 
 // Money (mirrored from the PC; the owner allowed finance on the relay)
 @Serializable data class RMoney(

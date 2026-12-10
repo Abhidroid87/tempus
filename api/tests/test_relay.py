@@ -12,6 +12,7 @@ from tests.test_api_flow import blocks, seed
 class FakeRest:
     def __init__(self):
         self.tables: dict[str, dict] = {}
+        self.warnings: list[str] = []
 
     def select(self, table, **params):
         rows = list(self.tables.get(table, {}).values())
@@ -334,3 +335,52 @@ def test_phone_logs_expenses_and_gets_an_economists_note(client, tmp_path, relay
     relay_on.enqueue("m-3", "money.delete", {"id": tx[0]["id"]}, minute=2)
     run_sync(relay_on)
     assert not any(r["occurred_on"] == "2026-12-08" for r in relay_on.tables["tempus_money"].values())
+
+
+
+def test_a_supabase_project_behind_this_pc_still_gets_everything_else(client, tmp_path, relay_on, monkeypatch):
+    """Migrations not pushed yet: a missing column is left out, a missing table is skipped, and the sync
+    still reaches the phone, which is told what's behind."""
+    seed(tmp_path)
+    import httpx
+
+    from tempus import relay
+
+    client.post("/v1/tasks", json={"title": "Report", "estimate_min": 60})
+    calls = {"n": 0}
+
+    class Resp:
+        def __init__(self, code, text=""):
+            self.status_code, self.text = code, text
+            self.request = httpx.Request("POST", "https://x/rest/v1/t")
+
+    class Http:
+        def post(self, path, params=None, json=None, headers=None):
+            calls["n"] += 1
+            if path == "/tempus_money":
+                return Resp(404, '{"code":"PGRST205","message":"Could not find the table public.tempus_money"}')
+            if path == "/tempus_tasks" and any("ai" in r for r in json):
+                return Resp(400, '{"code":"PGRST204","message":"Could not find the \'ai\' column of \'tempus_tasks\' in the schema cache"}')
+            relay_on.upsert(path.strip("/"), json, params["on_conflict"])
+            return Resp(201)
+
+        def delete(self, path, params=None):
+            if path == "/tempus_money":
+                return Resp(404, '{"code":"PGRST205","message":"Could not find the table public.tempus_money"}')
+            return Resp(204)
+
+        def get(self, path, params=None):
+            class J(Resp):
+                def json(self):
+                    return []
+            return J(200)
+
+        def patch(self, *a, **k):
+            return Resp(204)
+
+    rest = relay.Rest.__new__(relay.Rest)
+    rest.http, rest.warnings = Http(), []
+    out = run_sync(rest)
+    assert any("tempus_tasks is missing ai" in w for w in out["warnings"]) and any("tempus_money" in w for w in out["warnings"])
+    assert any(t["title"] == "Report" for t in relay_on.tables["tempus_tasks"].values())  # tasks still arrived
+    assert relay_on.tables["tempus_sync_state"]["pc"]["value"]["schema_behind"]

@@ -12,6 +12,7 @@ Talks to Supabase's REST API (PostgREST) with httpx; no SDK needed for upsert/se
 from __future__ import annotations
 
 import logging
+import re
 import sys
 from datetime import date, datetime, time, timedelta
 from typing import Any
@@ -47,8 +48,17 @@ def enabled() -> bool:
     return bool(cfg.supabase_url and cfg.supabase_service_key)
 
 
+class SchemaBehind(RelayError):
+    """The Supabase project is missing a table or column this PC sends (its migrations weren't pushed)."""
+
+
+_MISSING_COL = re.compile(r"Could not find the '([^']+)' column of '([^']+)'")
+_MISSING_TABLE = re.compile(r"(PGRST205|42P01|Could not find the table|relation .* does not exist)")
+
+
 class Rest:
     def __init__(self) -> None:
+        self.warnings: list[str] = []
         cfg = settings()
         key = cfg.supabase_service_key
         if not (key.isascii() and key.isprintable()):
@@ -69,9 +79,24 @@ class Rest:
         return self._check(self.http.get(f"/{table}", params=params)).json()
 
     def upsert(self, table: str, rows: list[dict], key: str) -> None:
+        """Upsert in chunks. If Supabase lacks a column we send (migrations not pushed yet), that column is left
+        out and the rest still syncs; a missing table raises SchemaBehind so the caller can skip it."""
+        dropped: list[str] = []
         for i in range(0, len(rows), 500):
-            self._check(self.http.post(f"/{table}", params={"on_conflict": key}, json=rows[i:i + 500],
-                                       headers={"Prefer": "resolution=merge-duplicates,return=minimal"}))
+            chunk = rows[i:i + 500]
+            for _ in range(8):
+                r = self.http.post(f"/{table}", params={"on_conflict": key}, json=chunk,
+                                   headers={"Prefer": "resolution=merge-duplicates,return=minimal"})
+                m = _MISSING_COL.search(r.text) if r.status_code >= 400 else None
+                if m is None:
+                    break
+                dropped.append(m.group(1))
+                chunk = [{k: v for k, v in row.items() if k != m.group(1)} for row in chunk]
+            if r.status_code >= 400 and _MISSING_TABLE.search(r.text):
+                raise SchemaBehind(f"Supabase has no table {table}")
+            self._check(r)
+        if dropped:
+            self.warnings.append(f"Supabase table {table} is missing {', '.join(sorted(set(dropped)))}")
 
     def update(self, table: str, match: dict[str, str], values: dict) -> None:
         self._check(self.http.patch(f"/{table}", params=match, json=values, headers={"Prefer": "return=minimal"}))
@@ -580,11 +605,19 @@ HISTORY = {"tempus_comments", "tempus_reward_ledger", "tempus_ai_activity", "tem
 
 
 def push(s: Session, rest: Rest, now: datetime, pc_state: str) -> dict:
+    """Mirror everything to Supabase. Each table on its own: one failing (e.g. migrations not pushed yet)
+    never stops the others, and what's behind is reported (rest.warnings, sync_state "pc".schema_behind)."""
     rows = mirror_rows(s, now)
     for table, data in rows.items():
-        rest.upsert(table, data, KEYS[table])
-        if table not in HISTORY:  # history tables only grow; everything else mirrors current state
-            rest.delete_except(table, KEYS[table], [r[KEYS[table]] for r in data])
+        try:
+            rest.upsert(table, data, KEYS[table])
+            if table not in HISTORY:  # history tables only grow; everything else mirrors current state
+                rest.delete_except(table, KEYS[table], [r[KEYS[table]] for r in data])
+        except SchemaBehind as e:
+            rest.warnings.append(str(e))
+        except RelayError as e:
+            rest.warnings.append(f"{table}: {str(e)[:200]}")
+            log.warning("relay push %s failed: %s", table, e)
     from tempus.services import daystyle, detectors, experiments, playbook
     from tempus.services import insights as ins
 
@@ -592,7 +625,9 @@ def push(s: Session, rest: Rest, now: datetime, pc_state: str) -> dict:
 
     rest.upsert("tempus_sync_state", [{"key": "pc", "value": {
         "state": pc_state, "last_push": now.isoformat(), "tz": settings().tz,
-        "listening": realtime.mode() if pc_state == "online" else "off"}, "updated_at": now.isoformat()},
+        "listening": realtime.mode() if pc_state == "online" else "off",
+        # Supabase is behind this PC (tables/columns missing): the phone says "run tempus supabase push"
+        "schema_behind": rest.warnings[:5]}, "updated_at": now.isoformat()},
         {"key": "day", "value": {**daystyle.day_plan(s), "experiment": experiments.today(s)}, "updated_at": now.isoformat()},
         {"key": "nudge", "value": detectors.as_dict(detectors.current(s)), "updated_at": now.isoformat()},
         # the phone's Stats screen: today's numbers, the last 7 days, and Tempus's read of how it's going
@@ -641,7 +676,7 @@ def sync(s: Session, *, pc_state: str = "online", rest: Rest | None = None) -> d
     if autosteps.fill_missing(s, limit=2):  # tasks added on the phone get their steps too
         s.commit()
     counts = push(s, rest, now, pc_state)
-    return {"enabled": True, "applied": applied, "rejected": rejected, "deferred": deferred,
+    return {"enabled": True, "applied": applied, "rejected": rejected, "deferred": deferred, "warnings": rest.warnings,
             "plan": plan, "pushed": counts}
 
 

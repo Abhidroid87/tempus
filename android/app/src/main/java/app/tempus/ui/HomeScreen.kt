@@ -39,6 +39,12 @@ fun HomeScreen(repo: Repository, snap: Snapshot, act: (String, suspend () -> Uni
         verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Header(repo, snap, onSettings, onAdd, onActivity)
         NotificationOptIn()
+        if (snap.pc.schema_behind.isNotEmpty() || repo.settings.missingTables.isNotBlank() || repo.settings.blockedOps.isNotBlank()) StatusCard(Status.Paused, Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Your Supabase needs an update", fontWeight = FontWeight.SemiBold, color = Status.Paused)
+                Text("Some newer features can't sync yet. On your PC run:  tempus supabase push", fontSize = 13.sp)
+            }
+        }
         (snap.current(now) ?: snap.paused(now))?.let { FocusCard(repo, snap, it, now, act, open) }
         StatTiles(snap, now, open)
         MorningPlan(repo, snap, now, act)

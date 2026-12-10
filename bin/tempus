@@ -6,6 +6,7 @@
 #   tempus down               backup DB, unload models, stop everything, commit vault
 #   tempus status             what is running and what it costs
 #   tempus logs [service]     follow container logs
+#   tempus supabase push      push new relay schema updates to Supabase (no questions), then sync
 #   tempus test               run the test suite inside the API image
 #   tempus eval-chat [--only NAME]  score the assistant on real conversations with the live model (changes nothing)
 #   tempus migrate            alembic upgrade head
@@ -283,6 +284,7 @@ cmd_up() {
   start_ollama
   start_activitywatch
   start_aw_bridge
+  supabase_push quiet || true  # new relay tables/columns first, so the sync below can send everything
   cmd_sync online || true
   if [[ ! -f "$STATE_DIR/n8n-imported" ]]; then
     warn "n8n workflows not imported yet. Run: tempus n8n-import"
@@ -641,13 +643,41 @@ supabase_key() {
   fi
 }
 
+# Push new relay schema migrations (supabase/migrations) to the linked project: no questions, the project
+# ref and DB password are in .env. "quiet" (used by tempus up) only warns on failure and skips when nothing
+# changed since the last push.
+supabase_push() {
+  load_env
+  [[ -n "${SUPABASE_PROJECT_REF:-}" && -n "${SUPABASE_DB_PASSWORD:-}" ]] || {
+    [[ "${1:-}" == quiet ]] && return 0; die "The relay isn't set up yet: tempus supabase setup"; }
+  if ! have supabase && ! have npx; then
+    [[ "${1:-}" == quiet ]] && { warn "Supabase CLI not installed: can't push relay updates (tempus supabase push explains)"; return 0; }
+    sb --version  # prints how to install it, then stops
+  fi
+  local latest; latest=$(ls "$ROOT"/supabase/migrations/*.sql 2>/dev/null | sort | tail -1 | xargs -r basename)
+  if [[ "${1:-}" == quiet && -f "$STATE_DIR/supabase-pushed" && "$(cat "$STATE_DIR/supabase-pushed")" == "$latest" ]]; then
+    return 0
+  fi
+  say "Pushing relay schema updates to Supabase ($SUPABASE_PROJECT_REF)"
+  if SUPABASE_DB_PASSWORD="$SUPABASE_DB_PASSWORD" sb link --project-ref "$SUPABASE_PROJECT_REF" --workdir "$ROOT" --yes >/dev/null 2>&1 &&
+     SUPABASE_DB_PASSWORD="$SUPABASE_DB_PASSWORD" sb db push --remote --workdir "$ROOT" --yes; then
+    mkdir -p "$STATE_DIR"; echo "$latest" >"$STATE_DIR/supabase-pushed"
+    say "Supabase is up to date ($latest)"
+  elif [[ "${1:-}" == quiet ]]; then
+    warn "Couldn't push Supabase updates (the phone may miss new features). Run: supabase login, then tempus supabase push"
+  else
+    die "Push failed. If the Supabase CLI isn't logged in: supabase login, then tempus supabase push"
+  fi
+}
+
 cmd_supabase() {
   case "${1:-setup}" in
     setup) supabase_setup ;;
+    push) supabase_push && cmd_sync ;;
     owner) load_env; [[ -n "${2:-}" ]] || die "usage: tempus supabase owner EMAIL"; dc exec -T tempus-api python -m tempus.relay owner "$2" ;;
     status) load_env; [[ -n "${SUPABASE_URL:-}" ]] && say "relay: $SUPABASE_URL (project ${SUPABASE_PROJECT_REF:-?})" || say "relay: not configured (tempus supabase setup)" ;;
     key) supabase_key ;;
-    *) die "usage: tempus supabase setup|owner EMAIL|status|key" ;;
+    *) die "usage: tempus supabase setup|push|owner EMAIL|status|key" ;;
   esac
 }
 
@@ -668,7 +698,9 @@ except ValueError:
     sys.exit(f"relay sync failed (HTTP {code}): {raw[:300] or 'empty reply'}")
 if code != "200":
     sys.exit(f"relay sync failed (HTTP {code}): {r.get('detail', r)}")
-print("relay:", {k: (len(v) if isinstance(v, list) else v) for k, v in r.items() if k != "plan"})
+print("relay:", {k: (len(v) if isinstance(v, list) else v) for k, v in r.items() if k not in ("plan", "warnings")})
+for w in r.get("warnings") or []:
+    print(f"  ! {w}: run tempus supabase push", file=sys.stderr)
 PY
 }
 

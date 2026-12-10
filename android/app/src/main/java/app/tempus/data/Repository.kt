@@ -247,10 +247,22 @@ class Repository(private val ctx: Context) {
     /** Upload queued actions, learn what the PC did with earlier ones, then refresh the mirror. */
     suspend fun sync() = withContext(Dispatchers.IO) {
         api.ensureSession()
+        // one action at a time: one Supabase refuses (e.g. an op it doesn't know yet because its updates weren't
+        // pushed) stays queued and is retried later; the others go through and the mirror still loads
+        val blocked = mutableListOf<String>()
         for (op in dao.toUpload()) {
-            api.enqueue(op.id, op.op, json.parseToJsonElement(op.payload), device)
-            dao.mark(op.id, "UPLOADED", null)
+            try {
+                api.enqueue(op.id, op.op, json.parseToJsonElement(op.payload), device)
+                dao.mark(op.id, "UPLOADED", null)
+            } catch (e: SupabaseError) {
+                when (e.code) {
+                    409 -> dao.mark(op.id, "UPLOADED", null) // sent before; the answer just got lost
+                    400, 403, 404 -> blocked += op.id
+                    else -> throw e
+                }
+            }
         }
+        settings.blockedOps = blocked.joinToString(",")
         val waiting = dao.awaitingPc().map { it.id }
         if (waiting.isNotEmpty()) {
             api.select("tempus_mobile_outbox", "select=id,status,result&id=in.(${waiting.joinToString(",")})").forEach { row ->
@@ -271,10 +283,18 @@ class Repository(private val ctx: Context) {
             "tempus_money" to "select=*&order=occurred_on.desc",
             "tempus_goal_comments" to "select=*&order=created_at",
         )
+        // one table at a time: a table the Supabase project doesn't have yet (its updates weren't pushed) is
+        // skipped, and everything else still loads
+        val missing = mutableListOf<String>()
         for ((t, q) in tables) {
-            val rows = api.select(t, q).map { o -> CacheRow(t, (o["id"] ?: o["slug"] ?: o["key"])!!.jsonPrimitive.content, o.toString()) }
-            dao.replaceTable(t, rows)
+            try {
+                val rows = api.select(t, q).map { o -> CacheRow(t, (o["id"] ?: o["slug"] ?: o["key"])!!.jsonPrimitive.content, o.toString()) }
+                dao.replaceTable(t, rows)
+            } catch (e: SupabaseError) {
+                if (e.code == 404 || e.code == 400) missing += t else throw e
+            }
         }
+        settings.missingTables = missing.joinToString(",")
         dao.prune(System.currentTimeMillis() - 7 * day)
         settings.lastSync = System.currentTimeMillis()
     }
@@ -356,7 +376,11 @@ class Repository(private val ctx: Context) {
                     val key = p["client_key"]?.jsonPrimitive?.contentOrNull
                     val at = Instant.ofEpochMilli(op.createdAt).toString()
                     chat += RChat("local-${op.id}", "user", p["text"]!!.jsonPrimitive.content, null, at, sid, key,
-                        if (op.state == "LOCAL") "sending" else "waiting")
+                        when {
+                            op.id in settings.blockedOps.split(",") -> "error: your Supabase needs an update. On the PC: tempus supabase push (kept, sent after)"
+                            op.state == "LOCAL" -> "sending"
+                            else -> "waiting"
+                        })
                     if (sid == null && key != null && sessions.none { it.client_key == key }) {
                         val kind = p["focus_kind"]?.jsonPrimitive?.contentOrNull ?: "general"
                         val fid = p["focus_id"]?.jsonPrimitive?.longOrNull

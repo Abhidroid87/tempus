@@ -167,6 +167,16 @@ suggested steps are added only when you press Add (steps are auto-added only to 
 `context` keys starting with `_` are Tempus's bookkeeping: never shown, kept on your edits, and never sent to
 the phone as context (the phone decodes context as text; it also defends itself and never drops a task).
 
+## Relay resilience (a Supabase project behind this PC must never break the sync)
+
+- PC push (`relay.push`): each table on its own. A column Supabase doesn't have (PGRST204) is left out and the
+  rest of the rows still sync; a missing table is skipped; both become `warnings` (in the sync result, printed by
+  `tempus sync`) and `sync_state.pc.schema_behind` (the phone shows "run tempus supabase push").
+- Phone pull: one table at a time; a missing table is skipped (`Settings.missingTables`). Phone upload: one op
+  at a time; 409 = already sent, 400/403/404 (e.g. an op name the outbox CHECK doesn't know yet) stays queued and is
+  retried (`Settings.blockedOps`, the chat bubble says why). Everything else still syncs.
+- New Supabase migration? Add the file, and remember the outbox op CHECK lists every op the phone sends.
+
 ## Live sync and notifications
 
 - Any mutating `/v1` request bumps `live.version` (middleware in `main.py`): dashboards refresh via
@@ -318,6 +328,7 @@ backups/                    pg_dump files from `tempus down` (git-ignored, last 
 | `tempus doctor` | .env keys (names only), health, API auth, n8n→API auth, API→Ollama live structured call, DB, vault, ActivityWatch |
 | `tempus model [NAME] [--remove-old]` | list models in Tempus's own Ollama (not the system one), or pull + switch `TEMPUS_OLLAMA_MODEL` |
 | `tempus supabase setup` | one browser login; picks/creates the relay project, pushes schema, writes keys to `.env`, first sync |
+| `tempus supabase push` | push new relay schema migrations to the linked project (ref + DB password from .env, no questions), then sync; `tempus up` does it on its own when `supabase/migrations` changed |
 | `tempus supabase owner EMAIL` / `tempus sync` | allow the phone login / pull phone ops → replan → push the mirror (also on up, down, every 10 min) |
 | `tempus ui` | open the dashboard at http://127.0.0.1:8000 (API key passed in the URL #fragment, never sent to the server) |
 | `tempus graph` | merge Obsidian Graph View colour groups into `.obsidian/graph.json`, re-project the full vault graph |

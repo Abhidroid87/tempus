@@ -40,6 +40,10 @@ class Settings(ctx: Context) {
     // ---- notifications (Settings → Notifications)
     /** Minutes before every task block to remind you (a task's own reminder wins); null = off. */
     var leadMin: Int? get() = p.getInt("lead_min", 5).takeIf { it > 0 }; set(v) = p.edit().putInt("lead_min", v ?: 0).apply()
+    /** Queued actions Supabase refused last time (kept and retried; usually its updates weren't pushed). */
+    var blockedOps: String get() = p.getString("blocked_ops", "") ?: ""; set(v) = p.edit().putString("blocked_ops", v).apply()
+    /** Mirror tables this Supabase project doesn't have yet (skipped on the last sync). */
+    var missingTables: String get() = p.getString("missing_tables", "") ?: ""; set(v) = p.edit().putString("missing_tables", v).apply()
     /** How the running block shows: "media" (a now-playing card at the top of the shade) or "live" (Android 16 chip). */
     var runningStyle: String get() = p.getString("running_style", "media") ?: "media"; set(v) = p.edit().putString("running_style", v).apply()
     /** "auto": the assistant changes things at once (Undo on the card); "ask": changes wait for Apply. */
