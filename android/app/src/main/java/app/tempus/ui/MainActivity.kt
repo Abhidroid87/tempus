@@ -584,6 +584,7 @@ internal fun StrategyCard(repo: Repository, st: RStrategy, act: (String, suspend
 // ------------------------------------------------------------------------------------ Settings
 @Composable
 internal fun SettingsScreen(repo: Repository, snap: Snapshot, onSignOut: () -> Unit) {
+    ConnectionCheck(repo, snap)  // first: when the phone and the PC don't talk, this says why
     NotificationSettings(repo)
     val ctx = LocalContext.current
     val s = repo.settings
@@ -859,6 +860,71 @@ private fun AlarmCheck() {
                 else "No alarms scheduled yet: they're set from your plan after each sync.", fontSize = 12.sp, color = Brand.Muted)
                 OutlinedButton(onClick = { app.tempus.live.Reminders.testAlarm(ctx) }) { Text("Test alarm in 10 seconds") }
             }
+        }
+    }
+}
+
+/** Settings → Connection check: every link from this phone to your PC, and what's stuck where. */
+@Composable
+private fun ConnectionCheck(repo: Repository, snap: Snapshot) {
+    val scope = rememberCoroutineScope()
+    var ops by remember { mutableStateOf<List<app.tempus.data.OutboxOp>>(emptyList()) }
+    var result by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    LaunchedEffect(snap) { ops = repo.recentOutbox() }
+    val s = repo.settings
+    val ago = { at: Long -> if (at <= 0) "never" else "${(System.currentTimeMillis() - at) / 60000} min ago" }
+    SectionTitle("Connection check")
+    SoftCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            CheckRow("Signed in", s.signedIn, s.email ?: "not signed in")
+            CheckRow("Synced with Supabase", s.lastSyncError.isBlank() && s.lastSync > 0,
+                if (s.lastSyncError.isNotBlank()) s.lastSyncError else "last ${ago(s.lastSync)}")
+            val pcAge = snap.pc.last_push?.let { runCatching { (System.currentTimeMillis() - app.tempus.data.ms(it)) / 60000 }.getOrNull() }
+            CheckRow("PC online", snap.pc.state == "online", "${snap.pc.state}" + (pcAge?.let { ", last update $it min ago" } ?: ""))
+            CheckRow("PC listening for this phone", snap.pc.listening in setOf("realtime", "watching"), snap.pc.listening.ifBlank { "unknown (old PC version?)" })
+            val behind = snap.pc.schema_behind + s.missingTables.split(",").filter { it.isNotBlank() }.map { "missing table $it" }
+            CheckRow("Supabase up to date", behind.isEmpty() && s.blockedOps.isBlank(),
+                (behind + (if (s.blockedOps.isNotBlank()) listOf("${s.blockedOps.split(",").size} action(s) refused") else emptyList()))
+                    .joinToString("; ").ifBlank { "yes" })
+            Text("Your latest actions", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 6.dp))
+            if (ops.isEmpty()) EmptyHint("Nothing sent yet.")
+            ops.forEach { o ->
+                val color = when (o.state) { "APPLIED" -> Status.Progress; "REJECTED" -> Status.Missed; "UPLOADED" -> Status.Planned; else -> Status.Paused }
+                Row(verticalAlignment = Alignment.Top) {
+                    Box(Modifier.padding(top = 6.dp).size(8.dp).clip(CircleShape).background(color))
+                    Column(Modifier.padding(start = 8.dp)) {
+                        Text("${o.op} · " + when (o.state) {
+                            "LOCAL" -> if (o.id in s.blockedOps.split(",")) "refused by Supabase (kept)" else "not sent yet"
+                            "UPLOADED" -> "waiting for your PC"; "APPLIED" -> "done on your PC"; "REJECTED" -> "your PC couldn't do it"
+                            else -> o.state.lowercase()
+                        }, fontSize = 13.sp)
+                        if (o.state == "REJECTED" && !o.result.isNullOrBlank()) Text(o.result!!.take(160), fontSize = 11.sp, color = Brand.Muted)
+                        Text(ago(o.createdAt), fontSize = 11.sp, color = Brand.Muted)
+                    }
+                }
+            }
+            Button(enabled = !busy, onClick = {
+                busy = true; result = null
+                scope.launch {
+                    result = try { repo.sync(); s.lastSyncError = ""; repo.refreshSurfaces(); "Synced." }
+                    catch (e: Exception) { "${e.javaClass.simpleName}: ${e.message}".also { s.lastSyncError = it.take(300) } }
+                    ops = repo.recentOutbox(); busy = false
+                }
+            }) { Text(if (busy) "Syncing…" else "Sync now") }
+            result?.let { Text(it, fontSize = 12.sp, color = if (it == "Synced.") Status.Progress else Status.Missed) }
+            Text("Still stuck? On your PC run: tempus relay check", fontSize = 11.sp, color = Brand.Muted)
+        }
+    }
+}
+
+@Composable
+private fun CheckRow(label: String, ok: Boolean, detail: String) {
+    Row(verticalAlignment = Alignment.Top) {
+        Box(Modifier.padding(top = 6.dp).size(10.dp).clip(CircleShape).background(if (ok) Status.Progress else Status.Missed))
+        Column(Modifier.padding(start = 10.dp)) {
+            Text(label, fontWeight = FontWeight.Medium)
+            Text(detail, fontSize = 12.sp, color = Brand.Muted)
         }
     }
 }

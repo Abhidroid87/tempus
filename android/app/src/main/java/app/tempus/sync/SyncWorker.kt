@@ -21,9 +21,11 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         if (!repo.settings.configured || !repo.settings.signedIn) return Result.success()
         return try {
             repo.sync()
+            repo.settings.lastSyncError = ""
             repo.refreshSurfaces() // blocker windows, live notification, widgets
             Result.success()
         } catch (e: Exception) {
+            repo.settings.lastSyncError = "${e.javaClass.simpleName}: ${e.message ?: ""}".take(300)  // Settings → Connection check
             if (runAttemptCount < 5) Result.retry() else Result.failure()
         }
     }

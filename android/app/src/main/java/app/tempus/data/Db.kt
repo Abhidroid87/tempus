@@ -42,6 +42,7 @@ interface TempusDao {
     @Query("SELECT * FROM outbox ORDER BY createdAt") fun outboxFlow(): Flow<List<OutboxOp>>
     @Query("SELECT * FROM outbox WHERE state = 'LOCAL' ORDER BY createdAt") suspend fun toUpload(): List<OutboxOp>
     @Query("SELECT * FROM outbox WHERE state = 'UPLOADED'") suspend fun awaitingPc(): List<OutboxOp>
+    @Query("SELECT * FROM outbox ORDER BY createdAt DESC LIMIT 12") suspend fun recent(): List<OutboxOp>
     @Insert suspend fun enqueue(op: OutboxOp)
     @Query("UPDATE outbox SET state = :state, result = :result WHERE id = :id") suspend fun mark(id: String, state: String, result: String?)
     @Query("DELETE FROM outbox WHERE state IN ('APPLIED','REJECTED') AND createdAt < :before") suspend fun prune(before: Long)

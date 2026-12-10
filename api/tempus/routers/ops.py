@@ -46,6 +46,14 @@ def relay_sync(pc_state: Literal["online", "offline"] = "online", s: Session = D
         raise HTTPException(502, f"Supabase relay: {e}") from e
 
 
+@router.get("/relay/check")
+def relay_check():
+    """Walk the phone <-> PC chain and say which link is broken (tempus relay check)."""
+    from tempus import relaycheck
+
+    return relaycheck.run()
+
+
 @router.get("/relay/status")
 def relay_status():
     return {"enabled": relay.enabled()}

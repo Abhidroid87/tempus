@@ -384,3 +384,16 @@ def test_a_supabase_project_behind_this_pc_still_gets_everything_else(client, tm
     assert any("tempus_tasks is missing ai" in w for w in out["warnings"]) and any("tempus_money" in w for w in out["warnings"])
     assert any(t["title"] == "Report" for t in relay_on.tables["tempus_tasks"].values())  # tasks still arrived
     assert relay_on.tables["tempus_sync_state"]["pc"]["value"]["schema_behind"]
+
+
+def test_relay_check_names_the_broken_link(client, tmp_path, relay_on, monkeypatch):
+    seed(tmp_path)
+    from tempus import relaycheck
+
+    assert client.get("/v1/relay/check").json()["steps"][0] == {"name": "Relay configured", "ok": True, "detail": "", "fix": ""}
+    monkeypatch.setattr("tempus.config.settings", lambda: type("S", (), {"supabase_url": None, "supabase_service_key": None})())
+    import tempus.relay as relay
+
+    monkeypatch.setattr(relay, "enabled", lambda: False)
+    out = relaycheck.run()
+    assert out["ok"] is False and out["steps"][0]["fix"] == "Run: tempus supabase setup"

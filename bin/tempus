@@ -7,6 +7,7 @@
 #   tempus status             what is running and what it costs
 #   tempus logs [service]     follow container logs
 #   tempus supabase push      push new relay schema updates to Supabase (no questions), then sync
+#   tempus relay check        walk the phone <-> PC chain and say which link is broken
 #   tempus test               run the test suite inside the API image
 #   tempus eval-chat [--only NAME]  score the assistant on real conversations with the live model (changes nothing)
 #   tempus migrate            alembic upgrade head
@@ -390,6 +391,22 @@ cmd_eval_chat() {
   dc exec -T tempus-api python -m evals.chat_eval "$@"
 }
 
+cmd_relay_check() {
+  load_env
+  running tempus-api || die "Tempus is not running. Run: tempus up"
+  local body
+  body=$(curl -s -H "X-Tempus-Key: $TEMPUS_API_KEY" "http://127.0.0.1:${TEMPUS_API_PORT:-8000}/v1/relay/check") || die "API not reachable"
+  python3 - "$body" <<'PY'
+import json, sys
+r = json.loads(sys.argv[1])
+for s in r.get("steps", []):
+    print(("  ✓ " if s["ok"] else "  ✗ ") + s["name"] + (f": {s['detail']}" if s["detail"] else ""))
+    if s.get("fix"):
+        print(f"      → {s['fix']}")
+print("\nAll good." if r.get("ok") else "\nFix the first ✗ above, then run: tempus relay check")
+PY
+}
+
 cmd_seed() {
   load_env
   local file="${1:-config/anchors.yaml}"
@@ -723,6 +740,7 @@ case "${1:-}" in
   status) shift; cmd_status "$@" ;;
   logs) shift; cmd_logs "$@" ;;
   test) shift; cmd_test "$@" ;;
+  relay) shift; [[ "${1:-check}" == check ]] || die "usage: tempus relay check"; cmd_relay_check ;;
   eval-chat) shift; cmd_eval_chat "$@" ;;
   migrate) shift; cmd_migrate "$@" ;;
   seed) shift; cmd_seed "$@" ;;

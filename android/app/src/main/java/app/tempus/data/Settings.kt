@@ -40,6 +40,8 @@ class Settings(ctx: Context) {
     // ---- notifications (Settings → Notifications)
     /** Minutes before every task block to remind you (a task's own reminder wins); null = off. */
     var leadMin: Int? get() = p.getInt("lead_min", 5).takeIf { it > 0 }; set(v) = p.edit().putInt("lead_min", v ?: 0).apply()
+    /** The last sync's error ("" when it worked), for Settings → Connection check. */
+    var lastSyncError: String get() = p.getString("last_sync_error", "") ?: ""; set(v) = p.edit().putString("last_sync_error", v).apply()
     /** Queued actions Supabase refused last time (kept and retried; usually its updates weren't pushed). */
     var blockedOps: String get() = p.getString("blocked_ops", "") ?: ""; set(v) = p.edit().putString("blocked_ops", v).apply()
     /** Mirror tables this Supabase project doesn't have yet (skipped on the last sync). */

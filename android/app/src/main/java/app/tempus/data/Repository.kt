@@ -181,6 +181,9 @@ class Repository(private val ctx: Context) {
     /** Approve ("active"), switch off ("off") or decline a technique. */
     suspend fun playbookSet(key: String, status: String) = enqueue("playbook.set", buildJsonObject { put("key", key); put("status", status) })
 
+    /** For Settings → Connection check: your latest actions and where each one is. */
+    suspend fun recentOutbox() = withContext(Dispatchers.IO) { dao.recent() }
+
     /** "Research this task": the PC looks up evidence-based ways to do it well (tips with sources). */
     suspend fun researchTask(taskId: Long) = enqueue("task.research", buildJsonObject { put("task_id", taskId) })
 
