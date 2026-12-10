@@ -61,12 +61,12 @@ regularly or at a time ("I want to learn piano 3 times a week") is "change".
 about: the existing task or goal they mean (id from the lists; name as they said it), "new" for new work,
 "day" for their day as a whole, else "none". JSON only."""
 # which skills each kind of request needs (fewer facts = fewer mistakes for a small model)
-NEEDS = {"question": ["context", "schedule", "timeline", "reminders", "rewards", "cognitive"],
+NEEDS = {"question": ["context", "schedule", "timeline", "reminders", "rewards", "cognitive", "strategies"],
          "change": ["context", "schedule", "timeline", "reminders"],
          "plan_day": ["context", "schedule", "timeline", "cognitive"],
          "cleanup": ["context", "schedule", "timeline"],
          "reminders": ["context", "schedule", "reminders"],
-         "talk": ["context", "cognitive", "rewards"]}
+         "talk": ["context", "cognitive", "rewards", "strategies"]}
 
 SCHEMA = {
     "type": "object",

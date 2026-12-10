@@ -318,6 +318,64 @@ def events(after: int = 0):
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
+# ------------------------------------------------------------------ playbook
+@router.get("/playbook")
+def playbook_get(s: Session = Depends(get_session)):
+    from tempus.services import playbook
+
+    out = playbook.overview(s)
+    s.commit()
+    return out
+
+
+class PlayIn(BaseModel):
+    status: Literal["active", "off", "declined"]
+
+
+@router.patch("/playbook/{key}")
+def playbook_set(key: str, body: PlayIn, s: Session = Depends(get_session)):
+    """Approve a proposed technique (active), switch one off, or decline a proposal."""
+    from tempus.services import playbook
+
+    try:
+        playbook.set_status(s, key, body.status)
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+    s.commit()
+    return playbook.overview(s)
+
+
+class TodayIn(BaseModel):
+    answer: Literal["ok", "not_today", "not_for_me"]
+
+
+@router.post("/playbook/today")
+def playbook_today(body: TodayIn, s: Session = Depends(get_session)):
+    """Your answer to today's experiment: Sounds good / Not today (no score) / Not for me."""
+    from tempus.services import playbook
+
+    try:
+        playbook.answer_today(s, body.answer)
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
+    s.commit()
+    project_after_plan(s)
+    return playbook.overview(s)
+
+
+@router.post("/playbook/research")
+def playbook_research(s: Session = Depends(get_session)):
+    """Look for new techniques (needs the private search engine: tempus up --research)."""
+    from tempus.services import research
+
+    try:
+        out = research.discover(s)
+    except LlmUnavailable as e:
+        raise HTTPException(503, f"local model unavailable: {e}") from e
+    s.commit()
+    return out
+
+
 @router.post("/catchup")
 def catchup_now():
     """Settle what happened while the PC was off and re-plan (also runs at start-up)."""

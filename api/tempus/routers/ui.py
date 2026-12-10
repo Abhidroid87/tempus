@@ -65,6 +65,9 @@ def evidence(s: Session, t: Task) -> list[str]:
 
 
 def task_detail(s: Session, t: Task) -> dict:
+    from tempus.services import autosteps
+
+    autosteps.split_legacy(t)  # older AI text out of your notes, into the suggestions
     goal = s.get(Goal, t.goal_id) if t.goal_id else None
     comments = s.scalars(select(TaskComment).where(TaskComment.task_id == t.id).order_by(TaskComment.created_at))
     upcoming = s.scalars(select(Block).where(Block.task_id == t.id, Block.status.in_(("planned", "active")))
@@ -76,7 +79,8 @@ def task_detail(s: Session, t: Task) -> dict:
         "strategy": {"id": strategy.id, "title": strategy.title} if strategy else None,
         "comments": [{"id": c.id, "body": c.body, "source": c.source, "intent": c.intent, "options": c.options,
                       "change_set": c.change_set, "created_at": c.created_at.isoformat()} for c in comments],
-        "context": t.context or {},
+        "context": {kk: vv for kk, vv in (t.context or {}).items() if not kk.startswith("_")},
+        "ai": (t.context or {}).get("_ai"),
         "upcoming": [_block_out(s, b) for b in upcoming],
         "evidence": evidence(s, t),
         "vault_note": f"Tasks/{graph.safe(t.title)} (T{t.id})",

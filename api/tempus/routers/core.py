@@ -101,7 +101,7 @@ def list_tasks(status: str | None = None, s: Session = Depends(get_session)):
 
 
 @router.patch("/tasks/{task_id}")
-def patch_task(task_id: int, body: TaskPatch, s: Session = Depends(get_session)):
+def patch_task(task_id: int, body: TaskPatch, bg: BackgroundTasks, s: Session = Depends(get_session)):
     t = s.get(Task, task_id)
     if t is None:
         raise HTTPException(404, "task not found")
@@ -109,8 +109,15 @@ def patch_task(task_id: int, body: TaskPatch, s: Session = Depends(get_session))
     if "goal_slug" in changes:
         goal = goal_by_slug(s, changes.pop("goal_slug"))
         t.goal_id = goal.id if goal else None
+    if "context" in changes:  # your edits of "what Tempus knows" keep Tempus's own bookkeeping (keys with _)
+        changes["context"] = {**{k: v for k, v in (t.context or {}).items() if k.startswith("_")},
+                              **{k: v for k, v in (changes["context"] or {}).items() if not k.startswith("_")}}
     for k, v in changes.items():
         setattr(t, k, v)
+    if "notes" in changes:
+        from tempus.services import autosteps
+
+        bg.add_task(autosteps.run_detached, t.id)  # suggestions follow your notes
     if t.tier == 1 and t.deadline is None:
         raise HTTPException(422, "Tier 1 needs a deadline")
     if t.status == "done":

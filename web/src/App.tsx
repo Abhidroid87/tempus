@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react
 import type { Dashboard, Ghost, ProfileDoc, Task, TaskDetail } from "./api";
 import { ApiError, api, captureKeyFromUrl, clearKey, getKey, setKey } from "./api";
 import { ChatView } from "./views/ChatView";
+import { PlaybookView } from "./views/PlaybookView";
 import { subscribeLive } from "./lib/live";
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
 import { DayFillDialog } from "./components/DayFill";
@@ -91,7 +92,7 @@ export function App() {
   const focusTask = dash?.focus && "id" in dash.focus ? (dash.focus as TaskDetail) : null;
 
   const actions = useMemo<PaletteAction[]>(() => [
-    ...VIEWS.map((v) => ({ id: `go-${v}`, group: "Go to", label: { today: "Dashboard", tracker: "Time tracker", chat: "Chat", tasks: "Tasks", calendar: "Calendar", plans: "Plans & backlog", goals: "Goals & finance", analytics: "Analytics", memory: "Profile & what Tempus knows", task: "Task", goal: "Goal" }[v], run: () => go(v) })),
+    ...VIEWS.map((v) => ({ id: `go-${v}`, group: "Go to", label: { today: "Dashboard", tracker: "Time tracker", chat: "Chat", tasks: "Tasks", calendar: "Calendar", plans: "Plans & backlog", goals: "Goals & finance", analytics: "Analytics", memory: "Profile & what Tempus knows", playbook: "Playbook", task: "Task", goal: "Goal" }[v], run: () => go(v) })),
     { id: "add", group: "Do", label: "Add a task", hint: "verified before it's saved", run: () => openTask(null) },
     { id: "chat", group: "Do", label: "Plan with chat", run: () => go("chat") },
     ...(dash?.next[0] && dash.next[0].status === "planned" && !current ? [{ id: "start", group: "Do", label: `Start: ${dash.next[0].title}`, run: () => api(`/blocks/${dash.next[0].id}/start`, { method: "POST" }).then(refresh) }] : []),
@@ -132,6 +133,7 @@ export function App() {
           <Suspense fallback={<p className="text-sm text-muted">Loading view…</p>}>
             {view === "goals" && <GoalsFinanceView goals={dash.goals} version={version} onChanged={refresh} />}
             {view === "analytics" && <AnalyticsView version={version} />}
+            {view === "playbook" && <PlaybookView version={version} onChanged={refresh} />}
             {view === "memory" && <MemoryView version={version} startInterview={interviewReq} onInterviewDone={() => setInterviewReq(false)} />}
           </Suspense>
         </div>

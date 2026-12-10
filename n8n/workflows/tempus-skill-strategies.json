@@ -1,0 +1,156 @@
+{
+  "id": "tmpsSkillStrat",
+  "name": "Tempus · AI skill · strategy pick",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 7 * * *"
+            }
+          ]
+        }
+      },
+      "id": "b86c00cc-c9ab-5092-aaf6-84c6d7597a04",
+      "name": "Every morning 07:30",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.TEMPUS_API_URL }}/v1/ai/skills/strategies/read",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Tempus-Key",
+              "value": "={{ $env.TEMPUS_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "id": "294db9a5-d15d-5ba9-aff6-cf1d4803a053",
+      "name": "GET read: what's working for you",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        280,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TEMPUS_API_URL }}/v1/ai/skills/strategies/check",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Tempus-Key",
+              "value": "={{ $env.TEMPUS_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "id": "6255508e-2a3e-5449-ab69-9a04a2188c4d",
+      "name": "POST check: pick today's experiment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        560,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TEMPUS_API_URL }}/v1/relay/sync",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Tempus-Key",
+              "value": "={{ $env.TEMPUS_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "id": "c02e86c6-b93a-56cf-a140-6f86959ae23b",
+      "name": "POST sync: send to the phone",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        840,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "continueOnFail": true
+    }
+  ],
+  "connections": {
+    "Every morning 07:30": {
+      "main": [
+        [
+          {
+            "node": "GET read: what's working for you",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET read: what's working for you": {
+      "main": [
+        [
+          {
+            "node": "POST check: pick today's experiment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST check: pick today's experiment": {
+      "main": [
+        [
+          {
+            "node": "POST sync: send to the phone",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true
+  },
+  "pinData": {}
+}

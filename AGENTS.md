@@ -135,6 +135,29 @@ the phone carries a `client_key` until the PC opens it. Legacy `chat.message` (o
 Phone extras: running block as a now-playing media session (`live/NowPlaying.kt`), Realtime listener while the
 app is open (`sync/Live.kt`), "Are alarms working?" + test alarm in Settings.
 
+## The playbook (strategies Tempus keeps trying, and researching)
+
+`services/playbook.py` + `services/research.py` + `skills/strategies.py`; table `playbook`; PC page `#/playbook`,
+phone Goals tab → Habits. One small, labelled experiment a day (the `experiments` table, one row per day):
+1. **evaluate** yesterday's (did its block happen?): per-technique wins/losses; ladders (e.g. "Get outside",
+   steps 1-5) move up after 3 wins in a row, down after 2 misses; temporary tweaks are put back.
+2. **read the day** (the human touch): busy (near the focus cap, a Tier-1 deadline within 24 h, little free
+   time) → only techniques that add no time, plus a short restorative reset; rough (low rating / "stressed")
+   → gentler (ladder one step down for today); social steps lean to evenings and weekends.
+3. **pick** by Thompson sampling over Beta(wins+1, losses+1), weighted by what About me says you want.
+4. **apply**: a small fixed Tier-3 task in a free slot (09-19), or a temporary tweak; never Tier 1, meetings,
+   routines. 5. **you answer**: Sounds good / Not today (removed, no score) / Not for me (counts against it).
+Every card carries what/why/evidence (and a source link for research finds). **Research** (weekly n8n, needs
+`tempus up --research`): SearXNG queries from your struggles, your goals and a rotating general topic; the
+local model drafts cards; only cards whose source URL is one of the real results are kept; they wait as
+"proposed" until you approve. `TEMPUS_PLAYBOOK=off` disables the daily pick (tests default to off).
+
+**Task notes vs suggestions:** `notes` are yours (and what you said in chat). Tempus's suggestions live in
+`tasks.context._ai` ({approach, tips, steps, for_notes}) and are rewritten when your notes change (hash);
+suggested steps are added only when you press Add (steps are auto-added only to a task with none).
+`context` keys starting with `_` are Tempus's bookkeeping: never shown, kept on your edits, and never sent to
+the phone as context (the phone decodes context as text; it also defends itself and never drops a task).
+
 ## Live sync and notifications
 
 - Any mutating `/v1` request bumps `live.version` (middleware in `main.py`): dashboards refresh via

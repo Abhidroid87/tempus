@@ -1,4 +1,4 @@
-import { BarChart3, Brain, CalendarRange, Clock3, LayoutDashboard, LayoutList, MessageCircle, Moon, MoonStar, PiggyBank, Plus, Search, SquareKanban, Sun, SunMedium } from "lucide-react";
+import { BarChart3, Brain, CalendarRange, Clock3, LayoutDashboard, LayoutList, MessageCircle, Moon, MoonStar, PiggyBank, Plus, Search, SquareKanban, Sun, SunMedium, FlaskConical } from "lucide-react";
 import { useState } from "react";
 import type { View } from "../lib/router";
 import { go } from "../lib/router";
@@ -14,6 +14,7 @@ const ITEMS: { view: View; label: string; icon: typeof Sun }[] = [
   { view: "calendar", label: "Calendar", icon: CalendarRange },
   { view: "plans", label: "Plans", icon: LayoutList },
   { view: "goals", label: "Goals & money", icon: PiggyBank },
+  { view: "playbook", label: "Playbook", icon: FlaskConical },
   { view: "analytics", label: "Analytics", icon: BarChart3 },
   { view: "memory", label: "Memory", icon: Brain },
 ];

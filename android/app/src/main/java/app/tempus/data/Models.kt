@@ -17,7 +17,20 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
     val checklist: List<ChecklistItem> = emptyList(), val time_windows_text: String = "any",
     val practice: Boolean = false, val context: Map<String, String> = emptyMap(), val area: String = "other",
     val fixed: Boolean = false, val remind_min: Int? = null, val alarm: Boolean = false, val not_before: String? = null,
+    val ai: AiSuggest? = null,
 )
+// The playbook (sync_state "playbook"): techniques tried one small experiment a day
+@Serializable data class PlayCardM(
+    val key: String, val name: String, val area: String = "", val source: String = "library", val status: String = "active",
+    val what: String = "", val why: String = "", val evidence: String = "", val source_url: String? = null,
+    val wins: Int = 0, val losses: Int = 0, val rate: Double? = null, val level: Int = 1, val levels: List<String> = emptyList(),
+)
+@Serializable data class TodayExp(val kind: String = "", val label: String = "", val task_id: Long? = null, val answer: String? = null)
+@Serializable data class RecentExp(val day: String = "", val kind: String = "", val label: String = "", val outcome: String? = null)
+@Serializable data class PlaybookState(val today: TodayExp? = null, val cards: List<PlayCardM> = emptyList(), val recent: List<RecentExp> = emptyList())
+
+/** Tempus's suggestions for a task, kept apart from your notes (rewritten when your notes change). */
+@Serializable data class AiSuggest(val approach: String = "", val tips: List<String> = emptyList(), val steps: List<String> = emptyList())
 
 @Serializable data class RBlock(
     val id: Long, val task_id: Long? = null, val title: String, val kind: String, val start_at: String,

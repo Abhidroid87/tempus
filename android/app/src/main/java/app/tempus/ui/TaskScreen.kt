@@ -81,7 +81,12 @@ fun TaskScreen(
                 }
             }
             item { Steps(task) { items -> act("Saved") { repo.updateChecklist(task.id, items) } } }
-            if (task.notes.isNotBlank()) item { TaskNotes(task.notes) }
+            if (task.notes.isNotBlank()) item { TaskNotes(task.notes.substringBefore("## How to approach it").trim()) }
+            task.ai?.let { ai -> if (ai.approach.isNotBlank() || ai.tips.isNotEmpty() || ai.steps.isNotEmpty()) item {
+                Suggests(ai) { step -> act("Added") {
+                    repo.updateChecklist(task.id, task.checklist + app.tempus.data.ChecklistItem(java.util.UUID.randomUUID().toString().take(8), step))
+                } }
+            } }
             item { Text("Talk about this task", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp)) }
             if (msgs.isEmpty()) item { Text("Ask it to break this down, move it, or tell it what “done” means. It changes the task itself and shows you what changed.",
                 color = Brand.Muted, fontSize = 13.sp) }
@@ -124,7 +129,26 @@ private fun Steps(t: RTask, onSave: (List<app.tempus.data.ChecklistItem>) -> Uni
     }
 }
 
-/** The task's notes: what you said about it, then the AI's "How to approach it" and "Suggestions". */
+/** Tempus's suggestions (apart from your notes): how to approach it, tips, and steps you can add. */
+@Composable
+private fun Suggests(ai: app.tempus.data.AiSuggest, onAdd: (String) -> Unit) {
+    StatusCard(Brand.Violet, Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("TEMPUS SUGGESTS", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = Brand.Violet)
+            if (ai.approach.isNotBlank()) Text(ai.approach, fontSize = 14.sp)
+            ai.tips.forEach { Text("•  $it", fontSize = 14.sp, color = Brand.Muted) }
+            ai.steps.forEach { step ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(step, Modifier.weight(1f), fontSize = 14.sp)
+                    TextButton(onClick = { onAdd(step) }) { Text("Add") }
+                }
+            }
+            Text("Change your notes and these follow.", fontSize = 11.sp, color = Brand.Muted)
+        }
+    }
+}
+
+/** Your notes on the task (yours only; Tempus's suggestions are in their own card). */
 @Composable
 private fun TaskNotes(notes: String) {
     SoftCard(Modifier.fillMaxWidth()) {

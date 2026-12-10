@@ -71,6 +71,7 @@ export interface TaskDetail extends Task {
   goal: { slug: string; title: string; why: string } | null;
   strategy: { id: number; title: string } | null;
   comments: Comment[]; upcoming: Block[]; evidence: string[]; vault_note: string; context: Record<string, string>;
+  ai?: { approach?: string; tips?: string[]; steps?: string[] } | null;  // Tempus's suggestions, apart from your notes
 }
 export interface AiActivity { id: number; kind: string; summary: string; task_id: number | null; seen: boolean; created_at: string }
 export interface TaskChatReply { intent: string; reply: string; change_set: ChangeSet | null; comment_id: number; task: TaskDetail }
@@ -183,3 +184,14 @@ export interface FocusOptions {
   plans: { id: number; title: string; status: string }[];
 }
 export interface ProfileDoc { doc: string; sections: string[]; interview_done: boolean; updated_at?: string | null }
+
+// ---- playbook (contract: web/AGENTS.md)
+export interface PlayCard {
+  key: string; name: string; area: string; source: "library" | "research"; status: "active" | "proposed" | "off" | "declined";
+  what: string; why: string; evidence: string; source_url?: string | null; wins: number; losses: number; rate: number | null;
+  level: number; levels: string[];
+}
+export interface Playbook {
+  today: { kind: string; label: string; task_id: number | null; answer: "ok" | "removed" | null } | null;
+  cards: PlayCard[]; recent: { day: string; kind: string; label: string; outcome: "worked" | "did_not" | "unclear" | null }[];
+}

@@ -38,6 +38,7 @@ data class Snapshot(
     val sessions: List<RChatSession> = emptyList(),
     val money: List<RMoney> = emptyList(),
     val moneyState: MoneyState = MoneyState(),
+    val playbook: PlaybookState = PlaybookState(),
     val day: DayInfo? = null,
     val nudge: RNudge? = null,
     val stats: StatsInfo? = null,
@@ -175,6 +176,11 @@ class Repository(private val ctx: Context) {
             put("note", note); put("occurred_on", day.toString()); put("client_id", UUID.randomUUID().toString().take(12))
         })
 
+    /** Your answer to today's experiment: "ok" | "not_today" (no score) | "not_for_me". */
+    suspend fun playbookToday(answer: String) = enqueue("playbook.today", buildJsonObject { put("answer", answer) })
+    /** Approve ("active"), switch off ("off") or decline a technique. */
+    suspend fun playbookSet(key: String, status: String) = enqueue("playbook.set", buildJsonObject { put("key", key); put("status", status) })
+
     suspend fun deleteMoney(id: String) = enqueue("money.delete", buildJsonObject { put("id", id) })
 
     /** Tick a step or save its notes (the PC keeps the same steps; its assistant reads the notes). */
@@ -282,7 +288,17 @@ class Repository(private val ctx: Context) {
         fun <T> rows(t: String, f: (JsonObject) -> T) = cache.filter { it.tbl == t }.mapNotNull {
             runCatching { f(json.parseToJsonElement(it.json).jsonObject) }.getOrNull()
         }
-        val tasks = rows("tempus_tasks") { json.decodeFromJsonElement<RTask>(it) }.associateBy { it.id }.toMutableMap()
+        // a task must never vanish because of a detail the phone doesn't understand (e.g. a yes/no marker in
+        // its "what Tempus knows"): keep readable text entries, drop internal ones, then decode
+        val tasks = rows("tempus_tasks") { o ->
+            val ctx = (o["context"] as? JsonObject)?.let { c ->
+                JsonObject(c.filterKeys { !it.startsWith("_") }.mapValues { (_, v) -> kotlinx.serialization.json.JsonPrimitive(
+                    (v as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull ?: v.toString()) })
+            }
+            val safe = JsonObject(o + (if (ctx != null) mapOf("context" to ctx) else emptyMap()) +
+                (if (o["ai"] != null && o["ai"] !is JsonObject) mapOf("ai" to kotlinx.serialization.json.JsonNull) else emptyMap()))
+            json.decodeFromJsonElement<RTask>(safe)
+        }.associateBy { it.id }.toMutableMap()
         val blocks = rows("tempus_blocks") { json.decodeFromJsonElement<RBlock>(it) }.toMutableList()
         val ledger = rows("tempus_reward_ledger") { json.decodeFromJsonElement<RReward>(it) }.associateBy { it.id }.toMutableMap()
         val state = rows("tempus_sync_state") { json.decodeFromJsonElement<RSyncState>(it) }
@@ -297,6 +313,7 @@ class Repository(private val ctx: Context) {
         val chat = rows("tempus_chat") { json.decodeFromJsonElement<RChat>(it) }.sortedBy { ms(it.created_at) }.toMutableList()
         val sessions = rows("tempus_chat_sessions") { json.decodeFromJsonElement<RChatSession>(it) }.toMutableList()
         val cardState = mutableMapOf<String, String>() // chat message id -> status shown while the PC works on it
+        var playbook = state.firstOrNull { it.key == "playbook" }?.let { runCatching { json.decodeFromJsonElement<PlaybookState>(it.value) }.getOrNull() } ?: PlaybookState()
         val money = rows("tempus_money") { json.decodeFromJsonElement<RMoney>(it) }.toMutableList()
         val moneyState = state.firstOrNull { it.key == "money" }?.let { runCatching { json.decodeFromJsonElement<MoneyState>(it.value) }.getOrNull() } ?: MoneyState()
         val goalComments = rows("tempus_goal_comments") { json.decodeFromJsonElement<RGoalComment>(it) }.toMutableList()
@@ -348,6 +365,10 @@ class Repository(private val ctx: Context) {
                     p["amount"]!!.jsonPrimitive.double, p["direction"]?.jsonPrimitive?.content ?: "expense",
                     (p["category"]?.jsonPrimitive?.content ?: "other").lowercase(), p["necessity"]?.jsonPrimitive?.content ?: "useful",
                     p["note"]?.jsonPrimitive?.content ?: "", local = true))
+                "playbook.today" -> playbook = playbook.copy(today = playbook.today?.copy(
+                    answer = if (p["answer"]?.jsonPrimitive?.content == "ok") "ok" else "removed"))
+                "playbook.set" -> playbook = playbook.copy(cards = playbook.cards.map {
+                    if (it.key == p["key"]?.jsonPrimitive?.content) it.copy(status = p["status"]!!.jsonPrimitive.content) else it })
                 "money.delete" -> money.removeAll { it.id == p["id"]?.jsonPrimitive?.content }
                 "assistant.undo" -> cardState["chat-${p["message_id"]!!.jsonPrimitive.content}"] = "undoing"
                 "assistant.choose" -> answered += "chat-${p["message_id"]!!.jsonPrimitive.content}"
@@ -416,7 +437,7 @@ class Repository(private val ctx: Context) {
                 m.copy(card = c)
             },
             sessions = sessions.sortedByDescending { it.updated_at },
-            money = money.sortedByDescending { it.occurred_on }, moneyState = moneyState,
+            money = money.sortedByDescending { it.occurred_on }, moneyState = moneyState, playbook = playbook,
             activity = rows("tempus_ai_activity") { json.decodeFromJsonElement<RActivity>(it) }.sortedByDescending { it.created_at },
             freeTime = rows("tempus_free_time") { json.decodeFromJsonElement<RFreeTime>(it) }.filter { ms(it.end_at) > System.currentTimeMillis() },
             ledger = ledger.values.sortedBy { it.created_at }, pc = pc, pendingOps = pending.size, startedAt = started,

@@ -3,6 +3,17 @@
 Newest first. Every UI change adds an entry: what changed, and what it needs from the backend (or
 "nothing"). Rules: `android/AGENTS.md`.
 
+## 2026-12-11 (later): Habits (playbook), task suggestions, tasks never vanish
+
+Changed:
+- **Goals tab → Habits** (`Habits.kt`): today's experiment with Sounds good / Not today / Not for me, the ladder,
+  research finds to approve, techniques with evidence and record.
+- **Task page**: notes show only yours; "Tempus suggests" card with Add for suggested steps.
+- **Data**: a task whose details contain something unexpected is still shown (before, it vanished and its
+  page said "isn't on the phone yet").
+
+Needs from backend: nothing.
+
 ## 2026-12-11: Goals tab (goals, money, stats), PC listening status
 
 Changed:

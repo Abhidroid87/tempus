@@ -194,7 +194,7 @@ def test_each_task_has_one_chat_that_starts_with_its_details(client, tmp_path):
 def test_skills_are_listed_and_their_background_checks_run(client, tmp_path):
     seed(tmp_path)
     keys = [x["key"] for x in client.get("/v1/ai/skills").json()]
-    assert keys == ["context", "schedule", "timeline", "reminders", "rewards", "cognitive"]
+    assert keys == ["context", "schedule", "timeline", "reminders", "rewards", "cognitive", "strategies"]
     client.post("/v1/tasks", json={"title": "Dentist", "estimate_min": 30, "fixed": True,
                                    "not_before": (NOW + timedelta(hours=3)).isoformat(), "remind_min": None})
     from tempus.db import SessionLocal
@@ -264,10 +264,16 @@ def test_a_task_from_chat_arrives_filled_in(client, tmp_path, fake_llm, monkeypa
     out = say(client, new_chat(client)["id"], "morning: ecommerce testing fixes, checkout bugs and slow product page")
     tid = out["messages"][-1]["card"]["lines"][0]["task_id"]
     d = client.get(f"/v1/tasks/{tid}/detail").json()  # the background fill-in ran after the reply
-    assert d["notes"].startswith("Platform is in testing; fix checkout bugs")
-    assert "## How to approach it\nStart with what blocks launch" in d["notes"] and "- Retest on mobile too" in d["notes"]
+    assert d["notes"] == "Platform is in testing; fix checkout bugs and the slow product page before launch."  # yours only
+    assert d["ai"]["approach"].startswith("Start with what blocks launch") and "Retest on mobile too" in d["ai"]["tips"]
     assert [c["title"] for c in d["checklist"]][0] == "List open bugs"
-    assert "added how to approach it" in d["comments"][-1]["body"]
+    assert "_ai" not in d["context"]
+    # change your notes: the suggestions are written again to answer them
+    fake_llm["auto_steps"] = {"steps": ["Reproduce on mobile Safari"], "approach": "Since it only happens on mobile, start there.", "tips": []}
+    client.patch(f"/v1/tasks/{tid}", json={"notes": d["notes"] + " The checkout bug only happens on mobile."})
+    d = client.get(f"/v1/tasks/{tid}/detail").json()
+    assert d["ai"]["approach"].startswith("Since it only happens on mobile") and d["ai"]["steps"] == ["Reproduce on mobile Safari"]
+    assert [c["title"] for c in d["checklist"]][0] == "List open bugs"  # your steps untouched; new ones are suggestions
 
 
 def test_day_plans_fill_the_parts_of_the_day_and_never_make_breaks_into_tasks():
@@ -296,3 +302,85 @@ def test_moving_into_a_gap_shortens_instead_of_pushing_a_fixed_item(client, tmp_
     fake_llm["agent"] = act("", [{"op": "set_reminder", "task_id": t["id"], "remind_min": 0}])
     say(client, out["session"]["id"], "remind me 15 minutes before")
     assert client.get(f"/v1/tasks/{t['id']}/detail").json()["remind_min"] == 15
+
+
+def test_the_playbook_takes_you_outside_step_by_step(client, tmp_path, monkeypatch):
+    seed(tmp_path)
+    from tempus.db import SessionLocal
+    from tempus.models import Play
+    from tempus.services import planner, playbook
+
+    monkeypatch.setattr(playbook, "ENABLED", True)
+    client.put("/v1/profile/doc", json={"doc": "# About me\n\n## Who I am\n- Quite introvert, I mostly stay in my room\n"})
+    with SessionLocal() as s:
+        playbook.sync_library(s)
+        sig = playbook.signals(s, NOW)
+        assert sig["wants_outside"] and sig["indoors"]
+        for p in s.query(Play).filter(Play.key != "get_outside"):
+            p.status = "off"
+        s.commit()
+    e = client.get("/v1/day/plan").json()["experiment"]
+    assert e["label"].startswith("Trying: Get outside, one small step at a time, step 1 of 5: a 10-minute walk outside")
+    t = client.get(f"/v1/tasks/{e['task_id']}/detail").json()
+    assert t["fixed"] and t["tier"] == 3 and t["upcoming"]  # a real, small slot today
+    # three good days in a row: the ladder moves up a step; a skipped step doesn't linger
+    for d in range(1, 4):
+        tid = client.get("/v1/day/plan").json()["experiment"]["task_id"]
+        b = next(x for x in client.get("/v1/schedule", params={"end": (NOW + timedelta(days=d + 1)).isoformat()}).json() if x["task_id"] == tid)
+        client.post(f"/v1/blocks/{b['id']}/complete", json={"difficulty": "easy", "task_finished": True})
+        planner.clock = lambda d=d: NOW + timedelta(days=d)
+    client.get("/v1/day/plan")  # each day is scored the next morning
+    with SessionLocal() as s:
+        p = s.get(Play, "get_outside")
+        assert p.wins == 3 and p.level == 2
+    pb = client.get("/v1/playbook").json()
+    card = next(c for c in pb["cards"] if c["key"] == "get_outside")
+    assert card["rate"] == 1.0 and card["levels"][1].startswith("20 minutes in a park")
+
+
+def test_research_proposes_only_grounded_new_techniques_for_you_to_approve(client, tmp_path, fake_llm, monkeypatch):
+    seed(tmp_path)
+    from tempus.services import research
+
+    monkeypatch.setattr(research, "search", lambda q, limit=5: [
+        {"title": "Walking meetings", "url": "https://example.org/walk", "content": "Study: walking boosts creativity"}])
+    fake_llm["research_strategies"] = {"cards": [
+        {"name": "Walking calls", "area": "health", "what": "Take calls while walking.", "why": "Walking boosts creative thinking.",
+         "try_this": "Take your next call on a walk", "minutes": 20, "source_url": "https://example.org/walk"},
+        {"name": "Made-up trick", "area": "focus", "what": "x", "why": "y", "try_this": "z", "minutes": 10,
+         "source_url": "https://invented.example/nothing"}]}
+    out = client.post("/v1/playbook/research").json()
+    assert out["proposed"] == ["Walking calls"]  # the one without a real source was dropped
+    pb = client.get("/v1/playbook").json()
+    card = next(c for c in pb["cards"] if c["name"] == "Walking calls")
+    assert card["status"] == "proposed" and card["source_url"] == "https://example.org/walk"
+    client.patch(f"/v1/playbook/{card['key']}", json={"status": "active"})
+    assert next(c for c in client.get("/v1/playbook").json()["cards"] if c["key"] == card["key"])["status"] == "active"
+
+
+
+def test_the_playbook_reads_the_day_and_listens_to_you(client, tmp_path, monkeypatch):
+    seed(tmp_path)
+    from tempus.db import SessionLocal
+    from tempus.models import Play
+    from tempus.services import playbook
+
+    monkeypatch.setattr(playbook, "ENABLED", True)
+    client.put("/v1/profile/doc", json={"doc": "# About me\n\n## Who I am\n- introvert, I stay in my room a lot\n"})
+    # a packed day with a deadline tomorrow: nothing that adds time to the day
+    client.post("/v1/tasks", json={"title": "Client release", "estimate_min": 240, "tier": 1,
+                                   "deadline": (NOW + timedelta(hours=20)).isoformat()})
+    with SessionLocal() as s:
+        sig = playbook.signals(s, NOW)
+        assert sig["busy"]
+        picks = [p.key for p in playbook.choose(s, sig, NOW.date())]
+        assert "get_outside" not in picks and "fresh_start" not in picks
+    # a light day: the step happens, and "Not today" takes it away without counting against it
+    client.patch(f"/v1/tasks/{client.get('/v1/tasks').json()[0]['id']}", json={"status": "dropped"})
+    e = client.get("/v1/day/plan").json()["experiment"]
+    assert e and e["task_id"]
+    out = client.post("/v1/playbook/today", json={"answer": "not_today"}).json()
+    assert out["today"]["answer"] == "removed"
+    assert client.get(f"/v1/tasks/{e['task_id']}/detail").json()["status"] == "dropped"
+    with SessionLocal() as s:
+        assert sum(p.losses for p in s.query(Play)) == 0

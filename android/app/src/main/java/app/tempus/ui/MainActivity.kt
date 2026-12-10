@@ -85,6 +85,7 @@ object UiRequests {
     val goal = mutableStateOf<String?>(null) // goal page open on the phone
     val chat = mutableStateOf<String?>(null) // open the Chat tab with this text ready to send
     val fullScreen = mutableStateOf(false)   // a conversation is open: no tab bar
+    val task = mutableStateOf<Long?>(null)   // open this task's page (from screens without the open() callback)
     val pause = mutableStateOf(false)
     val quickAdd = mutableStateOf(false)
     fun take(intent: Intent) {
@@ -159,6 +160,7 @@ private fun Main(repo: Repository, openTask: MutableState<Long?>, onSignedOut: (
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    LaunchedEffect(UiRequests.task.value) { UiRequests.task.value?.let { openTask.value = it; UiRequests.task.value = null } }
     LaunchedEffect(UiRequests.chat.value) { if (UiRequests.chat.value != null) { tab = Tab.Chat; page = Page.None } }
     LaunchedEffect(UiRequests.quickAdd.value) { if (UiRequests.quickAdd.value) { page = Page.Add; UiRequests.quickAdd.value = false } }
     LaunchedEffect(snap) { repo.refreshSurfaces() } // blocker, notifications and widgets follow every change

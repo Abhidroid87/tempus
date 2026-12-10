@@ -78,9 +78,14 @@ phone, the AI). Use `subscribeLive()` from `src/lib/live.ts`; `App.tsx` already 
 answer with `POST /nudges/{id}` or `POST /nudges/{id}/use`); `GET /ai/activity` (`kind: advised` =
 feedback). Both appear in the bell.
 
-**Tasks**: `GET /tasks/{id}/detail` (notes are Markdown: what the person said, then "## How to approach
-it" and "## Suggestions" added by the AI; `checklist` = steps; `comments`; `upcoming` blocks),
-`PATCH /tasks/{id}`.
+**Tasks**: `GET /tasks/{id}/detail`: `notes` are the person's own; `ai` = Tempus's suggestions
+({approach, tips, steps}) shown separately ("Tempus suggests", steps added only on Add); `checklist` = steps
+(each may have `notes`); `comments`; `upcoming` blocks. `PATCH /tasks/{id}` (changing `notes` refreshes `ai`).
+
+**Playbook**: `GET /playbook` → {today: {label, task_id, answer}, cards: [{key, name, area, source, status,
+what, why, evidence, source_url, wins, losses, rate, level, levels}], recent}; `POST /playbook/today
+{answer: ok|not_today|not_for_me}`; `PATCH /playbook/{key} {status: active|off|declined}`;
+`POST /playbook/research` → {proposed: [names]} or {skipped: reason}.
 
 Everything else the existing views use (`/dashboard`, `/schedule`, `/insights`, `/analytics/*`, goals,
 finance) is unchanged; read the calling component for its shape.

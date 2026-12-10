@@ -273,6 +273,14 @@ def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
         if note:
             ai_log(s, "advised", note)
         return {"transaction_id": t.id, "advice": note}
+    if op == "playbook.today":  # your answer to today's experiment, from the phone or its notification
+        from tempus.services import playbook
+
+        return playbook.answer_today(s, str(p["answer"]))
+    if op == "playbook.set":  # approve / switch off / decline a technique from the phone
+        from tempus.services import playbook
+
+        return {"key": playbook.set_status(s, str(p["key"]), str(p["status"])).key}
     if op == "money.delete":
         from tempus.models import Transaction
 
@@ -533,7 +541,8 @@ def mirror_rows(s: Session, now: datetime) -> dict[str, list[dict]]:
             "deadline": t.deadline.isoformat() if t.deadline else None,
             "goal_slug": goals[t.goal_id].slug if t.goal_id in goals else None, "why": t.why, "notes": t.notes,
             "checklist": t.checklist or [], "time_windows_text": tw.format(t.time_windows), "practice": t.practice,
-            "context": t.context or {}, "area": t.area, "fixed": t.fixed, "remind_min": t.remind_min, "alarm": t.alarm,
+            "context": {k: str(v) for k, v in (t.context or {}).items() if not k.startswith("_")},
+            "ai": (t.context or {}).get("_ai"), "area": t.area, "fixed": t.fixed, "remind_min": t.remind_min, "alarm": t.alarm,
             "not_before": t.not_before.isoformat() if t.not_before else None,
             "updated_at": now.isoformat(),
         } for t in tasks],
@@ -572,7 +581,7 @@ def push(s: Session, rest: Rest, now: datetime, pc_state: str) -> dict:
         rest.upsert(table, data, KEYS[table])
         if table not in HISTORY:  # history tables only grow; everything else mirrors current state
             rest.delete_except(table, KEYS[table], [r[KEYS[table]] for r in data])
-    from tempus.services import daystyle, detectors, experiments
+    from tempus.services import daystyle, detectors, experiments, playbook
     from tempus.services import insights as ins
 
     from tempus.services import realtime
@@ -585,7 +594,8 @@ def push(s: Session, rest: Rest, now: datetime, pc_state: str) -> dict:
         # the phone's Stats screen: today's numbers, the last 7 days, and Tempus's read of how it's going
         {"key": "stats", "value": {**ins.build(s), "days": ins.days(s, 7)}, "updated_at": now.isoformat()},
         # the phone's Money section: this month, insights (services/moneycoach.py) and savings goals
-        {"key": "money", "value": money_state(s, now), "updated_at": now.isoformat()}], "key")
+        {"key": "money", "value": money_state(s, now), "updated_at": now.isoformat()},
+        {"key": "playbook", "value": playbook.overview(s), "updated_at": now.isoformat()}], "key")
     return {t: len(d) for t, d in rows.items()}
 
 

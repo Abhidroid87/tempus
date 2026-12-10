@@ -265,6 +265,23 @@ class Experiment(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
+class Play(Base):
+    """One technique in the playbook (services/playbook.py)."""
+    __tablename__ = "playbook"
+    key: Mapped[str] = mapped_column(primary_key=True)
+    name: Mapped[str]
+    area: Mapped[str] = mapped_column(default="focus")
+    source: Mapped[str] = mapped_column(default="library")
+    status: Mapped[str] = mapped_column(default="active")
+    card: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    wins: Mapped[int] = mapped_column(default=0)
+    losses: Mapped[int] = mapped_column(default=0)
+    level: Mapped[int] = mapped_column(SmallInteger, default=1)
+    streak: Mapped[int] = mapped_column(SmallInteger, default=0)
+    last_tried: Mapped[date | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
 class Memory(Base):
     __tablename__ = "memories"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

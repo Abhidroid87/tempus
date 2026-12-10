@@ -1,0 +1,156 @@
+{
+  "id": "tmpsSkillResrch",
+  "name": "Tempus · AI skill · strategy research",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 10 * * 0"
+            }
+          ]
+        }
+      },
+      "id": "11ada8cf-707c-547f-a533-3bdcd9f5c51e",
+      "name": "Sundays 10:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.TEMPUS_API_URL }}/v1/playbook",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Tempus-Key",
+              "value": "={{ $env.TEMPUS_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "id": "aec9b8dd-a66f-52bc-aa12-cb9f977d34dd",
+      "name": "GET read: your playbook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        280,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TEMPUS_API_URL }}/v1/playbook/research",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Tempus-Key",
+              "value": "={{ $env.TEMPUS_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "id": "61aa2c32-c39a-533c-a090-16f1bc253635",
+      "name": "POST research: find new techniques",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        560,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TEMPUS_API_URL }}/v1/relay/sync",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Tempus-Key",
+              "value": "={{ $env.TEMPUS_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "id": "c02e86c6-b93a-56cf-a140-6f86959ae23b",
+      "name": "POST sync: send to the phone",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        840,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "continueOnFail": true
+    }
+  ],
+  "connections": {
+    "Sundays 10:00": {
+      "main": [
+        [
+          {
+            "node": "GET read: your playbook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET read: your playbook": {
+      "main": [
+        [
+          {
+            "node": "POST research: find new techniques",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST research: find new techniques": {
+      "main": [
+        [
+          {
+            "node": "POST sync: send to the phone",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true
+  },
+  "pinData": {}
+}

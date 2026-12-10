@@ -3,6 +3,16 @@
 Newest first. Every UI change adds an entry: what changed, and what it needs from the backend (or
 "nothing"). Rules: `web/AGENTS.md`.
 
+## 2026-12-11: Playbook page, task suggestions apart from notes
+
+Changed:
+- **Playbook** (`views/PlaybookView.tsx`, nav "Playbook"): today's experiment with Sounds good / Not today /
+  Not for me, the ladder, research finds to approve, every technique with evidence, source and record,
+  "Find new techniques", recent experiments coloured by outcome.
+- **Task page**: "Tempus suggests" card (approach, tips, suggested steps with Add) next to your notes.
+
+Needs from backend: nothing.
+
 ## 2026-12-10 (later): black Notion-style theme, status colours, tracker fit, notifications, step notes
 
 Changed:

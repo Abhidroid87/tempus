@@ -45,6 +45,7 @@ export function TaskPage({ taskId, onEdit, onChanged, onBack }: {
         <WhyField value={t.why} onSave={(why) => patch({ why })} />
         <Subtasks t={t} onSave={(checklist) => patch({ checklist })} />
         <Notes t={t} onSave={(notes) => patch({ notes })} />
+        <Suggests t={t} onAdd={(title) => patch({ checklist: [...(t.checklist ?? []), { id: Math.random().toString(36).slice(2, 10), title, done: false }] })} />
       </div>
 
       <aside className="space-y-4">
@@ -146,6 +147,30 @@ function Subtasks({ t, onSave }: { t: TaskDetail; onSave: (c: TaskDetail["checkl
         <Plus size={14} className="text-muted" />
         <Input className="border-transparent bg-transparent px-0 hover:border-line" placeholder="Add a subtask" value={add} onChange={(e) => setAdd(e.target.value)} />
       </form>
+    </section>
+  );
+}
+
+// Tempus's suggestions, kept apart from your notes; when you change your notes they're written again to answer them.
+function Suggests({ t, onAdd }: { t: TaskDetail; onAdd: (title: string) => void }) {
+  const ai = t.ai;
+  if (!ai || (!ai.approach && !ai.tips?.length && !ai.steps?.length)) return null;
+  return (
+    <section className="tile space-y-2 p-4" style={{ borderColor: "color-mix(in srgb, var(--color-accent) 35%, transparent)" }}>
+      <p className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-accent"><Sparkles size={12} /> Tempus suggests</p>
+      {ai.approach && <p className="text-sm">{ai.approach}</p>}
+      {!!ai.tips?.length && <ul className="list-disc space-y-0.5 pl-5 text-sm text-muted">{ai.tips.map((x) => <li key={x}>{x}</li>)}</ul>}
+      {!!ai.steps?.length && (
+        <ul className="space-y-1 pt-1">
+          {ai.steps.map((x) => (
+            <li key={x} className="flex items-center gap-2 text-sm">
+              <span className="flex-1">{x}</span>
+              <Button size="sm" variant="ghost" onClick={() => onAdd(x)}><Plus size={13} /> Add</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="text-[11px] text-muted">Change your notes and these follow.</p>
     </section>
   );
 }

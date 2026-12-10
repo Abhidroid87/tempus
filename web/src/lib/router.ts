@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 
 // Hash routes (#/today/2026-12-08, #/calendar, ...): bookmarkable, and FastAPI only serves index.html.
-export type View = "today" | "tracker" | "chat" | "tasks" | "calendar" | "plans" | "goals" | "analytics" | "memory" | "task" | "goal";
-export const VIEWS: View[] = ["today", "tracker", "chat", "tasks", "calendar", "plans", "goals", "analytics", "memory"];
+export type View = "today" | "tracker" | "chat" | "tasks" | "calendar" | "plans" | "goals" | "analytics" | "memory" | "playbook" | "task" | "goal";
+export const VIEWS: View[] = ["today", "tracker", "chat", "tasks", "calendar", "plans", "goals", "playbook", "analytics", "memory"];
 
 export const isoDay = (d: Date) => d.toLocaleDateString("en-CA");
 export const addDays = (day: string, n: number) => {

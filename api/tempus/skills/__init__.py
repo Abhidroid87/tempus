@@ -14,6 +14,7 @@ their own from n8n (POST /v1/ai/skills/<key>/check), so they show up there by na
   rewards    read: unlock minutes earned/spent, streak (read-only in chat)
   cognitive  read: energy by hour, pauses, focus pattern, day ratings, your plan style
              check: one feedback note a day into your notifications
+  strategies read: today's experiment, which techniques work for you   check: the daily pick (playbook)
 """
 from __future__ import annotations
 
@@ -37,9 +38,9 @@ class Skill:
 
 
 def registry() -> list[Skill]:
-    from tempus.skills import cognitive, context, reminders, rewards, schedule, timeline
+    from tempus.skills import cognitive, context, reminders, rewards, schedule, strategies, timeline
 
-    return [context.SKILL, schedule.SKILL, timeline.SKILL, reminders.SKILL, rewards.SKILL, cognitive.SKILL]
+    return [context.SKILL, schedule.SKILL, timeline.SKILL, reminders.SKILL, rewards.SKILL, cognitive.SKILL, strategies.SKILL]
 
 
 def by_op() -> dict[str, str]:

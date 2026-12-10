@@ -45,10 +45,11 @@ fun GoalsTab(repo: Repository, snap: Snapshot, act: (String, suspend () -> Unit)
             Text(section, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
         }
         Row(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Goals", "Money", "Stats").forEach { s -> Pill(s, section == s) { section = s } }
+            listOf("Goals", "Habits", "Money", "Stats").forEach { s -> Pill(s, section == s) { section = s } }
         }
         when (section) {
             "Goals" -> GoalsSection(snap)
+            "Habits" -> HabitsSection(repo, snap, act)
             "Money" -> MoneySection(repo, snap, act)
             else -> StatsScreen(snap)
         }

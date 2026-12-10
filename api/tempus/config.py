@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     config_path: Path = Path("/config/tempus.yaml")
 
     ollama_url: str = "http://172.30.0.1:11434"
+    searxng_url: str = "http://searxng:8080"  # private search engine (tempus up --research); playbook research only
     ollama_model: str = "qwen3:8b"
     embed_model: str = "nomic-embed-text"
     embed_dim: int = 768

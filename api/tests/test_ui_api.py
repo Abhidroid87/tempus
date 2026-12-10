@@ -519,8 +519,11 @@ def test_detectors_nudge_rarely_and_listen_to_that_is_wrong(client, tmp_path, fa
     assert not {x["kind"]: x for x in client.get("/v1/detectors").json()}["drift"]["enabled"]
 
 
-def test_one_labelled_experiment_a_day_never_on_hard_deadlines(client, tmp_path, fake_llm):
+def test_one_labelled_experiment_a_day_never_on_hard_deadlines(client, tmp_path, fake_llm, monkeypatch):
     seed(tmp_path)
+    from tempus.services import playbook
+
+    monkeypatch.setattr(playbook, "ENABLED", True)
     hard = client.post("/v1/tasks", json={"title": "File tax return", "estimate_min": 90, "tier": 1,
                                           "deadline": (NOW + timedelta(days=1)).isoformat()}).json()["task"]
     soft = client.post("/v1/tasks", json={"title": "Write essay", "estimate_min": 120}).json()["task"]
@@ -529,8 +532,11 @@ def test_one_labelled_experiment_a_day_never_on_hard_deadlines(client, tmp_path,
             client.post("/v1/chat/change", json={"action": "defer", "kind": "task", "id": tid, "reason": "Too tired / low energy"})
     for tid in (hard["id"], soft["id"]):
         client.patch(f"/v1/tasks/{tid}", json={"not_before": None})
+    for c in client.get("/v1/playbook").json()["cards"]:  # only the starter technique, to test it in isolation
+        if c["key"] != "short_starter":
+            client.patch(f"/v1/playbook/{c['key']}", json={"status": "off"})
     e = client.get("/v1/day/plan").json()["experiment"]
-    assert e and e["task_id"] == soft["id"] and e["label"].startswith("Experiment:")
+    assert e and e["task_id"] == soft["id"] and e["label"].startswith("Trying: Two-minute start")
     assert client.get("/v1/day/plan").json()["experiment"]["id"] == e["id"]  # still one
     window = {"end": (NOW + timedelta(days=3)).isoformat()}  # the earlier postpones placed it from tomorrow on
     blocks = [b for b in client.get("/v1/schedule", params=window).json() if b["task_id"] == soft["id"]]
