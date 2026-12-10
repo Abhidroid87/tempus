@@ -273,6 +273,10 @@ def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
         if note:
             ai_log(s, "advised", note)
         return {"transaction_id": t.id, "advice": note}
+    if op == "task.research":  # "Research this task" on the phone
+        from tempus.services import research
+
+        return research.for_task(s, _task(s, p))
     if op == "playbook.today":  # your answer to today's experiment, from the phone or its notification
         from tempus.services import playbook
 

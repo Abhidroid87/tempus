@@ -376,6 +376,22 @@ def playbook_research(s: Session = Depends(get_session)):
     return out
 
 
+@router.post("/tasks/{task_id}/research")
+def research_task(task_id: int, s: Session = Depends(get_session)):
+    """Look up evidence-based ways to do this task well (tips with sources, shown in "Tempus suggests")."""
+    from tempus.services import research
+
+    t = s.get(Task, task_id)
+    if t is None:
+        raise HTTPException(404, "task not found")
+    try:
+        out = research.for_task(s, t)
+    except LlmUnavailable as e:
+        raise HTTPException(503, f"local model unavailable: {e}") from e
+    s.commit()
+    return out
+
+
 @router.post("/catchup")
 def catchup_now():
     """Settle what happened while the PC was off and re-plan (also runs at start-up)."""

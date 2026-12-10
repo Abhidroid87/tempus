@@ -82,8 +82,8 @@ fun TaskScreen(
             }
             item { Steps(task) { items -> act("Saved") { repo.updateChecklist(task.id, items) } } }
             if (task.notes.isNotBlank()) item { TaskNotes(task.notes.substringBefore("## How to approach it").trim()) }
-            task.ai?.let { ai -> if (ai.approach.isNotBlank() || ai.tips.isNotEmpty() || ai.steps.isNotEmpty()) item {
-                Suggests(ai) { step -> act("Added") {
+            (task.ai ?: app.tempus.data.AiSuggest()).let { ai -> item {
+                Suggests(ai, onResearch = { act("Researching on your PC") { repo.researchTask(task.id) } }) { step -> act("Added") {
                     repo.updateChecklist(task.id, task.checklist + app.tempus.data.ChecklistItem(java.util.UUID.randomUUID().toString().take(8), step))
                 } }
             } }
@@ -131,7 +131,8 @@ private fun Steps(t: RTask, onSave: (List<app.tempus.data.ChecklistItem>) -> Uni
 
 /** Tempus's suggestions (apart from your notes): how to approach it, tips, and steps you can add. */
 @Composable
-private fun Suggests(ai: app.tempus.data.AiSuggest, onAdd: (String) -> Unit) {
+private fun Suggests(ai: app.tempus.data.AiSuggest, onResearch: () -> Unit, onAdd: (String) -> Unit) {
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
     StatusCard(Brand.Violet, Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("TEMPUS SUGGESTS", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = Brand.Violet)
@@ -143,7 +144,17 @@ private fun Suggests(ai: app.tempus.data.AiSuggest, onAdd: (String) -> Unit) {
                     TextButton(onClick = { onAdd(step) }) { Text("Add") }
                 }
             }
-            Text("Change your notes and these follow.", fontSize = 11.sp, color = Brand.Muted)
+            if (ai.research.isNotEmpty()) {
+                Text("FROM RESEARCH", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = Brand.Muted)
+                ai.research.forEach { r ->
+                    Text(r.tip, fontSize = 14.sp)
+                    Text("${r.title} ↗", fontSize = 11.sp, color = Brand.Violet, modifier = Modifier.clickable { runCatching { uri.openUri(r.url) } })
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Change your notes and these follow.", Modifier.weight(1f), fontSize = 11.sp, color = Brand.Muted)
+                TextButton(onClick = onResearch) { Text("Research this task") }
+            }
         }
     }
 }

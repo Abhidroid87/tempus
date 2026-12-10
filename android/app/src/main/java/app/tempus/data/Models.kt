@@ -24,13 +24,22 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
     val key: String, val name: String, val area: String = "", val source: String = "library", val status: String = "active",
     val what: String = "", val why: String = "", val evidence: String = "", val source_url: String? = null,
     val wins: Int = 0, val losses: Int = 0, val rate: Double? = null, val level: Int = 1, val levels: List<String> = emptyList(),
+    val references: List<Reference> = emptyList(), val estimate: Double = 0.5, val fit: List<String> = emptyList(),
 )
-@Serializable data class TodayExp(val kind: String = "", val label: String = "", val task_id: Long? = null, val answer: String? = null)
+/** A study you can open (authors, year, title, venue, DOI link) and what it found. */
+@Serializable data class Reference(val authors: String = "", val year: Int? = null, val title: String = "", val venue: String = "",
+    val url: String = "", val finding: String = "")
+@Serializable data class Field(val key: String = "", val name: String = "")
+@Serializable data class TodayExp(val kind: String = "", val label: String = "", val task_id: Long? = null, val answer: String? = null,
+    val why: List<String> = emptyList())
 @Serializable data class RecentExp(val day: String = "", val kind: String = "", val label: String = "", val outcome: String? = null)
-@Serializable data class PlaybookState(val today: TodayExp? = null, val cards: List<PlayCardM> = emptyList(), val recent: List<RecentExp> = emptyList())
+@Serializable data class PlaybookState(val today: TodayExp? = null, val cards: List<PlayCardM> = emptyList(), val recent: List<RecentExp> = emptyList(),
+    val method: Reference? = null, val fields: List<Field> = emptyList())
 
 /** Tempus's suggestions for a task, kept apart from your notes (rewritten when your notes change). */
-@Serializable data class AiSuggest(val approach: String = "", val tips: List<String> = emptyList(), val steps: List<String> = emptyList())
+@Serializable data class AiSuggest(val approach: String = "", val tips: List<String> = emptyList(), val steps: List<String> = emptyList(),
+    val research: List<ResearchTip> = emptyList())
+@Serializable data class ResearchTip(val tip: String = "", val title: String = "", val url: String = "")
 
 @Serializable data class RBlock(
     val id: Long, val task_id: Long? = null, val title: String, val kind: String, val start_at: String,
@@ -146,7 +155,8 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
     val month: String = "", val income: Double = 0.0, val spend: Double = 0.0, val net: Double = 0.0,
     val by_category: Map<String, Double> = emptyMap(), val by_necessity: Map<String, Double> = emptyMap(),
 )
-@Serializable data class MoneyInsight(val kind: String = "", val text: String = "", val category: String? = null, val goal: String? = null)
+@Serializable data class MoneyInsight(val kind: String = "", val text: String = "", val category: String? = null, val goal: String? = null,
+    val reference: Reference? = null)
 @Serializable data class SavingsGoal(val slug: String, val title: String, val target: Double = 0.0, val saved: Double = 0.0, val target_date: String? = null)
 @Serializable data class MoneyState(
     val month: MonthMoney = MonthMoney(), val insights: List<MoneyInsight> = emptyList(), val goals: List<SavingsGoal> = emptyList(),

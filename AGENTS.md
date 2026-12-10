@@ -152,6 +152,15 @@ Every card carries what/why/evidence (and a source link for research finds). **R
 local model drafts cards; only cards whose source URL is one of the real results are kept; they wait as
 "proposed" until you approve. `TEMPUS_PLAYBOOK=off` disables the daily pick (tests default to off).
 
+**References:** every library card links its studies (`services/references.py`: authors, year, title, venue,
+DOI, finding); each card also shows Tempus's estimate it works for you (Beta mean) and `fit()` lines from your
+own data; the experiment stores its `_why`; the method itself cites Russo et al. 2018. Only add a reference you
+can verify (real DOI). Research finds carry the real search-result page as their reference. **Fields**
+(`research.FIELDS`, 10): habits, procrastination, focus, energy/sleep, motivation, money (behavioural economics),
+social, stress/recovery, learning, movement; your topics first, then one field a week. **Task research**
+(`research.for_task`, `POST /v1/tasks/{id}/research`, phone op `task.research`, automatic for new 60+ min tasks,
+max 4 a day, `TEMPUS_RESEARCH=off` in tests): tips with real sources in `context._ai.research`.
+
 **Task notes vs suggestions:** `notes` are yours (and what you said in chat). Tempus's suggestions live in
 `tasks.context._ai` ({approach, tips, steps, for_notes}) and are rewritten when your notes change (hash);
 suggested steps are added only when you press Add (steps are auto-added only to a task with none).

@@ -85,6 +85,10 @@ def create_task(body: TaskIn, bg: BackgroundTasks, replan_now: bool = True, prop
     from tempus.services import autosteps
 
     bg.add_task(autosteps.run_detached, t.id)  # Tempus breaks it into steps on its own, after responding
+    if t.estimate_min >= 60:
+        from tempus.services import research
+
+        bg.add_task(research.task_detached, t.id)  # and looks up how to do it well (if the search engine runs)
     if propose_fill:  # anti-idle: offer to use the rest of the day too (proposal only, nothing locked)
         from tempus.services import dayfill
 

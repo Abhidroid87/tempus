@@ -18,6 +18,9 @@ def read(s: Session, cs: ChatSession | None = None) -> str:
     tried = [c for c in o["cards"] if c["rate"] is not None]
     for c in sorted(tried, key=lambda c: -(c["rate"] or 0))[:5]:
         lines.append(f"- {c['name']}: worked {c['wins']} of {c['wins'] + c['losses']}" + (f" (at step {c['level']})" if c["levels"] else ""))
+    lines.append("When you mention a technique, name its study so they can read it: "
+                 + "; ".join(f"{c['name']}: {r['authors']} ({r['year']}), {r['url']}" for c in o["cards"] if c["status"] == "active"
+                             for r in c["references"][:1] if r.get("year")))
     if len(lines) == 1:
         lines.append("- nothing tried yet")
     return "\n".join(lines)

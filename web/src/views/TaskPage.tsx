@@ -45,7 +45,7 @@ export function TaskPage({ taskId, onEdit, onChanged, onBack }: {
         <WhyField value={t.why} onSave={(why) => patch({ why })} />
         <Subtasks t={t} onSave={(checklist) => patch({ checklist })} />
         <Notes t={t} onSave={(notes) => patch({ notes })} />
-        <Suggests t={t} onAdd={(title) => patch({ checklist: [...(t.checklist ?? []), { id: Math.random().toString(36).slice(2, 10), title, done: false }] })} />
+        <Suggests t={t} onResearched={() => void load()} onAdd={(title) => patch({ checklist: [...(t.checklist ?? []), { id: Math.random().toString(36).slice(2, 10), title, done: false }] })} />
       </div>
 
       <aside className="space-y-4">
@@ -152,9 +152,17 @@ function Subtasks({ t, onSave }: { t: TaskDetail; onSave: (c: TaskDetail["checkl
 }
 
 // Tempus's suggestions, kept apart from your notes; when you change your notes they're written again to answer them.
-function Suggests({ t, onAdd }: { t: TaskDetail; onAdd: (title: string) => void }) {
-  const ai = t.ai;
-  if (!ai || (!ai.approach && !ai.tips?.length && !ai.steps?.length)) return null;
+function Suggests({ t, onAdd, onResearched }: { t: TaskDetail; onAdd: (title: string) => void; onResearched: () => void }) {
+  const ai = t.ai ?? {};
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const research = async () => {
+    setBusy(true); setNote(null);
+    try {
+      const r = await api<{ tips?: unknown[]; skipped?: string }>(`/tasks/${t.id}/research`, { method: "POST" });
+      setNote(r.skipped ?? (r.tips?.length ? null : "Nothing solid found this time.")); onResearched();
+    } catch (e) { setNote((e as Error).message); } finally { setBusy(false); }
+  };
   return (
     <section className="tile space-y-2 p-4" style={{ borderColor: "color-mix(in srgb, var(--color-accent) 35%, transparent)" }}>
       <p className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-accent"><Sparkles size={12} /> Tempus suggests</p>
@@ -170,7 +178,19 @@ function Suggests({ t, onAdd }: { t: TaskDetail; onAdd: (title: string) => void 
           ))}
         </ul>
       )}
-      <p className="text-[11px] text-muted">Change your notes and these follow.</p>
+      {!!ai.research?.length && (
+        <div className="space-y-1 border-t border-line pt-2">
+          <p className="text-[11px] font-medium uppercase tracking-wide text-muted">From research</p>
+          {ai.research.map((r) => (
+            <p key={r.url} className="text-sm">{r.tip} <a className="text-accent hover:underline" href={r.url} target="_blank" rel="noreferrer">{r.title}</a></p>
+          ))}
+        </div>
+      )}
+      <div className="flex items-center gap-2">
+        <p className="flex-1 text-[11px] text-muted">Change your notes and these follow.</p>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void research()}>{busy ? "Researching…" : "Research this task"}</Button>
+      </div>
+      {note && <p className="text-xs text-muted">{note}</p>}
     </section>
   );
 }

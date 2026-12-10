@@ -60,7 +60,8 @@ without asking in the changelog. Test on a small phone (360 dp wide) and with th
   `repo.addMoney(amount, direction, category, necessity, note, day)`, `repo.deleteMoney(id)`.
 - Playbook: `snap.playbook` (today, cards, recent), `repo.playbookToday("ok"|"not_today"|"not_for_me")`,
   `repo.playbookSet(key, "active"|"off"|"declined")`. Task suggestions: `RTask.ai` (approach, tips, steps);
-  notes are the person's own. Open a task from anywhere: `UiRequests.task.value = id`.
+  notes are the person's own; `ai.research` = tips with sources; `repo.researchTask(id)`. Playbook cards carry
+  `references`, `estimate`, `fit`; show references with `ReferenceLine` (`Habits.kt`). Open a task from anywhere: `UiRequests.task.value = id`.
 - `snap.pc.listening`: `realtime | watching | off` (how the PC hears the phone).
 - Reusable pieces: `Conversation`, `assistantMessages`, `AssistantInput` (`ui/Assistant.kt`); `Pill`, `PillNav`,
   `Ring`, `CircleIcon` (`ui/Brand.kt`).

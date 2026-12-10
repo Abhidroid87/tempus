@@ -1,6 +1,6 @@
 import { Check, ExternalLink, FlaskConical, Search, ThumbsDown, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { PlayCard, Playbook } from "../api";
+import type { PlayCard, Playbook, Reference } from "../api";
 import { api } from "../api";
 import { Button, ErrorText, cn } from "../components/ui";
 import { openTaskPage } from "../lib/router";
@@ -49,6 +49,7 @@ export function PlaybookView({ version, onChanged }: { version: number; onChange
           <>
             <button className="text-left text-lg font-medium enabled:hover:underline" disabled={!pb.today.task_id}
               onClick={() => pb.today?.task_id && openTaskPage(pb.today.task_id)}>{pb.today.label}</button>
+            {pb.today.why.length > 0 && <ul className="mt-1 list-disc pl-5 text-sm text-muted">{pb.today.why.map((w) => <li key={w}>{w}</li>)}</ul>}
             {pb.today.answer ? (
               <p className="mt-2 text-sm text-muted">{pb.today.answer === "ok" ? "You're in." : "Taken off today's plan."}</p>
             ) : (
@@ -90,6 +91,17 @@ export function PlaybookView({ version, onChanged }: { version: number; onChange
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{rest.map((c) => <Card key={c.key} c={c} busy={busy} call={call} />)}</div>
       </section>
 
+      <section className="tile p-5">
+        <p className="mb-2 font-semibold">What Tempus researches</p>
+        <p className="mb-3 text-sm text-muted">Each week: what you're struggling with and what you want first, then one of these fields in turn. Every find keeps its real source; you approve it before it's tried.</p>
+        <div className="flex flex-wrap gap-2">{pb.fields.map((f) => <span key={f.key} className="rounded-full border border-line px-3 py-1 text-xs">{f.name}</span>)}</div>
+      </section>
+
+      <p className="text-xs text-muted">
+        How Tempus picks: each technique's record on you gives a chance it works; it tries them in proportion to that
+        chance, so what works comes up more and new ones still get tried. <Ref r={pb.method} />
+      </p>
+
       {pb.recent.length > 0 && (
         <section className="tile p-5">
           <p className="mb-2 font-semibold">Recent experiments</p>
@@ -109,6 +121,18 @@ export function PlaybookView({ version, onChanged }: { version: number; onChange
   );
 }
 
+/** A study you can open: authors (year). Title. Venue. Read it. */
+function Ref({ r }: { r: Reference }) {
+  return (
+    <span>
+      {r.authors && <>{r.authors} </>}{r.year && <>({r.year}). </>}<em>{r.title}</em>{r.venue && <>. {r.venue}</>}.{" "}
+      <a className="inline-flex items-center gap-0.5 text-accent hover:underline" href={r.url} target="_blank" rel="noreferrer">
+        Read it <ExternalLink size={11} />
+      </a>
+    </span>
+  );
+}
+
 function Card({ c, busy, call }: { c: PlayCard; busy: boolean; call: (path: string, json?: unknown, method?: string) => Promise<void> }) {
   const set = (status: string) => void call(`/playbook/${c.key}`, { status }, "PATCH");
   const tries = c.wins + c.losses;
@@ -120,17 +144,28 @@ function Card({ c, busy, call }: { c: PlayCard; busy: boolean; call: (path: stri
       </div>
       <p className="text-sm">{c.what}</p>
       <p className="text-sm text-muted">{c.why}</p>
-      <p className="text-xs text-muted">
-        {c.evidence}{c.source_url && <> · <a className="inline-flex items-center gap-0.5 text-accent hover:underline" href={c.source_url} target="_blank" rel="noreferrer">source <ExternalLink size={11} /></a></>}
-      </p>
-      {tries > 0 && (
-        <div className="flex items-center gap-2 text-xs text-muted">
-          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-hover">
-            <div className="h-full rounded-full" style={{ width: `${(c.rate ?? 0) * 100}%`, background: STATUS.progress.color }} />
-          </div>
-          worked {c.wins} of {tries}
+      {c.references.length > 0 && (
+        <div className="space-y-1.5 rounded-xl bg-hover/60 p-2.5">
+          <p className="text-[11px] font-medium uppercase tracking-wide text-muted">The research</p>
+          {c.references.map((r) => (
+            <div key={r.url} className="text-xs">
+              <Ref r={r} />
+              {r.finding && <p className="text-muted">{r.finding}</p>}
+            </div>
+          ))}
         </div>
       )}
+      <div className="space-y-1">
+        <div className="flex items-center gap-2 text-xs">
+          <span className="text-muted">Tempus's estimate it works for you</span>
+          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-hover">
+            <div className="h-full rounded-full" style={{ width: `${c.estimate * 100}%`, background: STATUS.progress.color }} />
+          </div>
+          <span className="tabular-nums">{Math.round(c.estimate * 100)}%</span>
+        </div>
+        <ul className="list-disc pl-5 text-xs text-muted">{c.fit.map((f) => <li key={f}>{f}</li>)}</ul>
+        {tries > 0 && <p className="text-[11px] text-muted">worked {c.wins} of {tries}</p>}
+      </div>
       <div className="mt-auto flex gap-2 pt-1">
         {c.status === "proposed" ? (
           <>

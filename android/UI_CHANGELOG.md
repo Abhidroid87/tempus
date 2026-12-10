@@ -3,6 +3,14 @@
 Newest first. Every UI change adds an entry: what changed, and what it needs from the backend (or
 "nothing"). Rules: `android/AGENTS.md`.
 
+## 2026-12-11 (latest): studies, estimates, research fields, task research
+
+Changed: Habits cards show their studies (tap to read), Tempus's estimate and why; today's experiment says
+why; "What Tempus researches"; task suggestions show research tips and "Research this task"; money insights
+cite their source.
+
+Needs from backend: nothing.
+
 ## 2026-12-11 (later): Habits (playbook), task suggestions, tasks never vanish
 
 Changed:

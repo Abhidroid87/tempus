@@ -133,7 +133,10 @@ private fun MoneySection(repo: Repository, snap: Snapshot, act: (String, suspend
         if (ms.insights.isNotEmpty()) StatusCard(Brand.Violet, Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("WHAT TEMPUS SEES", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp, color = Brand.Violet)
-                ms.insights.forEach { i -> Text("✦  " + i.text, fontSize = 14.sp, lineHeight = 19.sp) }
+                ms.insights.forEach { i ->
+                    Text("✦  " + i.text, fontSize = 14.sp, lineHeight = 19.sp)
+                    i.reference?.let { ReferenceLine(it) }
+                }
             }
         }
         Text("Recent", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))

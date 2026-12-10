@@ -85,7 +85,10 @@ feedback). Both appear in the bell.
 **Playbook**: `GET /playbook` → {today: {label, task_id, answer}, cards: [{key, name, area, source, status,
 what, why, evidence, source_url, wins, losses, rate, level, levels}], recent}; `POST /playbook/today
 {answer: ok|not_today|not_for_me}`; `PATCH /playbook/{key} {status: active|off|declined}`;
-`POST /playbook/research` → {proposed: [names]} or {skipped: reason}.
+`POST /playbook/research` → {proposed: [names]} or {skipped: reason}. Cards also have `references`
+([{authors, year, title, venue, url, finding}]), `estimate` (0-1) and `fit` (lines); the playbook has `method`
+(a reference) and `fields` ([{key, name}]); `today.why` (lines). Show references as readable citations with a link.
+`POST /tasks/{id}/research` → {tips: [{tip, title, url}]} or {skipped}; tips also appear in `detail.ai.research`.
 
 Everything else the existing views use (`/dashboard`, `/schedule`, `/insights`, `/analytics/*`, goals,
 finance) is unchanged; read the calling component for its shape.

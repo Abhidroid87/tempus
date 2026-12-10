@@ -181,6 +181,9 @@ class Repository(private val ctx: Context) {
     /** Approve ("active"), switch off ("off") or decline a technique. */
     suspend fun playbookSet(key: String, status: String) = enqueue("playbook.set", buildJsonObject { put("key", key); put("status", status) })
 
+    /** "Research this task": the PC looks up evidence-based ways to do it well (tips with sources). */
+    suspend fun researchTask(taskId: Long) = enqueue("task.research", buildJsonObject { put("task_id", taskId) })
+
     suspend fun deleteMoney(id: String) = enqueue("money.delete", buildJsonObject { put("id", id) })
 
     /** Tick a step or save its notes (the PC keeps the same steps; its assistant reads the notes). */

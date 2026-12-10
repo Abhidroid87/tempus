@@ -3,6 +3,15 @@
 Newest first. Every UI change adds an entry: what changed, and what it needs from the backend (or
 "nothing"). Rules: `web/AGENTS.md`.
 
+## 2026-12-11 (later): studies on every technique, research fields, task research
+
+Changed:
+- Playbook cards: "The research" (authors, year, title, venue, Read it), Tempus's estimate for you, and why
+  (your data); today's experiment says why; "What Tempus researches" (10 fields); how it picks (cited).
+- Task page: "From research" tips with links, and "Research this task".
+
+Needs from backend: nothing.
+
 ## 2026-12-11: Playbook page, task suggestions apart from notes
 
 Changed:

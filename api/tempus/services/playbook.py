@@ -30,10 +30,11 @@ from sqlalchemy.orm import Session
 
 from tempus.models import Block, Experiment, PauseLog, Play, SessionLog, Task, TaskComment
 from tempus.services.planner import now_local
+from tempus.services.references import cite
 
 # ---------------------------------------------------------------- the library
 LIBRARY: list[dict] = [
-    {"key": "get_outside", "name": "Get outside, one small step at a time", "area": "people", "signal": "outside_goal",
+    {"key": "get_outside", "refs": ["cuijpers2007","lally2010"], "name": "Get outside, one small step at a time", "area": "people", "signal": "outside_goal",
      "apply": "ladder", "what": "Step by step from a short walk to being around people: you move up after three steps in a row.",
      "why": "Behavioural activation: doing small rewarding things outside builds mood and confidence more reliably than "
             "waiting to feel like it; graded steps keep each one easy enough to actually do.",
@@ -45,37 +46,37 @@ LIBRARY: list[dict] = [
          {"title": "An errand where you talk to someone (order at the counter, ask a question)", "minutes": 30},
          {"title": "Join a class, meetup or group activity", "minutes": 90},
      ]},
-    {"key": "reach_out", "name": "Reach out to one person", "area": "people", "signal": "no_people",
+    {"key": "reach_out", "refs": ["holtlunstad2010"], "name": "Reach out to one person", "area": "people", "signal": "no_people",
      "apply": "small_task", "task": "Message or call someone you like (just to say hi)", "minutes": 10,
      "what": "One small, low-pressure contact a day.", "why": "Small regular contact keeps relationships alive and lowers the "
      "barrier to bigger plans.", "evidence": "Social connection research (Holt-Lunstad et al.)."},
-    {"key": "short_starter", "name": "Two-minute start (short first block)", "area": "focus", "signal": "sliding_task",
+    {"key": "short_starter", "refs": ["steel2007"], "name": "Two-minute start (short first block)", "area": "focus", "signal": "sliding_task",
      "apply": "starter", "what": "A task that keeps sliding gets a 25-minute first block instead of a long one.",
      "why": "Starting is the hard part; a short, defined start lowers the cost of beginning.",
      "evidence": "Implementation research on task initiation; the 'two-minute rule' (Allen, Clear)."},
-    {"key": "if_then", "name": "If-then plan", "area": "focus", "signal": "sliding_task",
+    {"key": "if_then", "refs": ["gollwitzer2006"], "name": "If-then plan", "area": "focus", "signal": "sliding_task",
      "apply": "if_then", "what": "The task's first step is written as “If it's 16:00, then I open the report”, with a reminder.",
      "why": "Deciding when and where in advance makes you far more likely to act when the moment comes.",
      "evidence": "Implementation intentions (Gollwitzer & Sheeran 2006 meta-analysis, d≈0.65)."},
-    {"key": "pair_it", "name": "Pair it with something you enjoy", "area": "focus", "signal": "sliding_task",
+    {"key": "pair_it", "refs": ["milkman2014"], "name": "Pair it with something you enjoy", "area": "focus", "signal": "sliding_task",
      "apply": "note", "note": "Only while working on this: your favourite playlist, a good coffee, or your best spot.",
      "what": "Something you like happens only together with the task you avoid.",
      "why": "Bundling a treat with a dreaded task makes starting it more attractive.",
      "evidence": "Temptation bundling (Milkman et al. 2014)."},
-    {"key": "movement_break", "name": "Walk between focus blocks", "area": "health", "signal": "long_focus",
+    {"key": "movement_break", "refs": ["berman2008","albulescu2022"], "name": "Walk between focus blocks", "area": "health", "signal": "long_focus",
      "apply": "small_task", "task": "Walk outside for 10 minutes (no phone)", "minutes": 10, "outside": True, "restorative": True,
      "what": "A short walk between long focus blocks.", "why": "Brief movement restores attention and mood better than "
      "scrolling.", "evidence": "Attention restoration (Kaplan); micro-break studies."},
-    {"key": "shutdown", "name": "10-minute shutdown ritual", "area": "focus", "signal": "low_rating",
+    {"key": "shutdown", "refs": ["masicampo2011"], "name": "10-minute shutdown ritual", "area": "focus", "signal": "low_rating",
      "apply": "small_task", "task": "Shutdown: look at today, write tomorrow's first step", "minutes": 10, "evening": True, "restorative": True,
      "what": "End the work day on purpose: review and decide tomorrow's first step.",
      "why": "Closing open loops reduces evening rumination and makes tomorrow's start easier.",
      "evidence": "Zeigarnik effect; planning to close loops (Masicampo & Baumeister 2011)."},
-    {"key": "fresh_start", "name": "Fresh start: this week's one big thing", "area": "focus", "signal": "monday",
+    {"key": "fresh_start", "refs": ["dai2014"], "name": "Fresh start: this week's one big thing", "area": "focus", "signal": "monday",
      "apply": "small_task", "task": "Pick this week's one big thing and its first step", "minutes": 15, "morning": True,
      "what": "Mondays (and the 1st) are used to restart with one clear priority.",
      "why": "People act on goals more after temporal landmarks.", "evidence": "Fresh-start effect (Dai, Milkman & Riis 2014)."},
-    {"key": "wait_24h", "name": "24-hour rule for non-essential buys", "area": "money", "signal": "overspending",
+    {"key": "wait_24h", "refs": ["thaler1981","frederick2009"], "name": "24-hour rule for non-essential buys", "area": "money", "signal": "overspending",
      "apply": "advice", "what": "Before buying anything non-essential today, put it on a wish list and decide tomorrow.",
      "why": "Most impulse wants fade within a day; waiting turns impulse into choice.",
      "evidence": "Cooling-off / pre-commitment research in behavioural economics (Thaler; Ariely)."},
@@ -168,6 +169,55 @@ def signals(s: Session, now: datetime) -> dict:
     }
 
 
+# ---------------------------------------------------------------- why it might work for you (your own data)
+def estimate(p: Play) -> float:
+    """Tempus's current estimate that this works for you: the mean of Beta(wins+1, losses+1)."""
+    return (p.wins + 1) / (p.wins + p.losses + 2)
+
+
+def _completion(s: Session, now: datetime, short: bool) -> tuple[int, int]:
+    """Your last 30 days: blocks that ended (done or missed), short (<=30 min) or long (>=60 min)."""
+    rows = s.scalars(select(Block).where(Block.task_id.is_not(None), Block.status.in_(("done", "missed")),
+                                         Block.end_at >= now - timedelta(days=30), Block.end_at <= now))
+    done = total = 0
+    for b in rows:
+        m = (b.end_at - b.start_at).total_seconds() / 60
+        if (short and m <= 30) or (not short and m >= 60):
+            total += 1
+            done += b.status == "done"
+    return done, total
+
+
+def fit(s: Session, p: Play, sig: dict | None = None, now: datetime | None = None) -> list[str]:
+    """Plain lines on why this might work for you, from your record and your data (never invented)."""
+    now = now or now_local()
+    out = []
+    tries = p.wins + p.losses
+    out.append(f"Worked {p.wins} of {tries} times for you so far." if tries else "Not tried on you yet: Tempus starts at 50% and learns.")
+    c = card(p)
+    t = (sig or {}).get("sliding_task")
+    if p.key in ("short_starter", "if_then", "pair_it") and t is not None:
+        n = s.scalar(select(func.count()).select_from(TaskComment).where(TaskComment.task_id == t.id, TaskComment.intent == "defer")) or 0
+        out.append(f"“{t.title}” keeps sliding" + (f" (postponed {n} times)" if n else "") + ".")
+    if p.key == "short_starter":
+        sd, st = _completion(s, now, True)
+        ld, lt = _completion(s, now, False)
+        if st >= 3 and lt >= 3:
+            out.append(f"You finish {round(sd / st * 100)}% of short blocks and {round(ld / lt * 100)}% of long ones (last 30 days).")
+    if c.get("ladder") and sig:
+        if sig.get("wants_outside"):
+            out.append("Your About me says you want to get out more.")
+        if 2 <= sig.get("days_indoors", 0) < 99:
+            out.append(f"You haven't been out for {sig['days_indoors']} days.")
+    if p.key == "movement_break" and sig and sig.get("focus_min"):
+        out.append(f"{sig['focus_min']} minutes of focus are planned today.")
+    same = [q for q in s.scalars(select(Play).where(Play.area == p.area, Play.key != p.key)) if q.wins + q.losses]
+    if same:
+        w, n = sum(q.wins for q in same), sum(q.wins + q.losses for q in same)
+        out.append(f"Similar {p.area} techniques worked {w} of {n} times for you.")
+    return out
+
+
 # ---------------------------------------------------------------- applying a technique
 def _slot(s: Session, minutes: int, now: datetime, lo: int = 9, hi: int = 19, prefer_late: bool = False) -> datetime | None:
     """A free start time today between lo:00 and hi:00 with room for the step (+ a margin)."""
@@ -252,7 +302,7 @@ def apply(s: Session, p: Play, sig: dict, now: datetime) -> Experiment | None:
         label = f"Trying today: {c['name']}. {c['what']}"
     if label is None:
         return None
-    e = Experiment(day=today, task_id=task_id, kind=p.key, label=label, original=original)
+    e = Experiment(day=today, task_id=task_id, kind=p.key, label=label, original={**original, "_why": fit(s, p, sig, now)})
     s.add(e)
     p.last_tried = today
     from tempus.services.taskchat import log
@@ -354,14 +404,19 @@ def overview(s: Session) -> dict:
     for p in s.scalars(select(Play).where(Play.status != "declined").order_by(Play.source, Play.key)):
         c = card(p)
         tries = p.wins + p.losses
+        refs = [cite(k) for k in c.get("refs") or []] + list(c.get("references") or [])
         cards.append({"key": p.key, "name": p.name, "area": p.area, "source": p.source, "status": p.status,
+                      "references": refs, "estimate": round(estimate(p), 2), "fit": fit(s, p),
                       "what": c.get("what", ""), "why": c.get("why", ""), "evidence": c.get("evidence", ""),
                       "source_url": c.get("source_url"), "wins": p.wins, "losses": p.losses,
                       "rate": round(p.wins / tries, 2) if tries else None, "level": p.level,
                       "levels": [x["title"] for x in c.get("ladder") or []]})
     recent = [{"day": e.day.isoformat(), "kind": e.kind, "label": e.label, "outcome": e.outcome}
               for e in s.scalars(select(Experiment).order_by(Experiment.day.desc()).limit(14))]
-    return {"today": {"kind": today.kind, "label": today.label, "task_id": today.task_id,
+    from tempus.services.research import FIELDS
+
+    return {"method": cite("russo2018"), "fields": [{"key": f["key"], "name": f["name"]} for f in FIELDS], "today": {"kind": today.kind, "label": today.label, "task_id": today.task_id,
+                      "why": (today.original or {}).get("_why") or [],
                       "answer": (today.original or {}).get("_answer") or ("removed" if today.reverted else None)} if today else None,
             "cards": cards, "recent": recent}
 

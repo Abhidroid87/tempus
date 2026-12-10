@@ -37,6 +37,7 @@ fun HabitsSection(repo: Repository, snap: Snapshot, act: (String, suspend () -> 
                 } else {
                     Text(t.label, fontSize = 15.sp, lineHeight = 20.sp,
                         modifier = Modifier.clickable(enabled = t.task_id != null) { UiRequests.task.value = t.task_id })
+                    t.why.forEach { Text("•  $it", fontSize = 12.sp, color = Brand.Muted) }
                     when (t.answer) {
                         "ok" -> Text("You're in.", color = Status.Progress, fontSize = 13.sp)
                         "removed" -> Text("Taken off today's plan.", color = Brand.Muted, fontSize = 13.sp)
@@ -69,6 +70,17 @@ fun HabitsSection(repo: Repository, snap: Snapshot, act: (String, suspend () -> 
             }
         }
         if (pb.cards.isEmpty()) EmptyHint("Your playbook appears after the next sync with your PC.")
+        if (pb.fields.isNotEmpty()) SoftCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("What Tempus researches", fontWeight = FontWeight.SemiBold)
+                Text("Your own struggles and wishes first each week, then one of these fields in turn. Every find keeps its real source; you approve it first.",
+                    fontSize = 12.sp, color = Brand.Muted)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    pb.fields.forEach { f -> Pill(f.name, false) {} }
+                }
+                pb.method?.let { Text("How it picks:", fontSize = 11.sp, color = Brand.Muted); ReferenceLine(it) }
+            }
+        }
         Spacer(Modifier.height(110.dp))
     }
 }
@@ -105,13 +117,28 @@ private fun PlayTile(c: PlayCardM, actions: @Composable () -> Unit) {
             if (c.why.isNotBlank()) Text(c.why, fontSize = 13.sp, color = Brand.Muted)
             if (c.evidence.isNotBlank()) Text(c.evidence + (c.source_url?.let { " · $it" } ?: ""), fontSize = 11.sp, color = Brand.Muted,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            val tries = c.wins + c.losses
-            if (tries > 0) Row(verticalAlignment = Alignment.CenterVertically) {
-                LinearProgressIndicator({ (c.rate ?: 0.0).toFloat() }, Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(3.dp)),
+            c.references.forEach { ReferenceLine(it) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Estimate for you  ", fontSize = 11.sp, color = Brand.Muted)
+                LinearProgressIndicator({ c.estimate.toFloat() }, Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(3.dp)),
                     color = Status.Progress, trackColor = Brand.Raised)
-                Text("  worked ${c.wins} of $tries", fontSize = 11.sp, color = Brand.Muted)
+                Text("  ${(c.estimate * 100).toInt()}%", fontSize = 11.sp)
             }
+            c.fit.forEach { Text("•  $it", fontSize = 11.sp, color = Brand.Muted) }
             actions()
         }
+    }
+}
+
+/** A study you can open: authors (year). Title. Venue. Read it. */
+@Composable
+fun ReferenceLine(r: app.tempus.data.Reference) {
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    Column(Modifier.clickable(enabled = r.url.isNotBlank()) { runCatching { uri.openUri(r.url) } }) {
+        Text(listOfNotNull(r.authors.ifBlank { null }, r.year?.let { "($it)" }).joinToString(" ") +
+            (if (r.authors.isNotBlank() || r.year != null) ". " else "") + r.title + (if (r.venue.isNotBlank()) ". ${r.venue}" else ""),
+            fontSize = 11.sp, color = Brand.Ink, lineHeight = 15.sp)
+        if (r.finding.isNotBlank()) Text(r.finding, fontSize = 11.sp, color = Brand.Muted, lineHeight = 15.sp)
+        if (r.url.isNotBlank()) Text("Read it ↗", fontSize = 11.sp, color = Brand.Violet)
     }
 }

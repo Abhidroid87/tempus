@@ -336,6 +336,12 @@ def test_the_playbook_takes_you_outside_step_by_step(client, tmp_path, monkeypat
     pb = client.get("/v1/playbook").json()
     card = next(c for c in pb["cards"] if c["key"] == "get_outside")
     assert card["rate"] == 1.0 and card["levels"][1].startswith("20 minutes in a park")
+    # you can read the research it's based on, and see why Tempus thinks it works for you
+    assert card["references"][0]["url"] == "https://doi.org/10.1016/j.cpr.2006.11.001" and card["references"][0]["year"] == 2007
+    assert card["estimate"] == 0.8 and card["fit"][0] == "Worked 3 of 3 times for you so far."
+    assert pb["method"]["title"] == "A tutorial on Thompson sampling"
+    if_then = next(c for c in pb["cards"] if c["key"] == "if_then")
+    assert if_then["references"][0]["authors"].startswith("Gollwitzer") and if_then["fit"][0].startswith("Not tried on you yet")
 
 
 def test_research_proposes_only_grounded_new_techniques_for_you_to_approve(client, tmp_path, fake_llm, monkeypatch):
@@ -384,3 +390,22 @@ def test_the_playbook_reads_the_day_and_listens_to_you(client, tmp_path, monkeyp
     assert client.get(f"/v1/tasks/{e['task_id']}/detail").json()["status"] == "dropped"
     with SessionLocal() as s:
         assert sum(p.losses for p in s.query(Play)) == 0
+
+
+
+def test_tempus_researches_how_to_do_a_task_with_real_sources(client, tmp_path, fake_llm, monkeypatch):
+    seed(tmp_path)
+    from tempus.services import research
+
+    monkeypatch.setattr(research, "search", lambda q, limit=6: [
+        {"title": "How to write a paper (study of 400 writers)", "url": "https://example.edu/writing", "content": "daily short sessions"}])
+    fake_llm["research_task"] = {"tips": [
+        {"tip": "Write in short daily sessions; a study of 400 writers found it doubled output.", "source_url": "https://example.edu/writing"},
+        {"tip": "Invented tip", "source_url": "https://nowhere.example/x"}]}
+    t = client.post("/v1/tasks", json={"title": "Write the research paper draft", "estimate_min": 120}).json()["task"]
+    out = client.post(f"/v1/tasks/{t['id']}/research").json()
+    assert [x["url"] for x in out["tips"]] == ["https://example.edu/writing"]  # only the real page
+    d = client.get(f"/v1/tasks/{t['id']}/detail").json()
+    assert d["ai"]["research"][0]["title"].startswith("How to write a paper")
+    fields = client.get("/v1/playbook").json()["fields"]
+    assert "Behavioural economics and money" in [f["name"] for f in fields] and len(fields) == 10

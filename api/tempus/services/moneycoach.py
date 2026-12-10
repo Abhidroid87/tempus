@@ -58,6 +58,12 @@ def _goal_eta(s: Session, g: Goal, today: date, extra: float = 0.0) -> float | N
     return left / rate if rate > 0 else None
 
 
+def _ref(key: str) -> dict:
+    from tempus.services.references import cite
+
+    return cite(key)
+
+
 def insights(s: Session, today: date) -> list[dict]:
     month = finance.summary(s, f"{today:%Y-%m}")
     avg = category_averages(s, today)
@@ -83,7 +89,7 @@ def insights(s: Session, today: date) -> list[dict]:
         if biggest and biggest[1] > 0:
             faster = _goal_eta(s, g, today, extra=biggest[1] / 2)
             if eta and faster is not None:
-                out.append({"kind": "goal", "goal": g.slug, "text": (
+                out.append({"kind": "goal", "goal": g.slug, "reference": _ref("frederick2009"), "text": (
                     f"“{g.title}”: about {eta:.0f} months at your current saving rate. Halving {biggest[0]} "
                     f"(about {money(biggest[1] / 2)} a month) gets you there in {faster:.0f}, {eta - faster:.0f} months sooner.")})
                 continue
@@ -113,7 +119,8 @@ def after_expense(s: Session, t: Transaction) -> str | None:
         eta, faster = _goal_eta(s, goal, today), _goal_eta(s, goal, today, extra=monthly)
         if eta and faster is not None and eta - faster >= 0.25:
             text += (f" Skipping one purchase like this a week is about {money(monthly)} a month: “{goal.title}” "
-                     f"{round((eta - faster) * 4.3)} weeks sooner.")
+                     f"{round((eta - faster) * 4.3)} weeks sooner. (Thinking of what else the money buys is opportunity "
+                     f"cost: Frederick et al. 2009, doi.org/10.1086/599764)")
         else:
             text += f" Skipping one like this a week saves about {money(monthly)} a month toward “{goal.title}”."
     return text

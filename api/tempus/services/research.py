@@ -1,4 +1,5 @@
-"""Tempus keeps looking for new techniques to try, grounded in real sources, and you decide.
+"""Tempus keeps looking for new techniques to try, grounded in real sources, and you decide. It also
+researches how to do a specific task well (for_task: tips with their sources, on the task page).
 
 Weekly (n8n "strategy research", or POST /v1/playbook/research), when the private search engine runs
 (`tempus up --research`, SearXNG on your PC): a few searches built from what you want (About me) and where
@@ -35,6 +36,82 @@ do today in 10-60 minutes (minutes), and source_url = the exact URL of the resul
 techniques backed by studies; skip anything medical, extreme or vague. JSON only."""
 
 
+# What Tempus researches: your own topics first each week, then one of these fields in rotation.
+FIELDS = [
+    {"key": "habits", "name": "Behavioural science and habits", "query": "study habit formation cues routines rewards what works"},
+    {"key": "procrastination", "name": "Procrastination and starting tasks", "query": "meta-analysis procrastination interventions that work"},
+    {"key": "focus", "name": "Focus and attention", "query": "research deep work interruptions attention focus technique study"},
+    {"key": "energy", "name": "Energy, sleep and daily rhythm", "query": "study chronotype energy time of day productivity sleep"},
+    {"key": "motivation", "name": "Motivation and goal setting", "query": "research goal setting motivation follow through study"},
+    {"key": "money", "name": "Behavioural economics and money", "query": "behavioral economics present bias mental accounting saving study"},
+    {"key": "social", "name": "Social confidence and connection", "query": "study building social confidence small steps loneliness intervention"},
+    {"key": "stress", "name": "Stress and recovery", "query": "research recovery from work stress rumination detachment study"},
+    {"key": "learning", "name": "Learning and skill building", "query": "study spaced repetition deliberate practice learning faster"},
+    {"key": "movement", "name": "Movement and the outdoors", "query": "study short walks nature exercise mood productivity"},
+]
+TASK_DAILY_LIMIT = 4
+TASK_SCHEMA = {"type": "object", "properties": {"tips": {"type": "array", "items": {"type": "object", "properties": {
+    "tip": {"type": "string"}, "source_url": {"type": "string"}}, "required": ["tip", "source_url"]}}}, "required": ["tips"]}
+TASK_SYSTEM = """From search results only, give 1-3 practical tips for doing this specific task well, each backed by the
+result it comes from (source_url = that exact URL). A tip is one sentence the person can act on today, and says
+what the source found when it's a study. Skip anything vague, medical or unrelated. JSON only."""
+
+
+def for_task(s: Session, t) -> dict:
+    """Research how to do one task well (e.g. writing a paper, preparing a talk): tips with their sources, added
+    to the task's suggestions. Needs the search engine; at most TASK_DAILY_LIMIT tasks a day."""
+    from datetime import datetime, timezone
+
+    from tempus.models import Task
+
+    today = now_local().date().isoformat()
+    done_today = sum(1 for x in s.scalars(select(Task).where(Task.status.not_in(("dropped",))))
+                     if ((x.context or {}).get("_ai") or {}).get("research_on") == today)
+    if done_today >= TASK_DAILY_LIMIT:
+        return {"skipped": f"already researched {TASK_DAILY_LIMIT} tasks today"}
+    q = f"evidence based tips how to {t.title[:100]}" + (f" ({t.notes[:80]})" if t.notes else "")
+    try:
+        found = search(q, limit=6)
+    except (httpx.HTTPError, OSError) as e:
+        return {"skipped": f"search engine not reachable ({e.__class__.__name__}); start it with: tempus up --research"}
+    if not found:
+        return {"tips": []}
+    out = llm.complete_json("research_task", TASK_SYSTEM, f"Task: {t.title}\nTheir notes: {(t.notes or '-')[:400]}\n\nSearch results:\n"
+                            + "\n".join(f"- {r['title']} | {r['url']} | {r['content']}" for r in found), TASK_SCHEMA, temperature=0.2)
+    by_url = {r["url"]: r for r in found}
+    tips = [{"tip": " ".join(str(x.get("tip") or "").split())[:300], "title": by_url[x["source_url"]]["title"], "url": x["source_url"]}
+            for x in out.get("tips") or [] if x.get("source_url") in by_url and x.get("tip")][:3]  # only real pages
+    ai = dict((t.context or {}).get("_ai") or {})
+    ai.update(research=tips, research_on=today, research_at=datetime.now(timezone.utc).isoformat())
+    t.context = {**(t.context or {}), "_ai": ai}
+    s.flush()
+    return {"tips": tips}
+
+
+def task_detached(task_id: int) -> None:
+    """Background research for a new long task (after the response; quietly skipped without the search engine)."""
+    import os
+
+    from tempus.db import SessionLocal
+    from tempus.models import Task
+
+    if os.environ.get("TEMPUS_RESEARCH", "on") == "off":
+        return
+    with SessionLocal() as s:
+        t = s.get(Task, task_id)
+        if t is None or t.estimate_min < 60 or ((t.context or {}).get("_ai") or {}).get("research") is not None:
+            return
+        try:
+            if for_task(s, t).get("tips") is not None:
+                s.commit()
+                from tempus.services import live
+
+                live.bump()
+        except Exception as e:  # noqa: BLE001 - research is a bonus; never break anything
+            log.info("task research skipped: %s", e)
+            s.rollback()
+
+
 def queries(s: Session) -> list[str]:
     from tempus.services import playbook, profile
 
@@ -51,11 +128,9 @@ def queries(s: Session) -> list[str]:
     wants = re.findall(r"^- (.+)$", doc.split("## What I want")[1].split("##")[0], re.M) if "## What I want" in doc else []
     for w in wants[:1]:
         qs.append(f"evidence based habit techniques to {w[:80]}")
-    # then one general area a week, in rotation: what studies say helps people be productive and well
-    general = ["study shows technique improves focus and deep work", "research on energy sleep and productivity at work",
-               "study motivation technique increases follow through on goals", "research habit formation how long and what helps",
-               "study social confidence small steps introverts", "research on breaks and attention restoration productivity"]
-    qs.append(general[now_local().isocalendar().week % len(general)])
+    # then one field a week, in rotation (FIELDS): what studies say helps people work, live and spend well
+    f = FIELDS[now_local().isocalendar().week % len(FIELDS)]
+    qs.append(f["query"])
     return qs[:3]
 
 
@@ -100,7 +175,10 @@ def discover(s: Session) -> dict:
         s.add(Play(key=key, name=name, area=c.get("area") or "habits", source="research", status="proposed", card={
             "key": key, "name": name, "area": c.get("area") or "habits", "signal": "any", "apply": "small_task",
             "task": str(c.get("try_this") or name)[:160], "minutes": minutes, "what": str(c.get("what") or "")[:300],
-            "why": str(c.get("why") or "")[:300], "evidence": "Found by research", "source_url": c["source_url"]}))
+            "why": str(c.get("why") or "")[:300], "evidence": "Found by research", "source_url": c["source_url"],
+            # the page itself (title and link from the search engine, not from the model)
+            "references": [{"title": next(r["title"] for r in found if r["url"] == c["source_url"]), "url": c["source_url"],
+                            "authors": "", "year": None, "venue": "web page found by search", "finding": str(c.get("why") or "")[:300]}]}))
         added.append(name)
     if added:
         ai_log(s, "advised", "Found new techniques to try: " + "; ".join(added) + ". Approve the ones you like in your playbook.")
