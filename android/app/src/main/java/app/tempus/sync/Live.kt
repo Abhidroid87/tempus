@@ -35,6 +35,7 @@ object Live {
     private val http = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).build()
 
     fun start(ctx: Context) {
+        if (!Repository.get(ctx).settings.autoSync) return  // Auto sync off: Sync now only
         wanted = true
         if (socket != null) return
         val repo = Repository.get(ctx)

@@ -3,6 +3,14 @@
 Newest first. Every UI change adds an entry: what changed, and what it needs from the backend (or
 "nothing"). Rules: `android/AGENTS.md`.
 
+## 2026-12-11 (sync page, simpler)
+
+Changed: PC sync page is now a status card (Syncing… with the current step / Up to date / Can't sync with the reason),
+last synced time, Sync now, and an Auto sync switch (`Settings.autoSync`: off stops the periodic worker, the live
+listener and sync-after-change). Connection checks and recent actions are folded under Troubleshoot.
+
+Needs from backend: nothing.
+
 ## 2026-12-11 (sync page): PC sync button on Home
 
 Changed: the Home header + (add task) became ↻ PC sync (red dot when something is wrong; add stays on the tab bar +).

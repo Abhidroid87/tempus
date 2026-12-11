@@ -40,6 +40,8 @@ class Settings(ctx: Context) {
     // ---- notifications (Settings → Notifications)
     /** Minutes before every task block to remind you (a task's own reminder wins); null = off. */
     var leadMin: Int? get() = p.getInt("lead_min", 5).takeIf { it > 0 }; set(v) = p.edit().putInt("lead_min", v ?: 0).apply()
+    /** Auto sync (PC sync page): periodic worker, after each change, and the live listener. Off = Sync now only. */
+    var autoSync: Boolean get() = p.getBoolean("auto_sync", true); set(v) = p.edit().putBoolean("auto_sync", v).apply()
     /** Chats deleted on this phone, hidden until the PC has removed them too. */
     var hiddenChats: String get() = p.getString("hidden_chats", "") ?: ""; set(v) = p.edit().putString("hidden_chats", v).apply()
     /** The last sync's error ("" when it worked), for Settings → Connection check. */

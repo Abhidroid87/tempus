@@ -868,42 +868,79 @@ private fun AlarmCheck() {
     }
 }
 
-/** PC sync (the ↻ on Home): syncs as it opens, then shows what your PC sent and every link phone ↔ PC. */
+/** PC sync (the ↻ on Home): what's happening now, when it last synced, Sync now and Auto sync. The detailed
+ *  checks stay folded under Troubleshoot. */
 @Composable
 fun SyncScreen(repo: Repository, snap: Snapshot) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SoftCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("From your PC", fontWeight = FontWeight.SemiBold)
-                val now = System.currentTimeMillis()
-                Text("${snap.tasks.size} tasks · ${snap.blocks.count { ms(it.end_at) > now }} upcoming blocks · ${snap.sessions.size} chats · " +
-                    "${snap.goals.size} goals", fontSize = 13.sp)
-                Text("${snap.pendingOps} of your actions waiting for the PC" + (snap.pc.tz?.let { " · PC time zone $it" } ?: ""),
-                    fontSize = 12.sp, color = Brand.Muted)
+    val s = repo.settings
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    var busy by remember { mutableStateOf(false) }
+    var stage by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf(s.lastSyncError) }
+    var lastSync by remember { mutableStateOf(s.lastSync) }
+    var auto by remember { mutableStateOf(s.autoSync) }
+    var details by remember { mutableStateOf(false) }
+    val now = rememberNow()
+    val run: () -> Unit = {
+        if (!busy) {
+            busy = true; error = ""
+            scope.launch {
+                stage = if (snap.pendingOps > 0) "Sending ${snap.pendingOps} of your actions…" else "Getting the latest from your PC…"
+                try { repo.sync(); s.lastSyncError = ""; repo.refreshSurfaces() }
+                catch (e: Exception) { error = "${e.javaClass.simpleName}: ${e.message}"; s.lastSyncError = error.take(300) }
+                lastSync = s.lastSync; busy = false; stage = ""
             }
         }
-        ConnectionCheck(repo, snap, autoSync = true)
+    }
+    LaunchedEffect(Unit) { run() }  // opening the page syncs once, so what you see is current
+    val ok = error.isBlank()
+    val ago = { at: Long -> if (at <= 0) "never" else ((now - at) / 60000).let { if (it < 1) "just now" else "$it min ago" } +
+        " (${java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(java.time.ZoneId.systemDefault()).format(java.time.Instant.ofEpochMilli(at))})" }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        StatusCard(if (busy) Status.Planned else if (ok) Status.Progress else Status.Missed, Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Status.Planned)
+                    else Box(Modifier.size(10.dp).clip(CircleShape).background(if (ok) Status.Progress else Status.Missed))
+                    Text(if (busy) "Syncing…" else if (ok) "Up to date" else "Can't sync", Modifier.padding(start = 10.dp),
+                        fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                }
+                Text(if (busy) stage else "Last synced ${ago(lastSync)}", fontSize = 13.sp)
+                if (!busy && ok) Text("Latest: ${snap.tasks.size} tasks, ${snap.blocks.count { ms(it.end_at) > now }} upcoming blocks" +
+                    (if (snap.pendingOps > 0) " · ${snap.pendingOps} waiting for your PC" else ""), fontSize = 12.sp, color = Brand.Muted)
+                Text(if (snap.pc.state == "online") "PC online" + (snap.pc.last_push?.let { " · updated ${ago(ms(it))}" } ?: "") else "PC offline: it catches up when it's back",
+                    fontSize = 12.sp, color = Brand.Muted)
+                if (!busy && !ok) Text(explainSyncError(error), fontSize = 12.sp, color = Status.Missed)
+            }
+        }
+        Button(onClick = run, enabled = !busy, modifier = Modifier.fillMaxWidth().height(50.dp)) { Text(if (busy) "Syncing…" else "Sync now") }
+        SoftCard(Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Auto sync", fontWeight = FontWeight.Medium)
+                    Text(if (auto) "Live while the app is open, after each change, and every 15 min" else "Off: only when you press Sync now",
+                        fontSize = 12.sp, color = Brand.Muted)
+                }
+                Switch(auto, { v -> auto = v; s.autoSync = v; app.tempus.sync.SyncWorker.schedule(ctx)
+                    if (v) app.tempus.sync.Live.start(ctx) else app.tempus.sync.Live.stop() })
+            }
+        }
+        TextButton(onClick = { details = !details }) { Text(if (details) "Hide troubleshooting" else "Troubleshoot", color = Brand.Muted) }
+        if (details) ConnectionCheck(repo, snap)
     }
 }
 
 /** Every link from this phone to your PC, and what's stuck where. */
 @Composable
-private fun ConnectionCheck(repo: Repository, snap: Snapshot, autoSync: Boolean = false) {
+private fun ConnectionCheck(repo: Repository, snap: Snapshot) {
     val scope = rememberCoroutineScope()
     var ops by remember { mutableStateOf<List<app.tempus.data.OutboxOp>>(emptyList()) }
     var result by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    LaunchedEffect(snap) { ops = repo.recentOutbox() }
+    LaunchedEffect(snap) { ops = repo.recentOutbox().take(10) }
     val s = repo.settings
     val ago = { at: Long -> if (at <= 0) "never" else "${(System.currentTimeMillis() - at) / 60000} min ago" }
-    LaunchedEffect(Unit) {  // opening the page syncs once, so what you see is current
-        if (autoSync && !busy) {
-            busy = true
-            result = try { repo.sync(); s.lastSyncError = ""; repo.refreshSurfaces(); "Synced." }
-            catch (e: Exception) { "${e.javaClass.simpleName}: ${e.message}".also { s.lastSyncError = it.take(300) } }
-            ops = repo.recentOutbox(); busy = false
-        }
-    }
     SectionTitle("Connection check")
     SoftCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -918,7 +955,7 @@ private fun ConnectionCheck(repo: Repository, snap: Snapshot, autoSync: Boolean 
             CheckRow("Supabase up to date", behind.isEmpty() && s.blockedOps.isBlank(),
                 (behind + (if (s.blockedOps.isNotBlank()) listOf("${s.blockedOps.split(",").size} action(s) refused") else emptyList()))
                     .joinToString("; ").ifBlank { "yes" })
-            Text("Sync history (last $HISTORY_DAYS days)", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 6.dp))
+            Text("Recent actions (last $HISTORY_DAYS days)", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 6.dp))
             Text("Older entries are deleted on sync; anything still waiting is always kept.", fontSize = 11.sp, color = Brand.Muted)
             if (ops.isEmpty()) EmptyHint("Nothing sent yet.")
             ops.forEach { o ->

@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
 class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         val repo = Repository.get(applicationContext)
-        if (!repo.settings.configured || !repo.settings.signedIn) return Result.success()
+        if (!repo.settings.configured || !repo.settings.signedIn || !repo.settings.autoSync) return Result.success()
         return try {
             repo.sync()
             repo.settings.lastSyncError = ""
@@ -34,6 +34,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         private val net = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
         fun schedule(ctx: Context) {
+            if (!Repository.get(ctx).settings.autoSync) { WorkManager.getInstance(ctx).cancelUniqueWork("tempus-sync"); return }
             val periodic = PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES).setConstraints(net).build()
             WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("tempus-sync", ExistingPeriodicWorkPolicy.KEEP, periodic)
         }
