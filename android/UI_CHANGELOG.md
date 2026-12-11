@@ -3,6 +3,14 @@
 Newest first. Every UI change adds an entry: what changed, and what it needs from the backend (or
 "nothing"). Rules: `android/AGENTS.md`.
 
+## 2026-12-11 (task chat sheet, chat order)
+
+Changed: the task page no longer has the chat inline: a ✦ Chat button (shows "thinking…" while the PC answers) opens
+`TaskChatSheet`, a full-height sheet; swipe down or back returns to the task. Chat messages sort by `CHAT_ORDER`
+(time, then the PC message number, unsent last): a question and its reply share one transaction time on the PC.
+
+Needs from backend: nothing.
+
 ## 2026-12-11 (sync page, simpler)
 
 Changed: PC sync page is now a status card (Syncing… with the current step / Up to date / Can't sync with the reason),

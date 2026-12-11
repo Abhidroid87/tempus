@@ -71,6 +71,11 @@ data class Snapshot(
 
 fun ms(iso: String): Long = OffsetDateTime.parse(iso).toInstant().toEpochMilli()
 
+/** Conversation order. The PC saves your message and its reply in one transaction, so both carry the same time:
+ *  break ties by the PC's message number ("chat-<id>"), and keep messages not yet on the PC ("local-…") last. */
+val CHAT_ORDER: Comparator<RChat> = compareBy<RChat>({ it.id.startsWith("local-") }, { ms(it.created_at) },
+    { it.id.substringAfter("chat-", "").toLongOrNull() ?: Long.MAX_VALUE })
+
 /** Sync history (finished actions) is kept this long, then deleted on sync (same on the PC and Supabase). */
 const val HISTORY_DAYS = 7
 
@@ -346,7 +351,7 @@ class Repository(private val ctx: Context) {
         val applied = mutableMapOf<String, String>() // comment id -> "applied" | "discarded" (waiting for the PC)
         val started = mutableMapOf<Long, Long>()
         val comments = rows("tempus_comments") { json.decodeFromJsonElement<RComment>(it) }.toMutableList()
-        val chat = rows("tempus_chat") { json.decodeFromJsonElement<RChat>(it) }.sortedBy { ms(it.created_at) }.toMutableList()
+        val chat = rows("tempus_chat") { json.decodeFromJsonElement<RChat>(it) }.sortedWith(CHAT_ORDER).toMutableList()
         val sessions = rows("tempus_chat_sessions") { json.decodeFromJsonElement<RChatSession>(it) }.toMutableList()
         val cardState = mutableMapOf<String, String>() // chat message id -> status shown while the PC works on it
         var playbook = state.firstOrNull { it.key == "playbook" }?.let { runCatching { json.decodeFromJsonElement<PlaybookState>(it.value) }.getOrNull() } ?: PlaybookState()
@@ -458,7 +463,7 @@ class Repository(private val ctx: Context) {
             chat += RChat("local-${op.id}", "user", p["text"]!!.jsonPrimitive.content, null, Instant.ofEpochMilli(op.createdAt).toString(),
                 p["session_id"]?.jsonPrimitive?.longOrNull, p["client_key"]?.jsonPrimitive?.contentOrNull, "error: ${why ?: "your PC couldn't run this"}")
         }
-        chat.sortBy { ms(it.created_at) }
+        chat.sortWith(CHAT_ORDER)
         return Snapshot(
             tasks = tasks, blocks = blocks.sortedBy { it.start_at },
             goals = rows("tempus_goals") { json.decodeFromJsonElement<RGoal>(it) },

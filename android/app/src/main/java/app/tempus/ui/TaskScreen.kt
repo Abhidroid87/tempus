@@ -1,5 +1,6 @@
 package app.tempus.ui
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -47,7 +48,7 @@ fun TaskScreen(
     val cs = snap.sessions.firstOrNull { it.focus_kind == "task" && it.focus_id == taskId } ?: draft
     val msgs = snap.chat.filter { cs.owns(it) }
     val list = rememberLazyListState()
-    LaunchedEffect(msgs.size) { if (msgs.isNotEmpty()) list.animateScrollToItem(list.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1) }
+    var chatOpen by rememberSaveable(taskId) { mutableStateOf(false) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -56,7 +57,13 @@ fun TaskScreen(
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = { AssistantInput(repo, cs, act, placeholder = "About this task: ask, add context, “not today”…") },
+        // the task's chat opens as a sheet over the task; swipe it down to get back
+        floatingActionButton = {
+            if (task != null) ExtendedFloatingActionButton(onClick = { chatOpen = true }, containerColor = Brand.Violet, contentColor = Color.Black) {
+                Text("✦  Chat" + if (msgs.any { it.local_state == "waiting" || it.local_state == "sending" }) " · thinking…" else "",
+                    fontWeight = FontWeight.SemiBold)
+            }
+        },
     ) { pad ->
         if (task == null) {
             Box(Modifier.padding(pad).fillMaxSize(), contentAlignment = Alignment.Center) { Text("This task isn't on the phone yet. Sync and try again.") }
@@ -87,10 +94,37 @@ fun TaskScreen(
                     repo.updateChecklist(task.id, task.checklist + app.tempus.data.ChecklistItem(java.util.UUID.randomUUID().toString().take(8), step))
                 } }
             } }
-            item { Text("Talk about this task", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp)) }
-            if (msgs.isEmpty()) item { Text("Ask it to break this down, move it, or tell it what “done” means. It changes the task itself and shows you what changed.",
-                color = Brand.Muted, fontSize = 13.sp) }
-            assistantMessages(msgs, repo, cs, snap, act)
+            item { Spacer(Modifier.height(72.dp)) }  // room for the Chat button
+        }
+    }
+    if (chatOpen && task != null) TaskChatSheet(repo, snap, cs, msgs, act) { chatOpen = false }
+}
+
+/** This task's conversation, full height over the task page. Swipe down (or back) to return to the task. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TaskChatSheet(repo: Repository, snap: Snapshot, cs: app.tempus.data.RChatSession, msgs: List<app.tempus.data.RChat>,
+                          act: (String, suspend () -> Unit) -> Unit, onClose: () -> Unit) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val list = rememberLazyListState()
+    LaunchedEffect(msgs.size) { if (msgs.isNotEmpty()) list.animateScrollToItem(msgs.size) }
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet, containerColor = Brand.Mist) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f).imePadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Chat about this task", fontWeight = FontWeight.SemiBold)
+                    Text("Swipe down to go back to the task", fontSize = 11.sp, color = Brand.Muted)
+                }
+                AskFirstToggle(repo)
+            }
+            HorizontalDivider(color = Brand.Line, modifier = Modifier.padding(top = 8.dp))
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (msgs.isEmpty()) item { Text("Ask it to break this down, move it, or tell it what “done” means. It changes the task itself and shows you what changed.",
+                    color = Brand.Muted, fontSize = 13.sp) }
+                assistantMessages(msgs, repo, cs, snap, act)
+            }
+            AssistantInput(repo, cs, act, placeholder = "About this task: ask, add context, “not today”…")
         }
     }
 }

@@ -345,7 +345,7 @@ private fun HowItWorked(card: app.tempus.data.ChatCard) {
 }
 
 @Composable
-private fun AskFirstToggle(repo: Repository) {
+internal fun AskFirstToggle(repo: Repository) {
     var ask by remember { mutableStateOf(repo.settings.chatMode == "ask") }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Ask first", fontSize = 11.sp, color = Brand.Muted)
