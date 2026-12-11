@@ -175,6 +175,8 @@ the phone as context (the phone decodes context as text; it also defends itself 
 - Phone pull: one table at a time; a missing table is skipped (`Settings.missingTables`). Phone upload: one op
   at a time; 409 = already sent, 400/403/404 (e.g. an op name the outbox CHECK doesn't know yet) stays queued and is
   retried (`Settings.blockedOps`, the chat bubble says why). Everything else still syncs.
+- Sync history is kept 7 days (`relay.HISTORY_DAYS`, phone `HISTORY_DAYS`): each sync deletes finished
+  outbox rows older than that on Supabase and on the phone, and `relay_ops` a day later. Pending ops always stay.
 - New Supabase migration? Add the file, and remember the outbox op CHECK lists every op the phone sends.
 
 ## Live sync and notifications

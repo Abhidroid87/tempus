@@ -71,6 +71,9 @@ data class Snapshot(
 
 fun ms(iso: String): Long = OffsetDateTime.parse(iso).toInstant().toEpochMilli()
 
+/** Sync history (finished actions) is kept this long, then deleted on sync (same on the PC and Supabase). */
+const val HISTORY_DAYS = 7
+
 class Repository(private val ctx: Context) {
     val settings = Settings(ctx)
     private val dao = TempusDb.get(ctx).dao()
@@ -181,7 +184,7 @@ class Repository(private val ctx: Context) {
     /** Approve ("active"), switch off ("off") or decline a technique. */
     suspend fun playbookSet(key: String, status: String) = enqueue("playbook.set", buildJsonObject { put("key", key); put("status", status) })
 
-    /** For Settings → Connection check: your latest actions and where each one is. */
+    /** For PC sync: your actions over the last week (older ones are deleted on sync) and where each one is. */
     suspend fun recentOutbox() = withContext(Dispatchers.IO) { dao.recent() }
 
     /** "Research this task": the PC looks up evidence-based ways to do it well (tips with sources). */
@@ -272,6 +275,7 @@ class Repository(private val ctx: Context) {
             }
         }
         settings.blockedOps = blocked.joinToString(",")
+        dao.pruneHistory(System.currentTimeMillis() - HISTORY_DAYS * 86_400_000L)
         val waiting = dao.awaitingPc().map { it.id }
         if (waiting.isNotEmpty()) {
             api.select("tempus_mobile_outbox", "select=id,status,result&id=in.(${waiting.joinToString(",")})").forEach { row ->

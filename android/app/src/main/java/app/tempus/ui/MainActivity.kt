@@ -147,7 +147,7 @@ private fun Login(repo: Repository, onDone: () -> Unit) {
 private enum class Tab(val title: String) { Home("Home"), Schedule("Schedule"), Chat("Chat"), Stats("Stats") }
 
 /** Full-screen pages that open over the tabs. */
-private enum class Page { None, Add, Settings, AllTasks, Activity }
+private enum class Page { None, Add, Settings, AllTasks, Activity, Sync }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -196,6 +196,7 @@ private fun Main(repo: Repository, openTask: MutableState<Long?>, onSignedOut: (
                         repo.createTask(title, notes, minutes, startAt, fixed, importance, area, remind, alarm, due)
                     }
                 }
+                Page.Sync -> PageFrame("PC sync", { page = Page.None }) { SyncScreen(repo, snap) }
                 Page.Settings -> PageFrame("Settings", { page = Page.None }) { SettingsScreen(repo, snap) { repo.settings.signOut(); onSignedOut() } }
                 Page.AllTasks -> PageFrame("Tasks & plans", { page = Page.None }) { Plans(repo, snap, act, open) }
                 Page.Activity -> PageFrame("What Tempus did", { page = Page.None }) { ActivityFeed(snap, open) }
@@ -208,7 +209,7 @@ private fun Main(repo: Repository, openTask: MutableState<Long?>, onSignedOut: (
     Box(Modifier.fillMaxSize().lavender(dark)) {
         AnimatedContent(tab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab") { t: Tab ->
             when (t) {
-                Tab.Home -> HomeScreen(repo, snap, act, open, onSettings = { page = Page.Settings }, onAdd = { page = Page.Add },
+                Tab.Home -> HomeScreen(repo, snap, act, open, onSettings = { page = Page.Settings }, onSync = { page = Page.Sync },
                     onAllTasks = { page = Page.AllTasks }, onActivity = { page = Page.Activity })
                 Tab.Schedule -> ScheduleScreen(snap, onAdd = { page = Page.Add }, open = open, openGoal = openGoal)
                 Tab.Chat -> Box(if (UiRequests.fullScreen.value) Modifier.fillMaxSize() else Modifier.statusBarsPadding()) { ChatTab(repo, snap, act) }
@@ -584,7 +585,6 @@ internal fun StrategyCard(repo: Repository, st: RStrategy, act: (String, suspend
 // ------------------------------------------------------------------------------------ Settings
 @Composable
 internal fun SettingsScreen(repo: Repository, snap: Snapshot, onSignOut: () -> Unit) {
-    ConnectionCheck(repo, snap)  // first: when the phone and the PC don't talk, this says why
     NotificationSettings(repo)
     val ctx = LocalContext.current
     val s = repo.settings
@@ -864,9 +864,27 @@ private fun AlarmCheck() {
     }
 }
 
-/** Settings → Connection check: every link from this phone to your PC, and what's stuck where. */
+/** PC sync (the ↻ on Home): syncs as it opens, then shows what your PC sent and every link phone ↔ PC. */
 @Composable
-private fun ConnectionCheck(repo: Repository, snap: Snapshot) {
+fun SyncScreen(repo: Repository, snap: Snapshot) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SoftCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("From your PC", fontWeight = FontWeight.SemiBold)
+                val now = System.currentTimeMillis()
+                Text("${snap.tasks.size} tasks · ${snap.blocks.count { ms(it.end_at) > now }} upcoming blocks · ${snap.sessions.size} chats · " +
+                    "${snap.goals.size} goals", fontSize = 13.sp)
+                Text("${snap.pendingOps} of your actions waiting for the PC" + (snap.pc.tz?.let { " · PC time zone $it" } ?: ""),
+                    fontSize = 12.sp, color = Brand.Muted)
+            }
+        }
+        ConnectionCheck(repo, snap, autoSync = true)
+    }
+}
+
+/** Every link from this phone to your PC, and what's stuck where. */
+@Composable
+private fun ConnectionCheck(repo: Repository, snap: Snapshot, autoSync: Boolean = false) {
     val scope = rememberCoroutineScope()
     var ops by remember { mutableStateOf<List<app.tempus.data.OutboxOp>>(emptyList()) }
     var result by remember { mutableStateOf<String?>(null) }
@@ -874,6 +892,14 @@ private fun ConnectionCheck(repo: Repository, snap: Snapshot) {
     LaunchedEffect(snap) { ops = repo.recentOutbox() }
     val s = repo.settings
     val ago = { at: Long -> if (at <= 0) "never" else "${(System.currentTimeMillis() - at) / 60000} min ago" }
+    LaunchedEffect(Unit) {  // opening the page syncs once, so what you see is current
+        if (autoSync && !busy) {
+            busy = true
+            result = try { repo.sync(); s.lastSyncError = ""; repo.refreshSurfaces(); "Synced." }
+            catch (e: Exception) { "${e.javaClass.simpleName}: ${e.message}".also { s.lastSyncError = it.take(300) } }
+            ops = repo.recentOutbox(); busy = false
+        }
+    }
     SectionTitle("Connection check")
     SoftCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -888,7 +914,8 @@ private fun ConnectionCheck(repo: Repository, snap: Snapshot) {
             CheckRow("Supabase up to date", behind.isEmpty() && s.blockedOps.isBlank(),
                 (behind + (if (s.blockedOps.isNotBlank()) listOf("${s.blockedOps.split(",").size} action(s) refused") else emptyList()))
                     .joinToString("; ").ifBlank { "yes" })
-            Text("Your latest actions", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 6.dp))
+            Text("Sync history (last $HISTORY_DAYS days)", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 6.dp))
+            Text("Older entries are deleted on sync; anything still waiting is always kept.", fontSize = 11.sp, color = Brand.Muted)
             if (ops.isEmpty()) EmptyHint("Nothing sent yet.")
             ops.forEach { o ->
                 val color = when (o.state) { "APPLIED" -> Status.Progress; "REJECTED" -> Status.Missed; "UPLOADED" -> Status.Planned; else -> Status.Paused }

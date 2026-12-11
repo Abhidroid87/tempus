@@ -18,7 +18,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import func, select, delete
 from sqlalchemy.orm import Session
 
 from tempus import graph, llm
@@ -619,6 +619,20 @@ KEYS = {"tempus_tasks": "id", "tempus_blocks": "id", "tempus_goals": "slug", "te
 HISTORY = {"tempus_comments", "tempus_reward_ledger", "tempus_ai_activity", "tempus_goal_comments"}  # append-only on the phone side
 
 
+HISTORY_DAYS = 7  # finished phone actions are kept this long (Supabase outbox, relay_ops), then deleted on sync
+
+
+def prune_history(s: Session, rest: Rest, now: datetime) -> None:
+    """Sync history older than a week goes, so the queue and the logs stay small. Pending actions always stay.
+    relay_ops (which stop a phone action from applying twice) are kept a day longer than the Supabase rows."""
+    cutoff = now - timedelta(days=HISTORY_DAYS)
+    try:
+        rest.http.delete("/tempus_mobile_outbox", params={"status": "neq.pending", "created_at": f"lt.{cutoff.isoformat()}"})
+    except Exception as e:  # noqa: BLE001  housekeeping never blocks a sync
+        log.warning("pruning the Supabase outbox failed: %s", e)
+    s.execute(delete(RelayOp).where(RelayOp.processed_at < cutoff - timedelta(days=1)))
+
+
 def push(s: Session, rest: Rest, now: datetime, pc_state: str) -> dict:
     """Mirror everything to Supabase. Each table on its own: one failing (e.g. migrations not pushed yet)
     never stops the others, and what's behind is reported (rest.warnings, sync_state "pc".schema_behind)."""
@@ -695,6 +709,7 @@ def sync(s: Session, *, pc_state: str = "online", rest: Rest | None = None) -> d
 
     if autosteps.fill_missing(s, limit=2):  # tasks added on the phone get their steps too
         s.commit()
+    prune_history(s, rest, now)
     counts = push(s, rest, now, pc_state)
     return {"enabled": True, "applied": applied, "rejected": rejected, "deferred": deferred, "warnings": rest.warnings,
             "plan": plan, "pushed": counts}

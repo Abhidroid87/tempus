@@ -33,11 +33,11 @@ import java.util.Calendar
  *  Every task opens its page. Status colours: Brand.kt (Status). */
 @Composable
 fun HomeScreen(repo: Repository, snap: Snapshot, act: (String, suspend () -> Unit) -> Unit, open: (Long?) -> Unit,
-               onSettings: () -> Unit, onAdd: () -> Unit, onAllTasks: () -> Unit, onActivity: () -> Unit) {
+               onSettings: () -> Unit, onSync: () -> Unit, onAllTasks: () -> Unit, onActivity: () -> Unit) {
     val now = rememberNow()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Header(repo, snap, onSettings, onAdd, onActivity)
+        Header(repo, snap, onSettings, onSync, onActivity)
         NotificationOptIn()
         if (snap.pc.schema_behind.isNotEmpty() || repo.settings.missingTables.isNotBlank() || repo.settings.blockedOps.isNotBlank()) StatusCard(Status.Paused, Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -69,7 +69,7 @@ fun rememberNow(stepMs: Long = 15_000): Long {
 }
 
 @Composable
-private fun Header(repo: Repository, snap: Snapshot, onSettings: () -> Unit, onAdd: () -> Unit, onActivity: () -> Unit) {
+private fun Header(repo: Repository, snap: Snapshot, onSettings: () -> Unit, onSync: () -> Unit, onActivity: () -> Unit) {
     val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     val name = repo.settings.email?.substringBefore("@")?.replaceFirstChar { it.uppercase() } ?: ""
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -77,12 +77,17 @@ private fun Header(repo: Repository, snap: Snapshot, onSettings: () -> Unit, onA
             .clickable(onClick = onSettings), contentAlignment = Alignment.Center) {
             Text(name.take(1).ifBlank { "T" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
         }
-        Column(Modifier.padding(start = 12.dp).weight(1f)) {
+        Column(Modifier.padding(start = 12.dp).weight(1f).clickable(onClick = onSync)) {
             Text(if (h < 12) "Good morning" else if (h < 18) "Good afternoon" else "Good evening", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-            Text(if (snap.pc.state == "online") "PC online · synced" else "PC offline · ${snap.pendingOps} waiting",
-                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(when {
+                    repo.settings.lastSyncError.isNotBlank() -> "Can't reach Supabase · tap to check"
+                    snap.pc.state == "online" -> "PC online · synced"
+                    else -> "PC offline · ${snap.pendingOps} waiting"
+                }, fontSize = 12.sp, color = if (repo.settings.lastSyncError.isNotBlank()) Status.Missed else MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        CircleIcon(Icons.Filled.Add, "Add a task", onAdd, filled = true)
+        // PC sync: status, every link phone ↔ PC, and Sync now (adding a task is the + in the tab bar)
+        CircleIcon(Icons.Filled.Refresh, "PC sync", onSync,
+            dot = repo.settings.lastSyncError.isNotBlank() || snap.pc.state != "online" || repo.settings.blockedOps.isNotBlank())
         Spacer(Modifier.width(8.dp))
         CircleIcon(Icons.Filled.Notifications, "What Tempus did", onActivity, dot = snap.activity.isNotEmpty())
     }

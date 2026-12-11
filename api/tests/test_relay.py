@@ -1,7 +1,7 @@
 """Supabase relay against an in-memory fake of the PostgREST tables (no network)."""
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -33,6 +33,18 @@ class FakeRest:
     def delete_except(self, table, key, keep, **extra):
         keep = {str(k) for k in keep}
         self.tables[table] = {k: v for k, v in self.tables.get(table, {}).items() if k in keep}
+
+    @property
+    def http(self):  # only what prune_history uses: DELETE outbox rows not pending and created before a time
+        rest = self
+
+        class H:
+            def delete(self, path, params=None):
+                before = datetime.fromisoformat(params["created_at"].removeprefix("lt."))
+                rows = rest.tables.get(path.strip("/"), {})
+                for k in [k for k, r in rows.items() if r["status"] != "pending" and datetime.fromisoformat(r["created_at"]) < before]:
+                    del rows[k]
+        return H()
 
     def enqueue(self, op_id, op, payload, minute=0):
         self.tables.setdefault("tempus_mobile_outbox", {})[op_id] = {
@@ -450,3 +462,24 @@ def test_a_fresh_start_with_no_data_syncs(client, tmp_path, relay_on, monkeypatc
     monkeypatch.setattr(detectors, "current", lambda s: None)
     out = run_sync(relay_on)
     assert out["enabled"] and relay_on.tables["tempus_sync_state"]["nudge"]["value"] == {}
+
+
+
+def test_sync_history_older_than_a_week_is_deleted_but_waiting_actions_stay(client, tmp_path, relay_on):
+    seed(tmp_path)
+    tid = client.post("/v1/tasks", json={"title": "Report", "estimate_min": 60}).json()["task"]["id"]
+    relay_on.enqueue("old-done", "task.comment", {"task_id": tid, "text": "x"}, minute=-60 * 24 * 9)
+    out = run_sync(relay_on)
+    assert [x["id"] for x in out["applied"] + out["rejected"]] == ["old-done"]  # handled first, then its history row goes
+    assert "old-done" not in relay_on.tables["tempus_mobile_outbox"]
+    relay_on.tables["tempus_mobile_outbox"]["old-waiting"] = {
+        "id": "old-waiting", "op": "task.comment", "payload": {}, "status": "pending",
+        "created_at": (NOW - timedelta(days=9)).isoformat()}
+    from tempus import relay
+
+    from tempus.db import SessionLocal
+
+    with SessionLocal() as s:
+        relay.prune_history(s, relay_on, NOW)
+        s.commit()
+    assert "old-waiting" in relay_on.tables["tempus_mobile_outbox"]

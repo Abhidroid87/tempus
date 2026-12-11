@@ -42,7 +42,9 @@ interface TempusDao {
     @Query("SELECT * FROM outbox ORDER BY createdAt") fun outboxFlow(): Flow<List<OutboxOp>>
     @Query("SELECT * FROM outbox WHERE state = 'LOCAL' ORDER BY createdAt") suspend fun toUpload(): List<OutboxOp>
     @Query("SELECT * FROM outbox WHERE state = 'UPLOADED'") suspend fun awaitingPc(): List<OutboxOp>
-    @Query("SELECT * FROM outbox ORDER BY createdAt DESC LIMIT 12") suspend fun recent(): List<OutboxOp>
+    @Query("SELECT * FROM outbox ORDER BY createdAt DESC LIMIT 100") suspend fun recent(): List<OutboxOp>
+    /** Sync history older than a week goes; anything not yet done on the PC always stays. */
+    @Query("DELETE FROM outbox WHERE state IN ('APPLIED','REJECTED') AND createdAt < :before") suspend fun pruneHistory(before: Long): Int
     @Insert suspend fun enqueue(op: OutboxOp)
     @Query("UPDATE outbox SET state = :state, result = :result WHERE id = :id") suspend fun mark(id: String, state: String, result: String?)
     @Query("DELETE FROM outbox WHERE state IN ('APPLIED','REJECTED') AND createdAt < :before") suspend fun prune(before: Long)

@@ -3,6 +3,14 @@
 Newest first. Every UI change adds an entry: what changed, and what it needs from the backend (or
 "nothing"). Rules: `android/AGENTS.md`.
 
+## 2026-12-11 (sync page): PC sync button on Home
+
+Changed: the Home header + (add task) became ↻ PC sync (red dot when something is wrong; add stays on the tab bar +).
+It opens the PC sync page (`SyncScreen`): what the PC sent, then the connection check (moved out of Settings),
+which syncs once as it opens. Sync history shows the last 7 days; older finished entries are deleted on sync.
+
+Needs from backend: nothing.
+
 ## 2026-12-11 (newest): chat list kinds, open task, delete
 
 Changed: chat rows show a kind badge, "Open task ↗" / "Open goal ↗" (also in the chat header), and plain chats
