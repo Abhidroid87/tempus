@@ -136,10 +136,14 @@ private fun Login(repo: Repository, onDone: () -> Unit) {
                 busy = true; error = null
                 scope.launch {
                     try { repo.signIn(email.trim(), pass); SyncWorker.now(ctx); onDone() }
-                    catch (e: Exception) { error = e.message } finally { busy = false }
+                    catch (e: Exception) { error = explainSyncError("${e.javaClass.simpleName}: ${e.message}") } finally { busy = false }
                 }
             },
         ) { if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text("Sign in") }
+        Text("Forgot your password? On your PC run:  tempus phone password\nIt sets a new one for this phone login (nothing is emailed).",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (s.configured) Text("Server: ${s.supabaseUrl.removePrefix("https://")}", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -952,6 +956,7 @@ private fun explainSyncError(e: String): String = when {
         "Private DNS / an ad-blocker or VPN isn't blocking supabase.co (Settings → Network → Private DNS: Automatic, then try again); " +
         "and the address above matches SUPABASE_URL on your PC (if not, rebuild the app)."
     "SocketTimeout" in e || "ConnectException" in e -> "$e\n\nThe network is slow or blocked. Try Wi-Fi or mobile data, then Sync now."
+    "invalid_credentials" in e || "Invalid login" in e -> "Wrong email or password.\n\nForgot it? On your PC run: tempus phone password"
     "401" in e || "JWT" in e -> "$e\n\nYour sign-in expired: sign out (below) and sign in again."
     "403" in e || "42501" in e -> "$e\n\nThis login isn't the owner. On your PC: tempus supabase owner YOUR_PHONE_EMAIL"
     else -> e

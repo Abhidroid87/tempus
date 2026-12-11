@@ -332,6 +332,7 @@ backups/                    pg_dump files from `tempus down` (git-ignored, last 
 | `tempus supabase setup` | one browser login; picks/creates the relay project, pushes schema, writes keys to `.env`, first sync |
 | `tempus supabase push` | push new relay schema migrations to the linked project (ref + DB password from .env, no questions), then sync; `tempus up` does it on its own when `supabase/migrations` changed |
 | `tempus relay check` | walk the phone ↔ PC chain (Supabase reachable, schema, owner, outbox accepts ops, phone messages arriving, PC processing, listening, model) and say which link is broken, with the fix |
+| `tempus phone who` / `tempus phone password [EMAIL]` | show the phone login / set a new phone password from the PC via the Auth admin API (service key = proof; nothing emailed); an unknown email is created, confirmed and allowed as owner |
 | `tempus supabase owner EMAIL` / `tempus sync` | allow the phone login / pull phone ops → replan → push the mirror (also on up, down, every 10 min) |
 | `tempus ui` | open the dashboard at http://127.0.0.1:8000 (API key passed in the URL #fragment, never sent to the server) |
 | `tempus graph` | merge Obsidian Graph View colour groups into `.obsidian/graph.json`, re-project the full vault graph |

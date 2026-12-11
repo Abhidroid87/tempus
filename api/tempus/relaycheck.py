@@ -49,7 +49,11 @@ def run() -> dict:
     step("Supabase has this version's tables", not behind, "; ".join(behind) or "all present", "Run: tempus supabase push")
     try:
         owners = rest.select("tempus_owner", select="user_id")
-        step("Phone login allowed (owner)", bool(owners), f"{len(owners)} owner(s)", "Run: tempus supabase owner YOUR_PHONE_EMAIL")
+        try:
+            who = ", ".join(relay.phone_logins())
+        except Exception:  # noqa: BLE001
+            who = f"{len(owners)} owner(s)"
+        step("Phone login allowed (owner)", bool(owners), who, "Run: tempus phone password YOUR_EMAIL (creates the login and allows it)")
     except Exception as e:  # noqa: BLE001
         step("Phone login allowed (owner)", False, str(e)[:200], "Run: tempus supabase push, then tempus supabase owner YOUR_PHONE_EMAIL")
     probe = str(uuid.uuid4())

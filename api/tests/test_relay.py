@@ -18,7 +18,7 @@ class FakeRest:
         rows = list(self.tables.get(table, {}).values())
         if params.get("status") == "eq.pending":
             rows = [r for r in rows if r["status"] == "pending"]
-        return sorted(rows, key=lambda r: r["created_at"])
+        return sorted(rows, key=lambda r: r.get("created_at", ""))
 
     def upsert(self, table, rows, key):
         assert all(r.get("value", {}) is not None for r in rows), f"{table}: NULL value (Supabase refuses it)"
@@ -483,3 +483,34 @@ def test_sync_history_older_than_a_week_is_deleted_but_waiting_actions_stay(clie
         relay.prune_history(s, relay_on, NOW)
         s.commit()
     assert "old-waiting" in relay_on.tables["tempus_mobile_outbox"]
+
+
+def test_phone_password_is_reset_from_the_pc(relay_on, monkeypatch):
+    """tempus phone password: the one phone login gets a new password; an unknown email is created and allowed."""
+    import json as _json
+
+    import httpx
+
+    from tempus import relay
+
+    users = [{"id": "u1", "email": "me@example.com"}, {"id": "u2", "email": "other@example.com"}]
+    calls = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append((req.method, req.url.path, _json.loads(req.content) if req.content else None))
+        if req.method == "GET":
+            return httpx.Response(200, json={"users": users if req.url.params["page"] == "1" else []})
+        if req.method == "POST":
+            return httpx.Response(200, json={"id": "u3", "email": "new@example.com"})
+        return httpx.Response(200, json={})
+
+    monkeypatch.setattr(relay, "Rest", lambda: relay_on)
+    monkeypatch.setattr(relay, "_auth", lambda rest: httpx.Client(base_url="https://x/auth/v1", transport=httpx.MockTransport(handler)))
+    relay_on.upsert("tempus_owner", [{"user_id": "u1"}], "user_id")
+    assert relay.phone_logins() == ["me@example.com"]
+    assert relay.set_phone_password("long-enough-1") == "me@example.com"
+    assert ("PUT", "/auth/v1/admin/users/u1", {"password": "long-enough-1", "email_confirm": True, "ban_duration": "none"}) in calls
+    assert relay.set_phone_password("long-enough-2", "new@example.com") == "new@example.com"
+    assert "u3" in relay_on.tables["tempus_owner"]
+    with pytest.raises(relay.RelayError):
+        relay.set_phone_password("short")

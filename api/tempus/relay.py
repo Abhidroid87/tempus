@@ -715,20 +715,70 @@ def sync(s: Session, *, pc_state: str = "online", rest: Rest | None = None) -> d
             "plan": plan, "pushed": counts}
 
 
+def _auth(rest: Rest) -> httpx.Client:
+    """Supabase Auth admin API, with the service key this PC already holds (never leaves the PC)."""
+    return httpx.Client(base_url=f"{settings().supabase_url.rstrip('/')}/auth/v1", headers=rest.http.headers, timeout=30)
+
+
+def _users(auth: httpx.Client) -> list[dict]:
+    out, page = [], 1
+    while True:
+        r = auth.get("/admin/users", params={"page": page, "per_page": 200})
+        if r.status_code >= 400:
+            raise RelayError(f"Supabase Auth: {r.status_code} {r.text[:200]}")
+        users = r.json().get("users", [])
+        if not users:
+            return out
+        out += users
+        page += 1
+
+
 def make_owner(email: str) -> str:
     """Allow one signed-in Supabase user (your phone login) to read the mirror and use the outbox."""
-    cfg = settings()
     rest = Rest()
-    auth = httpx.Client(base_url=f"{cfg.supabase_url.rstrip('/')}/auth/v1", headers=rest.http.headers, timeout=30)
-    page, user_id = 1, None
-    while user_id is None:
-        users = auth.get("/admin/users", params={"page": page, "per_page": 200}).json().get("users", [])
-        if not users:
-            raise RelayError(f"no Supabase auth user with email {email}; create it under Authentication -> Users")
-        user_id = next((u["id"] for u in users if u.get("email", "").lower() == email.lower()), None)
-        page += 1
+    user_id = next((u["id"] for u in _users(_auth(rest)) if (u.get("email") or "").lower() == email.lower()), None)
+    if user_id is None:
+        raise RelayError(f"no Supabase auth user with email {email}; create it with: tempus phone password {email}")
     rest.upsert("tempus_owner", [{"user_id": user_id}], "user_id")
     return user_id
+
+
+def phone_logins() -> list[str]:
+    """The email(s) of the phone login(s) allowed to use the relay (tempus phone who)."""
+    rest = Rest()
+    owners = {o["user_id"] for o in rest.select("tempus_owner", select="user_id")}
+    return [u.get("email") or u["id"] for u in _users(_auth(rest)) if u["id"] in owners]
+
+
+def set_phone_password(password: str, email: str | None = None) -> str:
+    """Recovery from the PC (tempus phone password): give the phone login a new password. With no email, the
+    one phone login is used; an email that has no login yet is created (confirmed) and allowed as owner.
+    Nothing is emailed: the service key on this PC is the proof it's you."""
+    if len(password) < 8:
+        raise RelayError("use at least 8 characters")
+    rest = Rest()
+    auth = _auth(rest)
+    users = _users(auth)
+    owners = {o["user_id"] for o in rest.select("tempus_owner", select="user_id")}
+    if email is None:
+        mine = [u for u in users if u["id"] in owners]
+        if len(mine) != 1:
+            raise RelayError("say which login: tempus phone password EMAIL" if mine else
+                             "no phone login yet: tempus phone password YOUR_EMAIL creates one")
+        user = mine[0]
+    else:
+        user = next((u for u in users if (u.get("email") or "").lower() == email.lower()), None)
+    if user is None:  # first time (or after deleting it in the dashboard): create it, confirmed
+        r = auth.post("/admin/users", json={"email": email, "password": password, "email_confirm": True})
+        if r.status_code >= 400:
+            raise RelayError(f"could not create the login: {r.status_code} {r.text[:200]}")
+        user = r.json()
+    else:
+        r = auth.put(f"/admin/users/{user['id']}", json={"password": password, "email_confirm": True, "ban_duration": "none"})
+        if r.status_code >= 400:
+            raise RelayError(f"could not set the password: {r.status_code} {r.text[:200]}")
+    rest.upsert("tempus_owner", [{"user_id": user["id"]}], "user_id")
+    return user.get("email") or user["id"]
 
 
 if __name__ == "__main__":  # python -m tempus.relay sync|owner EMAIL
@@ -737,6 +787,11 @@ if __name__ == "__main__":  # python -m tempus.relay sync|owner EMAIL
     try:
         if sys.argv[1:2] == ["owner"]:
             print(f"owner set: {make_owner(sys.argv[2])}")
+        elif sys.argv[1:2] == ["who"]:
+            print("\n".join(phone_logins()) or "no phone login yet: tempus phone password YOUR_EMAIL")
+        elif sys.argv[1:2] == ["password"]:  # the new password comes on stdin, never on the command line
+            who = set_phone_password(sys.stdin.readline().rstrip("\n"), sys.argv[2] if len(sys.argv) > 2 else None)
+            print(f"New password set for {who}. Sign in on the phone with it.")
         else:
             with SessionLocal() as session:
                 out = sync(session, pc_state=sys.argv[2] if len(sys.argv) > 2 else "online")

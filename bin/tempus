@@ -8,6 +8,8 @@
 #   tempus logs [service]     follow container logs
 #   tempus supabase push      push new relay schema updates to Supabase (no questions), then sync
 #   tempus relay check        walk the phone <-> PC chain and say which link is broken
+#   tempus phone who          which email is the phone login
+#   tempus phone password [EMAIL]  set a new phone password from the PC (creates the login if missing)
 #   tempus test               run the test suite inside the API image
 #   tempus eval-chat [--only NAME]  score the assistant on real conversations with the live model (changes nothing)
 #   tempus migrate            alembic upgrade head
@@ -391,6 +393,22 @@ cmd_eval_chat() {
   dc exec -T tempus-api python -m evals.chat_eval "$@"
 }
 
+# The phone login, managed from the PC: no email, no reset link. The Supabase service key in .env is the proof.
+cmd_phone() {
+  load_env
+  running tempus-api || die "Tempus is not running. Run: tempus up"
+  case "${1:-who}" in
+    who) dc exec -T tempus-api python -m tempus.relay who ;;
+    password)
+      local pw pw2
+      read -rsp "New phone password (8+ characters): " pw; echo
+      read -rsp "Again: " pw2; echo
+      [[ "$pw" == "$pw2" ]] || die "The two passwords don't match"
+      printf '%s\n' "$pw" | dc exec -T tempus-api python -m tempus.relay password ${2:+"$2"} ;;
+    *) die "usage: tempus phone who | tempus phone password [EMAIL]" ;;
+  esac
+}
+
 cmd_relay_check() {
   load_env
   running tempus-api || die "Tempus is not running. Run: tempus up"
@@ -741,6 +759,7 @@ case "${1:-}" in
   logs) shift; cmd_logs "$@" ;;
   test) shift; cmd_test "$@" ;;
   relay) shift; [[ "${1:-check}" == check ]] || die "usage: tempus relay check"; cmd_relay_check ;;
+  phone) shift; cmd_phone "$@" ;;
   eval-chat) shift; cmd_eval_chat "$@" ;;
   migrate) shift; cmd_migrate "$@" ;;
   seed) shift; cmd_seed "$@" ;;
