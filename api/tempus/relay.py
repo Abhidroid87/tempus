@@ -643,8 +643,9 @@ def push(s: Session, rest: Rest, now: datetime, pc_state: str) -> dict:
         "listening": realtime.mode() if pc_state == "online" else "off",
         # Supabase is behind this PC (tables/columns missing): the phone says "run tempus supabase push"
         "schema_behind": rest.warnings[:5]}, "updated_at": now.isoformat()},
-        {"key": "day", "value": {**daystyle.day_plan(s), "experiment": experiments.today(s)}, "updated_at": now.isoformat()},
-        {"key": "nudge", "value": detectors.as_dict(detectors.current(s)), "updated_at": now.isoformat()},
+        {"key": "day", "value": {**(daystyle.day_plan(s) or {}), "experiment": experiments.today(s)}, "updated_at": now.isoformat()},
+        # {} when there's nothing (a fresh start has no nudge): the column is NOT NULL, and the phone reads {} as "none"
+        {"key": "nudge", "value": detectors.as_dict(detectors.current(s)) or {}, "updated_at": now.isoformat()},
         # the phone's Stats screen: today's numbers, the last 7 days, and Tempus's read of how it's going
         {"key": "stats", "value": {**ins.build(s), "days": ins.days(s, 7)}, "updated_at": now.isoformat()},
         # the phone's Money section: this month, insights (services/moneycoach.py) and savings goals

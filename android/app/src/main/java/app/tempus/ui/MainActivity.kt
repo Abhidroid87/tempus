@@ -878,8 +878,9 @@ private fun ConnectionCheck(repo: Repository, snap: Snapshot) {
     SoftCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CheckRow("Signed in", s.signedIn, s.email ?: "not signed in")
+            CheckRow("Supabase address", s.configured, s.supabaseUrl.removePrefix("https://").ifBlank { "not set (rebuild the app with SUPABASE_URL in .env)" })
             CheckRow("Synced with Supabase", s.lastSyncError.isBlank() && s.lastSync > 0,
-                if (s.lastSyncError.isNotBlank()) s.lastSyncError else "last ${ago(s.lastSync)}")
+                if (s.lastSyncError.isNotBlank()) explainSyncError(s.lastSyncError) else "last ${ago(s.lastSync)}")
             val pcAge = snap.pc.last_push?.let { runCatching { (System.currentTimeMillis() - app.tempus.data.ms(it)) / 60000 }.getOrNull() }
             CheckRow("PC online", snap.pc.state == "online", "${snap.pc.state}" + (pcAge?.let { ", last update $it min ago" } ?: ""))
             CheckRow("PC listening for this phone", snap.pc.listening in setOf("realtime", "watching"), snap.pc.listening.ifBlank { "unknown (old PC version?)" })
@@ -912,10 +913,21 @@ private fun ConnectionCheck(repo: Repository, snap: Snapshot) {
                     ops = repo.recentOutbox(); busy = false
                 }
             }) { Text(if (busy) "Syncing…" else "Sync now") }
-            result?.let { Text(it, fontSize = 12.sp, color = if (it == "Synced.") Status.Progress else Status.Missed) }
+            result?.let { Text(if (it == "Synced.") it else explainSyncError(it), fontSize = 12.sp, color = if (it == "Synced.") Status.Progress else Status.Missed) }
             Text("Still stuck? On your PC run: tempus relay check", fontSize = 11.sp, color = Brand.Muted)
         }
     }
+}
+
+/** The raw error plus what it means and what to do, for the errors people actually hit. */
+private fun explainSyncError(e: String): String = when {
+    "UnknownHost" in e -> "$e\n\nThe phone can't look up the Supabase address. Check: the phone has internet (open any site); " +
+        "Private DNS / an ad-blocker or VPN isn't blocking supabase.co (Settings → Network → Private DNS: Automatic, then try again); " +
+        "and the address above matches SUPABASE_URL on your PC (if not, rebuild the app)."
+    "SocketTimeout" in e || "ConnectException" in e -> "$e\n\nThe network is slow or blocked. Try Wi-Fi or mobile data, then Sync now."
+    "401" in e || "JWT" in e -> "$e\n\nYour sign-in expired: sign out (below) and sign in again."
+    "403" in e || "42501" in e -> "$e\n\nThis login isn't the owner. On your PC: tempus supabase owner YOUR_PHONE_EMAIL"
+    else -> e
 }
 
 @Composable

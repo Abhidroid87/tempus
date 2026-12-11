@@ -21,6 +21,7 @@ class FakeRest:
         return sorted(rows, key=lambda r: r["created_at"])
 
     def upsert(self, table, rows, key):
+        assert all(r.get("value", {}) is not None for r in rows), f"{table}: NULL value (Supabase refuses it)"
         t = self.tables.setdefault(table, {})
         for r in rows:
             t[str(r[key])] = {**t.get(str(r[key]), {}), **r}
@@ -438,3 +439,14 @@ def test_chats_link_to_their_goal_and_the_phone_can_delete_one(client, tmp_path,
     out = run_sync(relay_on)
     assert not out["rejected"] and str(side["id"]) not in relay_on.tables["tempus_chat_sessions"]
     assert client.get(f"/v1/chat/sessions/{side['id']}").status_code == 404
+
+
+
+def test_a_fresh_start_with_no_data_syncs(client, tmp_path, relay_on, monkeypatch):
+    """After tempus reset there are no tasks and no nudge: the sync still goes through (no NULL values)."""
+    seed(tmp_path)
+    from tempus.services import detectors
+
+    monkeypatch.setattr(detectors, "current", lambda s: None)
+    out = run_sync(relay_on)
+    assert out["enabled"] and relay_on.tables["tempus_sync_state"]["nudge"]["value"] == {}
