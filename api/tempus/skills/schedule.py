@@ -1,12 +1,12 @@
 """Schedule: everything that's planned, the free time around it, and how today is going against the plan."""
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tempus.models import Block, ChatSession, Task
+from tempus.models import Anchor, Block, ChatSession, Task
 from tempus.services.planner import now_local
 from tempus.skills import Skill
 
@@ -22,6 +22,12 @@ def read(s: Session, cs: ChatSession) -> str:
     lines = ["SCHEDULE (planned, next 2 days):"]
     lines += [f"- {b.start_at:%a %d %H:%M}-{b.end_at:%H:%M} {block_title(s, b)}" + (" (running now)" if b.status == "active" else "")
               for b in blocks[:40]] or ["- nothing planned"]
+    from tempus.services.agent import days_text
+
+    busy = list(s.scalars(select(Anchor).where(Anchor.kind == "routine", Anchor.active.is_(True)).order_by(Anchor.start_time)))
+    lines.append("BUSY (they're not available then; never plan anything there):")
+    lines += [f"- {days_text(a.days)} {a.start_time:%H:%M}-{(datetime.combine(now.date(), a.start_time) + timedelta(minutes=a.duration_min)):%H:%M} {a.title}"
+              for a in busy] or ["- nothing set (ask when they mention times they're away)"]
     free = gaps(s, int((end - now).total_seconds() // 3600))
     lines.append("FREE (inside their usual hours): " + (", ".join(f"{a:%a %H:%M}-{b:%H:%M}" for a, b in free[:12]) or "none"))
     day0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -44,6 +50,6 @@ def read(s: Session, cs: ChatSession) -> str:
     return "\n".join(lines)
 
 
-SKILL = Skill("schedule", "Schedule", "all planned blocks, free slots, today vs the plan, open tasks",
-              "adds, moves, changes, removes and postpones tasks; adds steps", read,
-              ops=("create_task", "update_task", "move_task", "add_steps", "drop_task", "defer_task"))
+SKILL = Skill("schedule", "Schedule", "all planned blocks, your busy times, free slots, today vs the plan, open tasks",
+              "adds, moves, changes, removes and postpones tasks; adds steps; keeps busy times free", read,
+              ops=("create_task", "update_task", "move_task", "add_steps", "drop_task", "defer_task", "block_time", "unblock_time"))

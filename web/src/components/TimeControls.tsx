@@ -41,7 +41,7 @@ export function PriorityPicker({ value, onChange }: { value: number; onChange: (
       {PRIORITIES.map((p) => (
         <button key={p.value} type="button" role="radio" aria-checked={value === p.value} onClick={() => onChange(p.value)}
           className={cn("rounded-full border px-2.5 py-0.5 text-xs transition",
-            value === p.value ? (p.value === 5 ? "border-tier1 bg-tier1 text-white" : "border-accent bg-accent text-white") : "border-line text-muted hover:bg-hover")}>
+            value === p.value ? (p.value === 5 ? "border-tier1 bg-tier1 text-on-accent" : "border-accent bg-accent text-on-accent") : "border-line text-muted hover:bg-hover")}>
           {p.label}
         </button>
       ))}

@@ -1,4 +1,6 @@
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Loader2, Send, Undo2, X } from "lucide-react";
+import { TalkMore } from "./TalkMore";
+import { ChatStars } from "./tb";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AssistantCard, AssistantMsg, ChatSessionInfo } from "../api";
 import { api, hm } from "../api";
@@ -21,6 +23,7 @@ export function AssistantChat({ sessionId, onChanged, onSession, starters, place
   const [session, setSession] = useState<ChatSessionInfo | null>(null);
   const [msgs, setMsgs] = useState<AssistantMsg[]>([]);
   const [text, setText] = useState(prefill ?? "");
+  const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>(readMode);
@@ -50,7 +53,8 @@ export function AssistantChat({ sessionId, onChanged, onSession, starters, place
   const setModeSaved = (m: Mode) => { setMode(m); try { localStorage.setItem(MODE_KEY, m); } catch { /* private window */ } };
 
   return (
-    <div className={cn("flex min-h-0 flex-col", className)}>
+    <div className={cn("relative isolate flex min-h-0 flex-col overflow-hidden", className)}>
+      <ChatStars />
       <div className="flex items-center gap-2 border-b border-line px-4 py-2 text-xs text-muted">
         <span className="truncate">{session?.focus_label}</span>
         {session && openFocus(session) && (
@@ -78,7 +82,8 @@ export function AssistantChat({ sessionId, onChanged, onSession, starters, place
             onApply={() => run("Applying", () => api(`/chat/sessions/${sessionId}/apply`, { method: "POST" }))}
             onDiscard={() => run("", () => api(`/chat/sessions/${sessionId}/discard`, { method: "POST" }))}
             onRemove={(id) => run("", () => api(`/chat/sessions/${sessionId}/pending/remove`, { json: { action_id: id } }))}
-            onChoose={(kind, id) => run("Thinking", () => api(`/chat/messages/${m.id}/choose`, { json: { kind, id, mode } }))} />
+            onChoose={(kind, id) => run("Thinking", () => api(`/chat/messages/${m.id}/choose`, { json: { kind, id, mode } }))}
+            onTalk={(p) => { setText(p); input.current?.focus(); }} />
         ))}
         {busy && <div className="ai-aura flex w-fit items-center gap-2 rounded-2xl bg-wash px-3 py-2 text-xs text-muted"><Loader2 size={12} className="animate-spin" /> {busy}…</div>}
         <ErrorText error={error} />
@@ -86,16 +91,16 @@ export function AssistantChat({ sessionId, onChanged, onSession, starters, place
       </div>
       <form className="flex gap-2 border-t border-line p-3" onSubmit={(e) => { e.preventDefault(); send(); }}>
         <MicButton onText={(t) => setText((x) => (x ? `${x} ${t}` : t))} />
-        <Input value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder ?? "Message Tempus…"} disabled={!!busy} />
+        <Input ref={input} value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder ?? "Message Tempus…"} disabled={!!busy} />
         <Button variant="primary" disabled={!!busy || !text.trim()} aria-label="Send"><Send size={14} /></Button>
       </form>
     </div>
   );
 }
 
-function Bubble({ m, busy, onUndo, onApply, onDiscard, onRemove, onChoose }: {
+function Bubble({ m, busy, onUndo, onApply, onDiscard, onRemove, onChoose, onTalk }: {
   m: AssistantMsg; busy: boolean; onUndo: () => void; onApply: () => void; onDiscard: () => void;
-  onRemove: (id: string) => void; onChoose: (kind: "task" | "new", id?: number) => void;
+  onRemove: (id: string) => void; onChoose: (kind: "task" | "new", id?: number) => void; onTalk: (prefill: string) => void;
 }) {
   const mine = m.role === "user";
   return (
@@ -103,15 +108,15 @@ function Bubble({ m, busy, onUndo, onApply, onDiscard, onRemove, onChoose }: {
       {m.content && (
         <div className={cn("whitespace-pre-wrap rounded-2xl px-3.5 py-2 text-sm", mine ? "bg-ink text-paper" : "bg-wash")}>{m.content}</div>
       )}
-      {m.card && <CardView card={m.card} busy={busy} onUndo={onUndo} onApply={onApply} onDiscard={onDiscard} onRemove={onRemove} onChoose={onChoose} />}
+      {m.card && <CardView card={m.card} busy={busy} onUndo={onUndo} onApply={onApply} onDiscard={onDiscard} onRemove={onRemove} onChoose={onChoose} onTalk={onTalk} />}
       <p className={cn("px-1 text-[10px] text-muted", mine && "text-right")}>{hm(m.created_at)}</p>
     </div>
   );
 }
 
-function CardView({ card, busy, onUndo, onApply, onDiscard, onRemove, onChoose }: {
+function CardView({ card, busy, onUndo, onApply, onDiscard, onRemove, onChoose, onTalk }: {
   card: AssistantCard; busy: boolean; onUndo: () => void; onApply: () => void; onDiscard: () => void;
-  onRemove: (id: string) => void; onChoose: (kind: "task" | "new", id?: number) => void;
+  onRemove: (id: string) => void; onChoose: (kind: "task" | "new", id?: number) => void; onTalk: (prefill: string) => void;
 }) {
   return (
     <div className="space-y-2">
@@ -142,6 +147,7 @@ function CardView({ card, busy, onUndo, onApply, onDiscard, onRemove, onChoose }
                 <Button size="sm" variant="primary" disabled={busy} onClick={onApply}>Apply</Button>
                 <Button size="sm" variant="ghost" disabled={busy} onClick={onDiscard}>Discard</Button>
               </div>
+              <div className="mt-2"><TalkMore busy={busy} onTalk={onTalk} /></div>
             </>
           )}
           {card.status === "applied" && (
@@ -156,6 +162,7 @@ function CardView({ card, busy, onUndo, onApply, onDiscard, onRemove, onChoose }
               title={c.detail}>{c.title}</Button>
           ))}
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => onChoose("new")}>Something new</Button>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => onTalk("Neither. I mean ")}>Something else…</Button>
         </div>
       )}
       {(card.pipeline?.length || card.trace?.length) ? <HowItWorked card={card} /> : null}

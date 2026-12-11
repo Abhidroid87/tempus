@@ -29,7 +29,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private val WHEN = DateTimeFormatter.ofPattern("EEE HH:mm").withZone(ZoneId.systemDefault())
+private val WHEN = DateTimeFormatter.ofPattern("EEE h:mm a").withZone(ZoneId.systemDefault())
 
 /**
  * One task: what it is, its subtasks, what Tempus knows about it, and your conversation with the AI
@@ -109,7 +109,9 @@ private fun TaskChatSheet(repo: Repository, snap: Snapshot, cs: app.tempus.data.
     val list = rememberLazyListState()
     LaunchedEffect(msgs.size) { if (msgs.isNotEmpty()) list.animateScrollToItem(msgs.size) }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet, containerColor = Brand.Mist) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f).imePadding()) {
+        Box(Modifier.fillMaxWidth().fillMaxHeight(0.92f)) {
+        SpaceBackdrop(strength = 0.75f)
+        Column(Modifier.fillMaxSize().imePadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Chat about this task", fontWeight = FontWeight.SemiBold)
@@ -125,6 +127,7 @@ private fun TaskChatSheet(repo: Repository, snap: Snapshot, cs: app.tempus.data.
                 assistantMessages(msgs, repo, cs, snap, act)
             }
             AssistantInput(repo, cs, act, placeholder = "About this task: ask, add context, “not today”…")
+        }
         }
     }
 }
@@ -296,7 +299,7 @@ private fun ChangeSetCard(cs: ChangeSet, onApply: (List<String>?, Boolean) -> Un
     val open = cs.status == "proposed"
     OutlinedCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(when (cs.status) { "proposed" -> "PROPOSED CHANGES"; "applied" -> "APPLIED"; else -> "DISCARDED" },
+            Text(when (cs.status) { "proposed" -> "PROPOSED CHANGES"; "applied" -> "APPLIED"; "revised" -> "REPLACED BY A NEWER PROPOSAL"; else -> "DISCARDED" },
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             cs.rows.forEach { r ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -314,6 +317,7 @@ private fun ChangeSetCard(cs: ChangeSet, onApply: (List<String>?, Boolean) -> Un
                 Button(enabled = picked.isNotEmpty(), onClick = { onApply(picked.toList(), false) }) { Text("Apply") }
                 TextButton(onClick = { onApply(null, true) }) { Text("Discard") }
             }
+            if (open) TalkMoreRow()
         }
     }
 }

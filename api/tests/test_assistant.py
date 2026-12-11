@@ -64,7 +64,7 @@ def test_changing_an_existing_task_really_changes_it(client, tmp_path, fake_llm)
     fake_llm["agent_route"] = route("change", "task", t["id"], "research")
     fake_llm["agent"] = act("Moving research to 3 pm.", [{"op": "move_task", "task_id": t["id"], "start_at": at(15)}])
     out = say(client, new_chat(client)["id"], "move the research to 3pm")
-    assert out["messages"][-1]["card"]["lines"][0]["text"].startswith("Moved “AI research”: Tue 15:00")
+    assert out["messages"][-1]["card"]["lines"][0]["text"].startswith("Moved “AI research”: today 3:00–4:30 PM")
     assert starts(client, "AI research")[0] == "15:00"
     assert out["session"]["focus_kind"] == "task" and out["session"]["focus_id"] == t["id"]  # the chat now knows
 
@@ -237,7 +237,7 @@ def test_a_long_term_goal_is_flexible_sessions_fitted_around_the_schedule(client
     out = say(client, new_chat(client)["id"], "I want to get into AI research long term")
     line = out["messages"][-1]["card"]["lines"][0]["text"]
     assert line.startswith("New goal “AI research practice”: 3 × 60 min a week, fitted around your schedule")
-    assert "this week: Tue" in line  # real placements, read back from the schedule
+    assert "this week: today" in line  # real placements, read back from the schedule
     sess = [b for b in blocks(client) if (b.get("title") or "").startswith("AI research practice")]
     assert sess and all(not (at(10) <= b["start_at"][:16] < at(13)) for b in sess)  # never on top of the client work
     from tempus.db import SessionLocal
@@ -320,11 +320,15 @@ def test_the_playbook_takes_you_outside_step_by_step(client, tmp_path, monkeypat
             p.status = "off"
         s.commit()
     e = client.get("/v1/day/plan").json()["experiment"]
-    assert e["label"].startswith("Trying: Get outside, one small step at a time, step 1 of 5: a 10-minute walk outside")
-    t = client.get(f"/v1/tasks/{e['task_id']}/detail").json()
-    assert t["fixed"] and t["tier"] == 3 and t["upcoming"]  # a real, small slot today
+    assert e["label"].startswith("Idea for today: Get outside, one small step at a time, step 1 of 5: a 10-minute walk outside")
+    assert e["task_id"] is None and not any("walk" in t["title"] for t in client.get("/v1/tasks").json())  # only offered
+    tid = client.post("/v1/playbook/today", json={"answer": "ok"}).json()["today"]["task_id"]
+    t = client.get(f"/v1/tasks/{tid}/detail").json()
+    assert t["fixed"] and t["tier"] == 3 and t["upcoming"]  # "Sounds good": a real, small slot today
     # three good days in a row: the ladder moves up a step; a skipped step doesn't linger
     for d in range(1, 4):
+        if client.get("/v1/day/plan").json()["experiment"]["task_id"] is None:
+            client.post("/v1/playbook/today", json={"answer": "ok"})
         tid = client.get("/v1/day/plan").json()["experiment"]["task_id"]
         b = next(x for x in client.get("/v1/schedule", params={"end": (NOW + timedelta(days=d + 1)).isoformat()}).json() if x["task_id"] == tid)
         client.post(f"/v1/blocks/{b['id']}/complete", json={"difficulty": "easy", "task_finished": True})
@@ -384,10 +388,12 @@ def test_the_playbook_reads_the_day_and_listens_to_you(client, tmp_path, monkeyp
     # a light day: the step happens, and "Not today" takes it away without counting against it
     client.patch(f"/v1/tasks/{client.get('/v1/tasks').json()[0]['id']}", json={"status": "dropped"})
     e = client.get("/v1/day/plan").json()["experiment"]
-    assert e and e["task_id"]
+    assert e and e["task_id"] is None  # offered, not added
+    tid = client.post("/v1/playbook/today", json={"answer": "ok"}).json()["today"]["task_id"]
+    assert tid
     out = client.post("/v1/playbook/today", json={"answer": "not_today"}).json()
     assert out["today"]["answer"] == "removed"
-    assert client.get(f"/v1/tasks/{e['task_id']}/detail").json()["status"] == "dropped"
+    assert client.get(f"/v1/tasks/{tid}/detail").json()["status"] == "dropped"
     with SessionLocal() as s:
         assert sum(p.losses for p in s.query(Play)) == 0
 
@@ -409,3 +415,175 @@ def test_tempus_researches_how_to_do_a_task_with_real_sources(client, tmp_path, 
     assert d["ai"]["research"][0]["title"].startswith("How to write a paper")
     fields = client.get("/v1/playbook").json()["fields"]
     assert "Behavioural economics and money" in [f["name"] for f in fields] and len(fields) == 10
+
+
+def routines(client, day_offset=0):
+    start = (NOW + timedelta(days=day_offset)).replace(hour=0)
+    return client.get("/v1/schedule", params={"start": start.isoformat(), "end": (start + timedelta(days=1)).isoformat(),
+                                              "include_routine": "true"}).json()
+
+
+# The owner's conversation of 2026-12-11: "outside 6:30-7:30, free till 8, dinner till 9:30" was not kept,
+# a task asked for again with more details was created twice, and the copy landed at 18:40 in that time.
+def test_busy_times_are_kept_free_from_then_on(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    fake_llm["agent_route"] = route("change", "day")
+    fake_llm["agent"] = act("I'll keep your evenings free.", [
+        {"op": "block_time", "title": "Walk & dinner", "start": "18:30", "minutes": 180},
+    ], remember=[{"section": "People and commitments", "fact": "walks 18:30-19:30 and makes dinner until 21:30 every day"}])
+    chat = new_chat(client)
+    out = say(client, chat["id"], "each day I go outside 6:30 to 7:30, keep free till 8, and dinner till 9:30")
+    card = out["messages"][-1]["card"]
+    assert card["status"] == "applied" and "Kept 18:30–21:30 free every day for “Walk & dinner”" in card["lines"][0]["text"], card["lines"]
+    for day in (0, 1, 4):  # today and the days after: a routine the planner routes around
+        assert any(b["title"] == "Walk & dinner" and b["start_at"][11:16] == "18:30" for b in routines(client, day))
+    assert all(not ("18:30" <= b["start_at"][11:16] < "21:30") for b in blocks(client, 1))  # nothing else in there
+
+    # later: a task asked for at 18:40 is not slipped in; Tempus says what's there and waits
+    fake_llm["agent_route"] = route("change", "new")
+    fake_llm["agent"] = act("", [{"op": "create_task", "title": "Ecommerce platform work", "minutes": 120, "start_at": at(18, 40)}])
+    fake_llm["agent_repair"] = fake_llm["agent"]  # the model insists on 18:40: still not applied alone
+    out = say(client, chat["id"], "add ecommerce work at 6:40 pm")
+    card = out["messages"][-1]["card"]
+    assert card["status"] == "pending", card  # not applied on its own
+    assert "during “Walk & dinner”, when you said you're busy" in card["lines"][0]["text"]
+    assert not any(b["title"] == "Ecommerce platform work" for b in blocks(client))
+
+    # and the model can free it again
+    fake_llm["agent_route"] = route("change", "day")
+    fake_llm["agent"] = act("", [{"op": "unblock_time", "title": "walk"}])
+    card = say(client, chat["id"], "I'm not walking any more")["messages"][-1]["card"]
+    assert "Freed up “Walk & dinner”" in card["lines"][0]["text"]
+    assert not any(b["title"] == "Walk & dinner" for b in routines(client, 1))
+
+
+def test_asking_for_a_task_again_with_details_updates_it_instead_of_a_copy(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    fake_llm["agent_route"] = route("change", "new")
+    fake_llm["agent"] = act("", [{"op": "create_task", "title": "Ecommerce platform work", "minutes": 120, "start_at": at(16, 30)}])
+    chat = new_chat(client)
+    say(client, chat["id"], "start ecommerce platform work at 4:30 pm today")
+    fake_llm["agent"] = act("", [{"op": "create_task", "title": "Ecommerce platform work", "minutes": 120, "start_at": at(16, 30),
+                                  "notes": "UI fixes and some UX checks"}])
+    card = say(client, chat["id"], "in it I'll do UI work and some UX")["messages"][-1]["card"]
+    tasks = [t for t in client.get("/v1/tasks").json() if t["title"] == "Ecommerce platform work"]
+    assert len(tasks) == 1 and "UI fixes and some UX checks" in tasks[0]["notes"], card["lines"]
+    assert starts(client, "Ecommerce platform work") == ["16:30"]
+
+
+# 2026-12-11, later: "same task, different slots" became copies, the model "moved" things to where they already
+# were, made the task a goal that doubled today, and answered with "task #31".
+def test_the_same_work_at_another_time_is_one_task_with_two_slots(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    fake_llm["agent_route"] = route("change", "new")
+    fake_llm["agent"] = act("", [{"op": "create_task", "title": "Ecommerce platform work", "minutes": 120, "start_at": at(16, 30)}])
+    chat = new_chat(client)
+    say(client, chat["id"], "ecommerce work at 4:30 pm today")
+    fake_llm["agent"] = act("", [{"op": "create_task", "title": "Ecommerce platform work", "minutes": 60, "start_at": at(15, days=1)}])
+    out = say(client, chat["id"], "and ecommerce platform work tomorrow at 3 for an hour")
+    tasks = [t for t in client.get("/v1/tasks").json() if t["title"] == "Ecommerce platform work"]
+    assert len(tasks) == 1, tasks  # one task (one chat, one history)
+    assert starts(client, "Ecommerce platform work") == ["16:30"]
+    assert [b["start_at"][11:16] for b in blocks(client, 1) if b["title"] == "Ecommerce platform work"] == ["15:00"]
+    msg = out["messages"][-1]
+    assert "one task at 2 times" in msg["content"] and "tomorrow 3:00–4:00 PM" in msg["content"]  # said in words
+
+
+def test_restating_the_plan_changes_nothing_and_ids_are_names(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    t = client.post("/v1/tasks", json={"title": "Ecommerce platform work", "estimate_min": 120, "fixed": True,
+                                       "not_before": f"{at(16, 30)}:00+05:30"}).json()["task"]
+    fake_llm["agent_route"] = route("change", "task", t["id"], "ecommerce")
+    fake_llm["agent"] = act(f"Task #{t['id']} is set for 16:30.", [{"op": "move_task", "task_id": t["id"], "start_at": at(16, 30)}])
+    out = say(client, new_chat(client, "task", t["id"])["id"], "it should be only at 4:30")
+    msg = out["messages"][-1]
+    assert msg["card"]["kind"] == "info" and "#" not in msg["content"] and "“Ecommerce platform work”" in msg["content"]
+
+
+def test_a_goal_made_from_todays_task_starts_after_it(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    t = client.post("/v1/tasks", json={"title": "Ecommerce platform work", "estimate_min": 120, "fixed": True,
+                                       "not_before": f"{at(16, 30)}:00+05:30"}).json()["task"]
+    fake_llm["agent_route"] = route("change", "task", t["id"], "ecommerce")
+    fake_llm["agent"] = act("", [{"op": "create_goal", "title": "Ecommerce platform work", "minutes": 90,
+                                  "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "start": "15:00"}])
+    out = say(client, new_chat(client, "task", t["id"])["id"], "make this a long-term goal, every day at 3 from tomorrow")
+    line = out["messages"][-1]["card"]["lines"][0]["text"]
+    assert "next session tomorrow 3:00 PM" in line and "can be changed" in line, line
+    today = [b for b in routines(client) if b["title"] == "Ecommerce platform work"]
+    assert [b["start_at"][11:16] for b in today] == ["16:30"]  # today: the task, not a second goal session
+    assert any(b["start_at"][11:16] == "15:00" and b["kind"] == "goal" for b in routines(client, 1))
+
+
+def test_tasks_they_did_not_mention_are_not_changed_on_their_own(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    a = client.post("/v1/tasks", json={"title": "Write report", "estimate_min": 60}).json()["task"]
+    b = client.post("/v1/tasks", json={"title": "Gym session", "estimate_min": 60}).json()["task"]
+    fake_llm["agent_route"] = route("change", "task", a["id"], "report")
+    fake_llm["agent"] = act("", [{"op": "move_task", "task_id": a["id"], "start_at": at(15)},
+                                 {"op": "move_task", "task_id": b["id"], "start_at": at(17)}])
+    out = say(client, new_chat(client)["id"], "move the report to 3 pm")
+    card = out["messages"][-1]["card"]
+    assert card["status"] == "pending"  # the gym move waits for Apply
+    assert any(p["stage"] == "hold" for p in card["pipeline"])
+
+
+def test_doing_finished_work_again_reopens_the_same_task(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    t = client.post("/v1/tasks", json={"title": "Ecommerce platform work", "estimate_min": 60}).json()["task"]
+    from tempus.db import SessionLocal
+    from tempus.models import Task
+
+    with SessionLocal() as ses:
+        done = ses.get(Task, t["id"])
+        done.status, done.remaining_min, done.completed_at = "done", 0, NOW
+        ses.commit()
+    fake_llm["agent_route"] = route("change", "new")
+    fake_llm["agent"] = act("", [{"op": "create_task", "title": "Ecommerce platform work", "minutes": 60, "start_at": at(10, days=1)}])
+    say(client, new_chat(client)["id"], "ecommerce platform work again tomorrow at 10")
+    same = [x for x in client.get("/v1/tasks").json() if x["title"] == "Ecommerce platform work"]
+    assert [x["id"] for x in same] == [t["id"]] and same[0]["status"] != "done"
+
+
+def test_chats_about_the_same_work_become_one(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    a = client.post("/v1/tasks", json={"title": "Ecommerce platform work", "estimate_min": 60}).json()["task"]
+    from tempus.db import SessionLocal
+    from tempus.models import ChatMessage, ChatSession, Task
+    from tempus.services import agent
+
+    with SessionLocal() as s:  # what an older build left behind: a copy of the task with its own chat
+        b = Task(title="Ecommerce platform work", tier=2, estimate_min=60, remaining_min=60, status="dropped")
+        s.add(b)
+        s.flush()
+        c1 = ChatSession(focus_kind="task", focus_id=a["id"], title="Task: Ecommerce platform work")
+        c2 = ChatSession(focus_kind="task", focus_id=b.id, title="Task: Ecommerce platform work")
+        s.add_all([c1, c2])
+        s.flush()
+        s.add(ChatMessage(session_id=c2.id, role="user", content="delete this task"))
+        assert agent.merge_duplicate_chats(s) == 1
+        left = s.query(ChatSession).filter_by(focus_kind="task").all()
+        assert [(x.focus_id) for x in left] == [a["id"]]  # the chat of the live task stays
+        assert [m.content for m in s.query(ChatMessage).filter_by(session_id=left[0].id)] == ["delete this task"]
+        s.commit()
+    # a new chat for the same work opens that one
+    assert new_chat(client, "task", a["id"])["id"] == left[0].id
+
+
+def test_untimed_work_that_only_fits_days_away_is_asked_first(client, tmp_path, fake_llm):
+    seed(tmp_path)
+    from datetime import time
+
+    from tempus.db import SessionLocal
+    from tempus.models import Anchor
+
+    with SessionLocal() as ses:  # busy all day today (Tue) and tomorrow (Wed)
+        ses.add(Anchor(kind="routine", title="Conference", start_time=time(8, 0), duration_min=780, days=[1, 2]))
+        for an in ses.query(Anchor).filter(Anchor.kind == "goal"):
+            an.active = False  # (the seed's piano slot would sit inside the conference)
+        ses.commit()
+    fake_llm["agent_route"] = route("change", "new")
+    fake_llm["agent"] = act("", [{"op": "create_task", "title": "Read a paper", "minutes": 120}])
+    fake_llm["agent_repair"] = fake_llm["agent"]
+    card = say(client, new_chat(client)["id"], "add reading a paper")["messages"][-1]["card"]
+    assert card["status"] == "pending" and "the first time it fits is" in card["lines"][0]["text"], card["lines"]

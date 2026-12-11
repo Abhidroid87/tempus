@@ -221,6 +221,12 @@ def apply_op(s: Session, op: str, p: dict, now: datetime, op_id: str) -> dict:
         s.add(st)
         s.flush()
         return {"strategy_id": st.id, "status": st.status}
+    if op == "block.skip":  # "Not ready" (alarm / reminder) or the answer to "why didn't it happen?", with the reason
+        from tempus.services import whys
+
+        return whys.record_reason(s, block_id=int(p["block_id"]) if p.get("block_id") else None,
+                                  task_id=int(p["task_id"]) if p.get("task_id") else None, reason=str(p.get("reason", "other")),
+                                  note=str(p.get("note", ""))[:1000], source="mobile", at=_at(p, "at", now))
     if op == "block.extend":  # "+10 min" from the phone's notification
         from tempus.services.planner import PlanError, extend_active
 
@@ -647,7 +653,7 @@ def push(s: Session, rest: Rest, now: datetime, pc_state: str) -> dict:
         except RelayError as e:
             rest.warnings.append(f"{table}: {str(e)[:200]}")
             log.warning("relay push %s failed: %s", table, e)
-    from tempus.services import daystyle, detectors, experiments, playbook
+    from tempus.services import appearance, daystyle, detectors, experiments, playbook
     from tempus.services import insights as ins
 
     from tempus.services import realtime
@@ -664,7 +670,9 @@ def push(s: Session, rest: Rest, now: datetime, pc_state: str) -> dict:
         {"key": "stats", "value": {**ins.build(s), "days": ins.days(s, 7)}, "updated_at": now.isoformat()},
         # the phone's Money section: this month, insights (services/moneycoach.py) and savings goals
         {"key": "money", "value": money_state(s, now), "updated_at": now.isoformat()},
-        {"key": "playbook", "value": playbook.overview(s), "updated_at": now.isoformat()}], "key")
+        {"key": "playbook", "value": playbook.overview(s), "updated_at": now.isoformat()},
+        # accent colour and sky location chosen on the PC (services/appearance.py)
+        {"key": "appearance", "value": appearance.mirror(s), "updated_at": now.isoformat()}], "key")
     return {t: len(d) for t, d in rows.items()}
 
 

@@ -90,6 +90,7 @@ def test_push_mirrors_plan_and_marks_pc_state(client, tmp_path, relay_on):
     task = relay_on.tables["tempus_tasks"][str(t["task"]["id"])]
     assert task["time_windows_text"] == "Mon-Fri 09:00-17:00"
     assert relay_on.tables["tempus_sync_state"]["pc"]["value"]["state"] == "offline"
+    assert relay_on.tables["tempus_sync_state"]["appearance"]["value"]["accent"] == "#ededed"  # the phone follows the PC
     assert {r["kind"] for r in relay_on.tables["tempus_blocks"].values()} >= {"task", "goal", "routine"}
 
 
@@ -514,3 +515,45 @@ def test_phone_password_is_reset_from_the_pc(relay_on, monkeypatch):
     assert "u3" in relay_on.tables["tempus_owner"]
     with pytest.raises(relay.RelayError):
         relay.set_phone_password("short")
+
+
+def test_not_ready_from_the_phone_tells_the_model_why(client, tmp_path, relay_on, fake_llm):
+    seed(tmp_path)
+    t = client.post("/v1/tasks", json={"title": "Tax forms", "estimate_min": 60}).json()["task"]
+    b = next(x for x in client.get("/v1/schedule").json() if x["task_id"] == t["id"])
+    fake_llm["task_chat"] = {"reply": "Fair. Tomorrow morning when you're fresh?", "intent": "defer", "defer_until": "",
+                             "learned": [], "add_subtasks": [], "options": []}
+    relay_on.enqueue("op-skip", "block.skip", {"block_id": b["id"], "task_id": t["id"], "reason": "tired", "note": "slept 4h"})
+    out = run_sync(relay_on)
+    assert [a["op"] for a in out["applied"]] == ["block.skip"]
+    d = client.get(f"/v1/tasks/{t['id']}/detail").json()
+    bodies = [c["body"] for c in d["comments"]]
+    assert any("Too tired" in x and "slept 4h" in x for x in bodies) and bodies[-1].startswith("Fair.")  # it answered
+    assert d["comments"][-1]["change_set"]["status"] == "proposed"  # and proposed a better time
+    from tempus.db import SessionLocal
+    from tempus.models import Block, PauseLog
+
+    with SessionLocal() as s:
+        assert s.get(Block, b["id"]).status in ("missed", "superseded")
+        assert s.query(PauseLog).filter_by(task_id=t["id"]).one().reason == "sleepy"  # the insights read it
+
+
+def test_tempus_asks_why_a_planned_task_did_not_happen(client, tmp_path):
+    seed(tmp_path)
+    t = client.post("/v1/tasks", json={"title": "Call the bank", "estimate_min": 30}).json()["task"]
+    b = next(x for x in client.get("/v1/schedule").json() if x["task_id"] == t["id"])
+    from tempus.db import SessionLocal
+    from tempus.services import whys
+
+    with SessionLocal() as s:
+        later = datetime.fromisoformat(b["end_at"]) + timedelta(minutes=30)
+        n = whys.ask_missed(s, later)
+        assert n.kind == "why" and n.task_id == t["id"] and "Call the bank" in n.message
+        s.add(n)
+        s.commit()
+        assert whys.ask_missed(s, later) is None  # asked once per block
+    d = client.get(f"/v1/tasks/{t['id']}/detail").json()
+    assert d["comments"][-1]["source"] == "ai" and "What happened?" in d["comments"][-1]["body"]
+    # answering on the PC closes the question and keeps the reason
+    r = client.post(f"/v1/blocks/{b['id']}/skip", json={"reason": "busy", "note": "boss called"}).json()
+    assert r["reason"] == "busy"

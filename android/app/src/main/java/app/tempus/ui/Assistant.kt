@@ -46,8 +46,8 @@ import java.time.format.DateTimeFormatter
  * no tab bar, the input sits on the keyboard.
  */
 
-private val HM = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
-private val DAY = DateTimeFormatter.ofPattern("EEE HH:mm").withZone(ZoneId.systemDefault())
+private val HM = DateTimeFormatter.ofPattern("h:mm a").withZone(ZoneId.systemDefault())
+private val DAY = DateTimeFormatter.ofPattern("EEE h:mm a").withZone(ZoneId.systemDefault())
 
 /** The Chat tab: your conversations, or one open conversation (full screen). */
 @Composable
@@ -198,7 +198,9 @@ fun Conversation(repo: Repository, snap: Snapshot, cs: RChatSession, act: (Strin
     val list = rememberLazyListState()
     val typing = WindowInsets.isImeVisible
     LaunchedEffect(msgs.size, typing) { if (msgs.isNotEmpty()) list.animateScrollToItem(msgs.size) }
-    Column(Modifier.fillMaxSize().background(Brand.Mist)) {
+    Box(Modifier.fillMaxSize().background(Brand.Mist)) {
+    SpaceBackdrop(strength = 0.75f)
+    Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
             Column(Modifier.weight(1f)) {
@@ -215,6 +217,7 @@ fun Conversation(repo: Repository, snap: Snapshot, cs: RChatSession, act: (Strin
             assistantMessages(msgs, repo, cs, snap, act)
         }
         AssistantInput(repo, cs, act, prefill = prefill)
+    }
     }
 }
 
@@ -244,7 +247,7 @@ fun LazyListScope.assistantMessages(msgs: List<RChat>, repo: Repository, cs: RCh
 private fun AiText(text: String) {
     Row(verticalAlignment = Alignment.Top) {
         Box(Modifier.padding(top = 3.dp).size(18.dp).clip(CircleShape)
-            .background(Brush.linearGradient(listOf(Color(0xFFC6B8FF), Brand.Violet))), contentAlignment = Alignment.Center) {
+            .background(Brush.linearGradient(listOf(Brand.VioletTop, Brand.Violet))), contentAlignment = Alignment.Center) {
             Text("✦", fontSize = 10.sp, color = Color.Black)
         }
         Text(text, Modifier.padding(start = 10.dp), fontSize = 15.sp, lineHeight = 21.sp, color = Brand.Ink)
@@ -302,6 +305,7 @@ private fun AssistantCard(card: app.tempus.data.ChatCard, m: RChat, repo: Reposi
                                 colors = ButtonDefaults.buttonColors(containerColor = Status.Progress, contentColor = Color.Black)) { Text("Apply") }
                             OutlinedButton(onClick = { act("Discarded") { repo.assistantOp("discard", cs) } }) { Text("Discard") }
                         }
+                        TalkMoreRow()
                     }
                     if (card.status == "applied" && id != null) TextButton(onClick = { act("Undoing on your PC") { repo.assistantOp("undo", cs) { put("message_id", id) } } },
                         contentPadding = PaddingValues(0.dp)) { Text("Undo") }
@@ -354,11 +358,32 @@ internal fun AskFirstToggle(repo: Repository) {
     }
 }
 
+/** "Talk more" next to Apply / Discard: puts a start in the message box ("I like it, but …"); Tempus sees what it
+ *  proposed and answers with a revised version that replaces it. */
+object TalkBus { val text = mutableStateOf<String?>(null) }
+
+private val TALK_STARTERS = listOf("I like it, but at a different time: ", "Make it shorter", "Not today, maybe ", "Why this?")
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TalkMoreRow(onTalk: (String) -> Unit = { TalkBus.text.value = it }) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        OutlinedButton(onClick = { onTalk("I like it, but ") }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+            Icon(ChatBubbleIcon, null, Modifier.size(14.dp)); Spacer(Modifier.width(6.dp)); Text("Talk more", fontSize = 13.sp)
+        }
+        TALK_STARTERS.forEach { s ->
+            Box(Modifier.clip(RoundedCornerShape(50)).border(1.dp, Brand.Line, RoundedCornerShape(50)).clickable { onTalk(s) }
+                .padding(horizontal = 10.dp, vertical = 6.dp)) { Text(s.trimEnd(' ', ':'), fontSize = 12.sp, color = Brand.Muted) }
+        }
+    }
+}
+
 /** The message box: sits on the keyboard (the screen has no tab bar while a conversation is open). */
 @Composable
 fun AssistantInput(repo: Repository, cs: RChatSession, act: (String, suspend () -> Unit) -> Unit,
                    placeholder: String = "Message Tempus…", prefill: String? = null) {
     var text by remember { mutableStateOf(prefill ?: "") }
+    LaunchedEffect(TalkBus.text.value) { TalkBus.text.value?.let { text = it; TalkBus.text.value = null } }
     Row(Modifier.fillMaxWidth().background(Brand.Mist).navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(Brand.Surface).border(1.dp, Brand.Line, RoundedCornerShape(24.dp))

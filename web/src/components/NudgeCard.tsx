@@ -2,7 +2,7 @@ import { Check, MessageCircle, MoreHorizontal, Plus, Scissors } from "lucide-rea
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Nudge } from "../lib/nudges";
-import { isOffer, nudgeBody, nudgeIcon, nudgeTitle } from "../lib/nudges";
+import { WHY_REASONS, isOffer, nudgeBody, nudgeIcon, nudgeTitle } from "../lib/nudges";
 import { openTaskPage } from "../lib/router";
 import { cn } from "./ui";
 
@@ -26,12 +26,14 @@ export function NudgeCard({ version, onChanged, onChat }: { version: number; onC
   const use = (i: number) => api(`/nudges/${n.id}/use`, { json: { index: i } }).then(() => { setAdded(i); setTimeout(() => { setN(null); onChanged(); }, 900); });
   const shrink = () => n.task_id && api("/chat/alternative", { json: { action: "defer", task_id: n.task_id, key: "split", reason: "nudge: shrink it" } })
     .then(() => answer("accepted"));
+  const why = (reason: string) => api(`/blocks/${n.block_id ?? 0}/skip`, { json: { reason, task_id: n.task_id } })
+    .then(() => { setN(null); onChanged(); });
   const Icon = nudgeIcon(n);
   const offer = isOffer(n);
   return (
     <div ref={box} className="relative rounded-2xl border border-accent/20 bg-accent-soft/60 p-3">
       <div className="flex items-start gap-2.5">
-        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent text-paper"><Icon size={15} /></span>
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent text-on-accent"><Icon size={15} /></span>
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold leading-tight">{nudgeTitle(n)}</p>
           <p className="mt-0.5 text-xs text-muted">{nudgeBody(n)}</p>
@@ -48,12 +50,20 @@ export function NudgeCard({ version, onChanged, onChat }: { version: number; onC
               </span>
               <span className="shrink-0 rounded-full bg-wash px-2 py-0.5 text-[11px] tabular-nums text-muted">{s.minutes} min</span>
               <button onClick={() => void use(i)} disabled={added !== null} aria-label={`Add ${s.title}`}
-                className={cn("grid h-7 w-7 shrink-0 place-items-center rounded-full transition", added === i ? "bg-a-health text-paper" : "bg-accent text-paper hover:opacity-90")}>
+                className={cn("grid h-7 w-7 shrink-0 place-items-center rounded-full transition", added === i ? "bg-a-health text-on-accent" : "bg-accent text-on-accent hover:opacity-90")}>
                 {added === i ? <Check size={14} /> : <Plus size={14} />}
               </button>
             </li>
           ))}
         </ul>
+      )}
+      {n.kind === "why" && (
+        <div className="mt-2.5 flex flex-wrap gap-1.5 pl-[42px]">
+          {WHY_REASONS.map(([k, l]) => (
+            <button key={k} onClick={() => void why(k)}
+              className="rounded-full border border-line bg-paper px-2.5 py-1 text-[11px] text-ink transition hover:border-accent/50">{l}</button>
+          ))}
+        </div>
       )}
       <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 pl-[42px] text-xs">
         {offer && onChat && (
@@ -66,7 +76,8 @@ export function NudgeCard({ version, onChanged, onChat }: { version: number; onC
           <button className="flex items-center gap-1 font-medium text-accent hover:underline" onClick={() => void shrink()}><Scissors size={12} /> 10-min starter step</button>
         )}
         {!offer && n.task_id && (
-          <button className="font-medium text-accent hover:underline" onClick={() => { void answer("accepted"); openTaskPage(n.task_id!); }}>Open task</button>
+          <button className="font-medium text-accent hover:underline" onClick={() => { void answer("accepted"); openTaskPage(n.task_id!); }}>
+            {n.kind === "why" ? "Explain in the task chat" : "Open task"}</button>
         )}
         <button className="text-muted hover:text-ink" onClick={() => void answer("not_now")}>{n.kind === "checkin" ? "I'm on a break" : "Not now"}</button>
       </div>

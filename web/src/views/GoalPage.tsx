@@ -22,7 +22,7 @@ export function GoalPage({ slug, onChanged, onBack }: { slug: string; onChanged:
   const patch = (body: Record<string, unknown>) =>
     api<GoalDetail>(`/goals/${slug}`, { method: "PATCH", json: body }).then((d) => { setG(d); onChanged(); }).catch((e) => setError(e.message));
   return (
-    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
+    <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
       <div className="min-w-0 space-y-5">
         <div className="flex items-center gap-2">
           <button onClick={onBack} className="rounded-lg p-1 text-muted hover:bg-hover" aria-label="Back"><ArrowLeft size={18} /></button>
@@ -145,7 +145,7 @@ function GoalChat({ g, onChange }: { g: GoalDetail; onChange: (d: GoalDetail) =>
             <p className="whitespace-pre-wrap">{c.body}</p>
             {c.source === "ai" && c.change_set && (
               <ChangeSetCard applyPath={`/goals/${g.slug}/chat/apply`} commentId={c.id} cs={c.change_set} area={g.area}
-                onApplied={() => void api<GoalDetail>(`/goals/${g.slug}/detail`).then(onChange)} />
+                onApplied={() => void api<GoalDetail>(`/goals/${g.slug}/detail`).then(onChange)} onTalk={setText} />
             )}
           </div>
         ))}

@@ -55,9 +55,9 @@ export function ChatView({ onChanged, prefill }: { onChanged: () => void; prefil
   const current = sessions.find((s) => s.id === active);
 
   return (
-    <div className="grid h-[calc(100vh-7rem)] gap-4 lg:grid-cols-[280px_1fr]">
-      <Card className="flex min-h-0 flex-col p-0">
-        <button onClick={() => setPicking(true)} className="m-3 flex items-center justify-center gap-1.5 rounded-xl bg-accent px-3 py-2 text-sm font-medium text-paper hover:opacity-90">
+    <div className="grid gap-4 lg:h-[calc(100dvh-7rem)] lg:grid-cols-[minmax(220px,280px)_minmax(0,1fr)]">
+      <Card className="flex max-h-64 min-h-0 flex-col p-0 lg:max-h-none">
+        <button onClick={() => setPicking(true)} className="m-3 flex items-center justify-center gap-1.5 rounded-xl bg-accent px-3 py-2 text-sm font-medium text-on-accent hover:opacity-90">
           <Plus size={15} /> New chat
         </button>
         <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
@@ -96,7 +96,7 @@ export function ChatView({ onChanged, prefill }: { onChanged: () => void; prefil
           })}
         </div>
       </Card>
-      <Card className="flex min-h-0 flex-col p-0">
+      <Card className="flex h-[75dvh] min-h-0 flex-col p-0 lg:h-auto">
         <ErrorText error={error} />
         {picking || !current ? <StartPicker onStart={start} /> : (
           <AssistantChat key={current.id} sessionId={current.id} onChanged={() => { onChanged(); void reload(); }}

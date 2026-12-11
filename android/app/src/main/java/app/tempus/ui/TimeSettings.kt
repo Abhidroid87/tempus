@@ -16,13 +16,13 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
-private val SHOW = DateTimeFormatter.ofPattern("EEE d MMM, HH:mm")
+private val SHOW = DateTimeFormatter.ofPattern("EEE d MMM, h:mm a")
 
 /** Pick a date then a time with the system pickers; returns local date-time. */
 fun pickDateTime(ctx: android.content.Context, initial: LocalDateTime, onPicked: (LocalDateTime) -> Unit) {
     DatePickerDialog(ctx, { _, y, m, d ->
         TimePickerDialog(ctx, { _, h, min -> onPicked(LocalDateTime.of(y, m + 1, d, h, min)) },
-            initial.hour, initial.minute, android.text.format.DateFormat.is24HourFormat(ctx)).show()
+            initial.hour, initial.minute, false).show()
     }, initial.year, initial.monthValue - 1, initial.dayOfMonth).show()
 }
 

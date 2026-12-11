@@ -140,3 +140,13 @@ def test_break_gap_spaces_task_blocks_but_not_routines():
     tight = solve(base_input([TaskSpec(9, tier=2, remaining_min=240, max_block_min=60)], break_min=15,
                              fixed=[FixedBlock("lunch", at(10), at(11)), FixedBlock("sleep", at(23), at(7, day=1))]))
     assert any(c.end == at(10) for c in tight.chunks)
+
+
+def test_one_task_at_several_set_times_fills_each_slot_exactly():
+    # "4:30-6:30 today and 3-4 pm tomorrow, same work": unequal chunks, one per slot (not split evenly)
+    t = TaskSpec(task_id=1, tier=1, remaining_min=180, importance=5, deadline=at(16, day=1), not_before=at(16, 30),
+                 max_block_min=120, min_block_min=60, sizes=(120, 60),
+                 windows=((at(16, 30), at(18, 30)), (at(15, day=1), at(16, day=1))))
+    res = solve(SolveInput(now=NOW, horizon_end=at(23, day=1), tasks=[t], workers=1, time_limit_s=5))
+    got = sorted((c.start, c.end) for c in task_chunks(res, 1))
+    assert got == [(at(16, 30), at(18, 30)), (at(15, day=1), at(16, day=1))]

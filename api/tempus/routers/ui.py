@@ -87,6 +87,55 @@ def task_detail(s: Session, t: Task) -> dict:
     }
 
 
+class SkipIn(BaseModel):
+    reason: str = "other"  # tired | busy | not_now | blocked | forgot | other
+    note: str = ""
+    task_id: int | None = None
+
+
+@router.post("/blocks/{block_id}/skip")
+def skip_block(block_id: int, body: SkipIn, s: Session = Depends(get_session)):
+    """Not doing this block now, and why: the model answers in the task's conversation and the plan moves it."""
+    from tempus.services import whys
+
+    from tempus.services.planner import replan
+
+    try:
+        out = whys.record_reason(s, block_id=block_id or None, task_id=body.task_id, reason=body.reason, note=body.note)
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+    replan(s, trigger="manual", reason=f"not started now: {whys.label(body.reason)}")
+    s.commit()
+    project_after_plan(s)
+    return out
+
+
+class AppearanceIn(BaseModel):
+    accent: str | None = None  # a preset name ("white", "mint", ...) or #rrggbb
+    sky: dict | None = None  # {"lat": .., "lon": ..}
+    clear_sky: bool = False
+
+
+@router.get("/appearance")
+def get_appearance(s: Session = Depends(get_session)):
+    from tempus.services import appearance
+
+    return appearance.get(s)
+
+
+@router.put("/appearance")
+def put_appearance(body: AppearanceIn, s: Session = Depends(get_session)):
+    """Accent colour and sky location; the phone follows on its next sync."""
+    from tempus.services import appearance
+
+    try:
+        out = appearance.save(s, body.accent, body.sky, body.clear_sky)
+    except (ValueError, KeyError, TypeError) as e:
+        raise HTTPException(422, str(e)) from e
+    s.commit()
+    return out
+
+
 @router.get("/dashboard")
 def dashboard(s: Session = Depends(get_session)):
     now = now_local()

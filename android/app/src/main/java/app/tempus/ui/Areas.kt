@@ -24,8 +24,8 @@ object Areas {
         "money" to 0xFF12A3A3, "people" to 0xFFD9488F, "other" to 0xFF6B7690,
     )
     private val dark = mapOf(
-        "work" to 0xFF7F9BFF, "learning" to 0xFFF2BD4A, "health" to 0xFF5CC595, "home" to 0xFFF69A83,
-        "money" to 0xFF4CC8C8, "people" to 0xFFEF7FB3, "other" to 0xFF9AA5BD,
+        "work" to 0xFF4DAAFF, "learning" to 0xFFFFA55C, "health" to 0xFF5FD39A, "home" to 0xFFFF8A6B,
+        "money" to 0xFF2DD4BF, "people" to 0xFFFF639C, "other" to 0xFF9A9A9A,
     )
     val labels = mapOf("work" to "Work", "learning" to "Learning", "health" to "Health", "home" to "Home",
         "money" to "Money", "people" to "People", "other" to "Other")

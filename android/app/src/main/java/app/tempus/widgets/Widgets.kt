@@ -25,7 +25,7 @@ import androidx.glance.text.TextStyle
 import app.tempus.data.Repository
 import app.tempus.data.Snapshot
 import app.tempus.data.ms
-import app.tempus.live.LiveBlock
+import app.tempus.live.Hub
 import app.tempus.live.LiveReceiver
 import app.tempus.ui.MainActivity
 import kotlinx.coroutines.flow.first
@@ -46,7 +46,7 @@ object Widgets {
     }
 }
 
-private val HM = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
+private val HM = DateTimeFormatter.ofPattern("h:mm a").withZone(ZoneId.systemDefault())
 private fun hm(iso: String) = HM.format(Instant.ofEpochMilli(ms(iso)))
 // Same look as the app: black tiles, status colours (green running, cyan next, amber paused, red missed).
 private fun fixed(c: Long) = ColorProvider(day = Color(c), night = Color(c))
@@ -76,7 +76,7 @@ class NowWidget : GlanceAppWidget() {
 @Composable
 private fun NowContent(ctx: Context, snap: Snapshot) {
     val now = System.currentTimeMillis()
-    val b = LiveBlock.current(snap) ?: snap.paused(now)
+    val b = Hub.current(snap) ?: snap.paused(now)
     val next = snap.upcoming(now).firstOrNull()
     Column(GlanceModifier.fillMaxSize().background(card).cornerRadius(20.dp).padding(14.dp).clickable(openApp(ctx, b?.task_id ?: next?.task_id))) {
         if (b != null) {

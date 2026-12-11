@@ -113,7 +113,7 @@ class InterceptActivity : ComponentActivity() {
     companion object {
         const val EXTRA_APP = "app"
         const val EXTRA_REASON = "reason"
-        private val HM = java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(java.time.ZoneId.systemDefault())
+        private val HM = java.time.format.DateTimeFormatter.ofPattern("h:mm a").withZone(java.time.ZoneId.systemDefault())
         private fun ordinal(n: Int) = "$n" + when { n % 100 in 11..13 -> "th"; n % 10 == 1 -> "st"; n % 10 == 2 -> "nd"; n % 10 == 3 -> "rd"; else -> "th" }
 
         fun show(ctx: Context, appLabel: String, reason: String) = ctx.startActivity(

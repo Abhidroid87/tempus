@@ -54,6 +54,21 @@ class ReplanOutcome:
 clock: Callable[[], datetime] | None = None  # tests pin time here
 
 
+
+def task_slots(t: Task) -> list[tuple[datetime, datetime]]:
+    """The exact times a task is pinned to: its fixed time, plus any extra slots ("_slots" in its context) you
+    asked for the same work. One task, one chat, however many times you do it."""
+    out = []
+    if t.fixed and t.not_before is not None and not (t.context or {}).get("_slots"):
+        out.append((t.not_before, t.not_before + timedelta(minutes=t.remaining_min)))
+    for x in (t.context or {}).get("_slots") or []:
+        try:
+            a = datetime.fromisoformat(x["start"])
+            out.append((a, a + timedelta(minutes=int(x["minutes"]))))
+        except (KeyError, ValueError, TypeError):
+            continue
+    return sorted(out)
+
 def now_local() -> datetime:
     return clock() if clock else datetime.now(settings().zone)
 
@@ -159,10 +174,14 @@ def replan(
     flex: list[FlexAnchor] = []
     routine_occ: list[tuple[Anchor, datetime, datetime]] = []
     # fixed-time tasks (meetings) win over routines that overlap them: lunch moves, not the meeting
-    pinned = [(t.not_before, t.not_before + timedelta(minutes=t.remaining_min)) for t in tasks.values()
-              if t.fixed and t.not_before is not None]
+    pinned = [slot for t in tasks.values() for slot in task_slots(t)]
+    # a goal's own task pinned on a day (e.g. "today at 4:30, then daily from tomorrow") is that day's session
+    goal_days = {(t.goal_id, ts.astimezone(cfg.zone).date()) for t in tasks.values() if t.goal_id
+                 for ts, _ in task_slots(t)}
     for a, start, end in anchor_occurrences(anchors, now.date(), prefs.horizon_days):
         if end <= now or start >= horizon_end or (a.id, start.date()) in handled:
+            continue
+        if a.kind == "goal" and (a.goal_id, start.astimezone(cfg.zone).date()) in goal_days:
             continue
         if a.kind != "goal" and any(start < pe and end > ps for ps, pe in pinned):
             continue
@@ -189,6 +208,16 @@ def replan(
         not_before = t.not_before if t.not_before and t.not_before > now else None
         if t.id == pin_task_id:
             not_before = now + timedelta(minutes=5)
+        slots = [(a, b) for a, b in task_slots(t) if b > now]
+        if len(slots) > 1:  # one task at several exact times ("4:30 today and 3 pm tomorrow"): each slot is a window it fills
+            fill = min(rem, sum(int((b - max(a, now)).total_seconds() // 60) for a, b in slots))
+            if fill <= 0:
+                continue
+            lens = [int((b - max(a, now)).total_seconds() // 60) for a, b in slots]
+            specs.append(TaskSpec(task_id=t.id, tier=1, remaining_min=fill, importance=5, deadline=slots[-1][1],
+                                  not_before=max(slots[0][0], now), max_block_min=max(lens), min_block_min=max(5, min(lens)),
+                                  windows=tuple((max(a, now), b) for a, b in slots), sizes=tuple(lens) if fill == sum(lens) else None))
+            continue
         if t.fixed and t.not_before is not None:  # meeting/appointment: exactly there, in one piece
             if t.not_before + timedelta(minutes=rem) <= now:
                 continue

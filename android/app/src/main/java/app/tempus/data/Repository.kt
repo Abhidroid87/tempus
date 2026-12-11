@@ -46,6 +46,7 @@ data class Snapshot(
     val freeTime: List<RFreeTime> = emptyList(),
     val ledger: List<RReward> = emptyList(),
     val pc: PcState = PcState(),
+    val appearance: Appearance = Appearance(),
     val pendingOps: Int = 0,
     val startedAt: Map<Long, Long> = emptyMap(),
 ) {
@@ -97,7 +98,7 @@ class Repository(private val ctx: Context) {
     suspend fun refreshSurfaces() {
         val snap = snapshot.first()
         publishFocusWindows(snap)
-        app.tempus.live.LiveBlock.refresh(ctx, snap)
+        app.tempus.live.Hub.refresh(ctx, snap)
         app.tempus.live.Reminders.sync(ctx, snap)
         app.tempus.widgets.Widgets.updateAll(ctx)
     }
@@ -173,6 +174,11 @@ class Repository(private val ctx: Context) {
     suspend fun repeatDay(items: List<RepeatItem>) = enqueue("checkin", buildJsonObject {
         put("kind", "repeat")
         put("items", kotlinx.serialization.json.JsonArray(items.map { json.encodeToJsonElement(RepeatItem.serializer(), it) }))
+    })
+    /** Not doing this block now, and why (from the alarm, the reminder, or "why didn't it happen?"). The PC's model
+     *  reads the reason in the task's conversation and answers there; the plan moves the task. */
+    suspend fun skipBlock(blockId: Long?, taskId: Long?, reason: String, note: String = "") = enqueue("block.skip", buildJsonObject {
+        blockId?.let { put("block_id", it) }; taskId?.let { put("task_id", it) }; put("reason", reason); put("note", note); put("at", now())
     })
     suspend fun answerNudge(id: Long, action: String) = enqueue("nudge.answer", buildJsonObject { put("nudge_id", id); put("action", action) })
     suspend fun chat(text: String) = enqueue("chat.message", buildJsonObject { put("text", text) })
@@ -345,6 +351,8 @@ class Repository(private val ctx: Context) {
         val state = rows("tempus_sync_state") { json.decodeFromJsonElement<RSyncState>(it) }
         val pc = state.firstOrNull { it.key == "pc" }
             ?.let { runCatching { json.decodeFromJsonElement<PcState>(it.value) }.getOrNull() } ?: PcState()
+        val appearance = state.firstOrNull { it.key == "appearance" }
+            ?.let { runCatching { json.decodeFromJsonElement<Appearance>(it.value) }.getOrNull() } ?: Appearance()
         var day = state.firstOrNull { it.key == "day" }?.let { runCatching { json.decodeFromJsonElement<DayInfo>(it.value) }.getOrNull() }
         val stats = state.firstOrNull { it.key == "stats" }?.let { runCatching { json.decodeFromJsonElement<StatsInfo>(it.value) }.getOrNull() }
         var nudge = state.firstOrNull { it.key == "nudge" }?.let { runCatching { json.decodeFromJsonElement<RNudge>(it.value) }.getOrNull() }
@@ -373,6 +381,7 @@ class Repository(private val ctx: Context) {
                     blocks.replaceAll { if (it.id == blockId) it.copy(end_at = Instant.ofEpochMilli(ms(it.end_at) + add).toString()) else it }
                 }
                 "task.pause" -> setBlock("paused")
+                "block.skip" -> setBlock("missed")
                 "task.session" -> {
                     setBlock("done")
                     val b = blocks.firstOrNull { it.id == blockId }
@@ -485,7 +494,7 @@ class Repository(private val ctx: Context) {
             money = money.sortedByDescending { it.occurred_on }, moneyState = moneyState, playbook = playbook,
             activity = rows("tempus_ai_activity") { json.decodeFromJsonElement<RActivity>(it) }.sortedByDescending { it.created_at },
             freeTime = rows("tempus_free_time") { json.decodeFromJsonElement<RFreeTime>(it) }.filter { ms(it.end_at) > System.currentTimeMillis() },
-            ledger = ledger.values.sortedBy { it.created_at }, pc = pc, pendingOps = pending.size, startedAt = started,
+            ledger = ledger.values.sortedBy { it.created_at }, pc = pc, appearance = appearance, pendingOps = pending.size, startedAt = started,
         )
     }
 

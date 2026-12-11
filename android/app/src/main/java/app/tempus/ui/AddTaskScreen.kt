@@ -28,7 +28,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private val SHOWN = DateTimeFormatter.ofPattern("EEE d MMM, HH:mm")
+private val SHOWN = DateTimeFormatter.ofPattern("EEE d MMM, h:mm a")
 
 /**
  * Add a task by hand (owner's reference form). Tempus places it unless you set a time; "Fixed" keeps
@@ -122,9 +122,9 @@ fun AddTaskScreen(onClose: () -> Unit, onAskAi: (String) -> Unit,
             Switch(alarm, { alarm = it }); Text("Ring like an alarm", Modifier.padding(start = 10.dp))
         }
         Box(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(50))
-            .background(Brush.horizontalGradient(if (canSave) listOf(Color(0xFF9A82FF), Brand.Violet) else listOf(Color(0xFFCFC6F5), Color(0xFFCFC6F5))))
+            .background(Brush.horizontalGradient(if (canSave) listOf(Brand.VioletTop, Brand.Violet) else listOf(Brand.Raised, Brand.Raised)))
             .clickable(enabled = canSave) { save() }.padding(vertical = 17.dp), contentAlignment = Alignment.Center) {
-            Text("Create Task", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text("Create Task", color = if (canSave) Brand.OnAccent else Brand.Muted, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
         }
         TextButton(onClick = { onAskAi(title.ifBlank { "" }) }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
             Text("or just tell Tempus and let it ask what it needs →")

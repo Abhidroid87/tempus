@@ -61,6 +61,8 @@ class TaskSpec:
     # Hard availability ("evenings only on weekdays"): every chunk must sit fully inside one
     # of these windows. None = any time the plan is free.
     windows: tuple[tuple[datetime, datetime], ...] | None = None
+    # Exact chunk lengths in minutes (a task done at several set times: one chunk per slot). None = split evenly.
+    sizes: tuple[int, ...] | None = None
 
 
 @dataclass
@@ -178,7 +180,7 @@ def solve(inp: SolveInput) -> SolveResult:
     gap = -(-max(0, inp.break_min) // SLOT_MIN)  # slots, rounded up
     spaced: list = []
     for t in inp.tasks:
-        sizes = [s // SLOT_MIN for s in split_minutes(t.remaining_min, t.min_block_min, t.max_block_min)]
+        sizes = [-(-s // SLOT_MIN) for s in (t.sizes or split_minutes(t.remaining_min, t.min_block_min, t.max_block_min))]
         lb = max(0, to_slot(t.not_before)) if t.not_before else 0
         dl = to_slot(t.deadline) if t.deadline else None
         hard_deadline = t.tier == 1 and not inp.relax_tier1 and dl is not None and dl <= horizon

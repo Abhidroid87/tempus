@@ -38,6 +38,12 @@ def run() -> dict:
         from tempus.services import live
 
         out["sync"] = bool(live.sync_now())  # phone ops recorded while the PC was off
+    with SessionLocal() as s:  # one chat per piece of work (older builds could make two)
+        from tempus.services.agent import merge_duplicate_chats
+
+        if (n := merge_duplicate_chats(s)):
+            out["merged_chats"] = n
+            s.commit()
     with SessionLocal() as s:
         now = now_local()
         if since is None or now - since < QUIET_GAP:

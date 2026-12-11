@@ -3,12 +3,14 @@ import { useState } from "react";
 import type { ChangeSet } from "../api";
 import { api, hm } from "../api";
 import { areaColor } from "../lib/areas";
+import { TalkMore } from "./TalkMore";
 import { Button, cn } from "./ui";
 
 // What the side bot proposes for this task: rows you can untick, the consequence for your day, and a
 // before/after of its next blocks. Nothing changes until Apply.
-export function ChangeSetCard({ taskId, applyPath, commentId, cs, area, onApplied }: {
+export function ChangeSetCard({ taskId, applyPath, commentId, cs, area, onApplied, onTalk }: {
   taskId?: number; applyPath?: string; commentId: number; cs: ChangeSet; area?: string; onApplied: () => void;
+  onTalk?: (prefill: string) => void;
 }) {
   const [picked, setPicked] = useState<string[]>(cs.rows.map((r) => r.id));
   const [status, setStatus] = useState(cs.status);
@@ -24,7 +26,7 @@ export function ChangeSetCard({ taskId, applyPath, commentId, cs, area, onApplie
   return (
     <div className="rise mt-2 space-y-2 rounded-xl border border-line bg-paper p-2.5 text-ink">
       <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
-        {status === "proposed" ? "Proposed changes" : status === "applied" ? "Applied" : "Discarded"}
+        {{ proposed: "Proposed changes", applied: "Applied", discarded: "Discarded", revised: "Replaced by a newer proposal" }[status]}
       </p>
       {cs.rows.map((r) => (
         <label key={r.id} className={cn("flex items-start gap-2 text-sm", status !== "proposed" && "text-muted")}>
@@ -50,6 +52,7 @@ export function ChangeSetCard({ taskId, applyPath, commentId, cs, area, onApplie
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => send(true)}>Discard</Button>
         </div>
       )}
+      {status === "proposed" && onTalk && <TalkMore busy={busy} onTalk={onTalk} />}
     </div>
   );
 }

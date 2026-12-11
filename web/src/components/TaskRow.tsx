@@ -28,7 +28,7 @@ export function TaskRow({ task, block, onChanged, onOpen, draggable, compact }: 
             <Play size={13} />
           </button>
         ) : (
-          <span className={cn("grid h-7 w-7 shrink-0 place-items-center rounded-full", active ? "bg-accent text-white" : "text-muted")}>
+          <span className={cn("grid h-7 w-7 shrink-0 place-items-center rounded-full", active ? "bg-accent text-on-accent" : "text-muted")}>
             {done ? <CheckCircle2 size={16} /> : active ? <Play size={13} /> : <Circle size={14} />}
           </span>
         )}

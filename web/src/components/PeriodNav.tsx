@@ -13,7 +13,7 @@ export function PeriodNav({ day, onDay, step = 1, mode, onMode }: {
       {mode && onMode && (
         <div className="flex overflow-hidden rounded-aw border border-line bg-paper text-sm">
           {(["day", "week"] as const).map((m) => (
-            <button key={m} onClick={() => onMode(m)} className={cn("px-3 py-1 capitalize", mode === m ? "bg-accent text-white" : "hover:bg-hover")}>{m}</button>
+            <button key={m} onClick={() => onMode(m)} className={cn("px-3 py-1 capitalize", mode === m ? "bg-accent text-on-accent" : "hover:bg-hover")}>{m}</button>
           ))}
         </div>
       )}

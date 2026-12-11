@@ -14,6 +14,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,31 +35,53 @@ import androidx.compose.ui.unit.sp
 
 /**
  * The phone's visual system, the same as the PC: true black, Notion-like flat tiles with hairline
- * borders, colour that means status (Status below), violet only for the AI and the primary action,
+ * borders (TigerBeetle-style), colour that means status (Status below), mint only for the AI and the primary action,
  * a floating pill navigation with a raised centre "+".
  */
 object Brand {
-    val Violet = Color(0xFFA18BFF)
-    val VioletDeep = Color(0xFF7C5CFC)
-    val VioletSoft = Color(0xFF1D1733)
-    val Ink = Color(0xFFEDEDEE)        // strong neutral: selected pills (with OnInk text)
+    // The accent kept its old name. You choose it on the PC (soft white by default) and the phone follows
+    // (Snapshot.appearance); it's state, so every screen recolours at once. Text on it: OnAccent.
+    private val accent = mutableStateOf(Color(0xFFEDEDED))
+    private val onAccent = mutableStateOf(Color(0xFF0A0A0A))
+    val Violet: Color get() = accent.value
+    val VioletDeep: Color get() = lerp(accent.value, Color.Black, 0.25f)
+    val VioletSoft: Color get() = lerp(accent.value, Color.Black, 0.86f)
+    val VioletTop: Color get() = lerp(accent.value, Color.White, 0.55f)  // the light top of accent gradients
+    val OnAccent: Color get() = onAccent.value
+
+    /** "#rrggbb" from the PC; bad values are ignored. Saved so the next launch paints in it at once. */
+    fun setAccent(hex: String, onHex: String, ctx: android.content.Context? = null) {
+        val c = parseHex(hex) ?: return
+        accent.value = c
+        onAccent.value = parseHex(onHex) ?: if (c.luminance() > 0.45f) Color(0xFF0A0A0A) else Color.White
+        ctx?.getSharedPreferences("tempus", android.content.Context.MODE_PRIVATE)?.edit()
+            ?.putString("accent", hex)?.putString("on_accent", onHex)?.apply()
+    }
+
+    fun loadAccent(ctx: android.content.Context) {
+        val p = ctx.getSharedPreferences("tempus", android.content.Context.MODE_PRIVATE)
+        p.getString("accent", null)?.let { setAccent(it, p.getString("on_accent", "") ?: "") }
+    }
+
+    private fun parseHex(h: String): Color? = runCatching { Color(android.graphics.Color.parseColor(h)) }.getOrNull()
+    val Ink = Color(0xFFEDEDED)        // strong neutral: selected pills (with OnInk text)
     val OnInk = Color(0xFF000000)
-    val Muted = Color(0xFF8B8B92)
+    val Muted = Color(0xFFA0A0A0)
     val Mist = Color(0xFF000000)       // page
-    val Surface = Color(0xFF0E0E10)    // tiles
-    val Raised = Color(0xFF19191C)     // pressed / selected surfaces
-    val Line = Color(0xFF26262B)       // hairline borders
-    val Good = Color(0xFF22E58B)
-    val Warn = Color(0xFFFF4D6D)
+    val Surface = Color(0xFF0A0A0A)    // tiles
+    val Raised = Color(0xFF131415)     // pressed / selected surfaces
+    val Line = Color(0xFF232323)       // hairline borders
+    val Good = Color(0xFFC4F042)
+    val Warn = Color(0xFFF16153)
 }
 
 /** Status colours, the same everywhere (PC: web/src/lib/status.ts). */
 object Status {
-    val Progress = Color(0xFF22E58B)   // running / in progress
-    val Planned = Color(0xFF38BDF8)    // upcoming
-    val Done = Color(0xFF2FA36B)
-    val Missed = Color(0xFFFF4D6D)     // missed, overdue, not done
-    val Paused = Color(0xFFFBBF24)
+    val Progress = Color(0xFFC4F042)   // running / in progress (lime)
+    val Planned = Color(0xFF8AE8FF)    // upcoming (cyan)
+    val Done = Color(0xFF4F9E74)
+    val Missed = Color(0xFFF16153)     // missed, overdue, not done (coral)
+    val Paused = Color(0xFFFFEF5C)     // yellow
 
     fun of(block: app.tempus.data.RBlock, now: Long = System.currentTimeMillis()): Color = when {
         block.status == "active" -> Progress
@@ -150,8 +175,8 @@ fun PillNav(items: List<NavItem>, selected: String, onSelect: (String) -> Unit, 
         items.forEachIndexed { i, it ->
             if (i == half) {
                 Box(Modifier.size(52.dp).shadow(10.dp, CircleShape, spotColor = Brand.Violet).clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(Color(0xFF9A82FF), Brand.Violet))).clickable(onClick = onAdd),
-                    contentAlignment = Alignment.Center) { Text("+", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Light) }
+                    .background(Brush.linearGradient(listOf(Brand.VioletTop, Brand.Violet))).clickable(onClick = onAdd),
+                    contentAlignment = Alignment.Center) { Text("+", color = Brand.OnAccent, fontSize = 28.sp, fontWeight = FontWeight.Light) }
             }
             val on = it.key == selected
             Column(
@@ -176,4 +201,18 @@ fun CircleIcon(icon: ImageVector, desc: String, onClick: () -> Unit, filled: Boo
         }
         if (dot) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(9.dp).clip(CircleShape).background(Brand.Warn))
     }
+}
+
+/** A speech bubble with three dots (the Assistant tab). Drawn here: the core icon set has no chat icon. */
+val ChatBubbleIcon: ImageVector by lazy {
+    ImageVector.Builder("ChatBubble", 24.dp, 24.dp, 24f, 24f).addPath(
+        pathData = androidx.compose.ui.graphics.vector.addPathNodes(
+            "M20,2H4C2.9,2 2,2.9 2,4V22L6,18H20C21.1,18 22,17.1 22,16V4C22,2.9 21.1,2 20,2Z" +
+                "M8,11.2A1.2,1.2 0 1,1 8,8.8A1.2,1.2 0 1,1 8,11.2Z" +
+                "M12,11.2A1.2,1.2 0 1,1 12,8.8A1.2,1.2 0 1,1 12,11.2Z" +
+                "M16,11.2A1.2,1.2 0 1,1 16,8.8A1.2,1.2 0 1,1 16,11.2Z",
+        ),
+        pathFillType = androidx.compose.ui.graphics.PathFillType.EvenOdd,
+        fill = androidx.compose.ui.graphics.SolidColor(Color.Black),
+    ).build()
 }

@@ -22,19 +22,20 @@ class LiveReceiver : BroadcastReceiver() {
                 val repo = Repository.get(ctx)
                 val snap = repo.snapshot.first()
                 val id = intent.getLongExtra(EXTRA_BLOCK, 0)
-                val b = snap.blocks.firstOrNull { it.id == id } ?: LiveBlock.current(snap)
+                val b = snap.blocks.firstOrNull { it.id == id } ?: Hub.current(snap)
                 when (intent.action) {
                     START -> b?.let {
                         repo.start(it)
-                        androidx.core.app.NotificationManagerCompat.from(ctx).cancel(TaskAlarmActivity.NOTIFICATION_ID)
+                        Sound.stopAlarm(); Hub.clearEvent(ctx, "remind")
                     }
                     DONE -> b?.let {
+                        Hub.clearEvent(ctx)
                         val task = it.task_id?.let { t -> snap.tasks[t] }
                         val blockMin = ((ms(it.end_at) - ms(it.start_at)) / 60000).toInt()
                         // finished = this block covers what was left of the task
                         repo.complete(it, "balanced", finished = (task?.remaining_min ?: 0) <= blockMin, startedAt = snap.startedAt[it.id])
                     }
-                    EXTEND -> b?.let { repo.extend(it, 10) }
+                    EXTEND -> b?.let { repo.extend(it, 10); Hub.clearEvent(ctx) }
                     PAUSE -> b?.takeIf { it.status == "active" }?.let { repo.pause(it, "break", "later", "paused from the notification", snap.startedAt[it.id]) }
                     RESUME -> b?.let { p ->  // the PC moved the rest of a paused task to a later block: start it now
                         (if (p.status == "paused") snap.resumeTarget(p, System.currentTimeMillis()) else p)?.let { repo.start(it) }

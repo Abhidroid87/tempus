@@ -25,7 +25,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val DAY_KEYS = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-private val WHEN = DateTimeFormatter.ofPattern("EEE HH:mm").withZone(ZoneId.systemDefault())
+private val WHEN = DateTimeFormatter.ofPattern("EEE h:mm a").withZone(ZoneId.systemDefault())
 
 /**
  * A long-term goal on the phone: its slot (time, length, days; pause), the next sessions, the lessons
@@ -80,7 +80,7 @@ fun GoalScreen(repo: Repository, snap: Snapshot, slug: String, snackbar: Snackba
                             AssistChip(onClick = {
                                 val (h, m) = start.split(":").map { it.toInt() }
                                 TimePickerDialog(ctx, { _, hh, mm -> start = "%02d:%02d".format(hh, mm) }, h, m,
-                                    android.text.format.DateFormat.is24HourFormat(ctx)).show()
+                                    false).show()
                             }, label = { Text("Starts $start") })
                             listOf(15, 30, 45, 60).forEach { v -> FilterChip(minutes == v, { minutes = v }, label = { Text("${v}m") }) }
                         }
@@ -124,7 +124,7 @@ fun GoalScreen(repo: Repository, snap: Snapshot, slug: String, snackbar: Snackba
                         Text(c.body, color = if (mine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
                         if (c.id.startsWith("local-")) Text("waiting for your PC…", style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f))
-                        c.change_set?.let { cs -> if (!mine) GoalChanges(cs) { rows, discard ->
+                        c.change_set?.let { cs -> if (!mine) GoalChanges(cs, onTalk = { text = it }) { rows, discard ->
                             act(if (discard) "Discarded" else "Applying on your PC's next sync") { repo.goalApply(slug, c.id, rows, discard) } } }
                     }
                 }
@@ -134,12 +134,12 @@ fun GoalScreen(repo: Repository, snap: Snapshot, slug: String, snackbar: Snackba
 }
 
 @Composable
-private fun GoalChanges(cs: ChangeSet, onApply: (List<String>?, Boolean) -> Unit) {
+private fun GoalChanges(cs: ChangeSet, onTalk: (String) -> Unit, onApply: (List<String>?, Boolean) -> Unit) {
     val picked = remember(cs) { mutableStateListOf<String>().apply { addAll(cs.rows.map { it.id }) } }
     val open = cs.status == "proposed"
     OutlinedCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(if (open) "PROPOSED CHANGES" else cs.status.uppercase(), style = MaterialTheme.typography.labelSmall)
+            Text(if (open) "PROPOSED CHANGES" else if (cs.status == "revised") "REPLACED BY A NEWER PROPOSAL" else cs.status.uppercase(), style = MaterialTheme.typography.labelSmall)
             cs.rows.forEach { r -> Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(if (open) r.id in picked else cs.status == "applied", { on -> if (on) picked.add(r.id) else picked.remove(r.id) }, enabled = open)
                 Text(r.label, style = MaterialTheme.typography.bodyMedium)
@@ -148,6 +148,7 @@ private fun GoalChanges(cs: ChangeSet, onApply: (List<String>?, Boolean) -> Unit
                 Button(enabled = picked.isNotEmpty(), onClick = { onApply(picked.toList(), false) }) { Text("Apply") }
                 TextButton(onClick = { onApply(null, true) }) { Text("Discard") }
             }
+            if (open) TalkMoreRow(onTalk)
         }
     }
 }

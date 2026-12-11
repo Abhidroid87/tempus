@@ -7,17 +7,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 // Tempus's own look on every phone (no Material You), matching the PC: true black, flat tiles, status
-// colours (Brand.kt: Status); violet is the AI and the primary action; life areas keep their hues (Areas.kt).
-val GoalColor = Color(0xFFB06CF4)
-val Tier1 = Color(0xFFFF4D6D)
-val Tier2 = Color(0xFFA18BFF)
-val Tier3 = Color(0xFF5C5C63)
+// colours (Brand.kt: Status); mint is the AI and the primary action; life areas keep their hues (Areas.kt).
+val GoalColor = Color(0xFFFF639C)
+val Tier1 = Color(0xFFF16153)
+val Tier2: Color get() = Brand.Violet
+val Tier3 = Color(0xFF707070)
 
-private val Dark = darkColorScheme(
-    primary = Brand.Violet, onPrimary = Color(0xFF120B2B), primaryContainer = Brand.VioletSoft, onPrimaryContainer = Color(0xFFE4DCFF),
-    secondary = Color(0xFFC79BFF), secondaryContainer = Color(0xFF241A38), onSecondaryContainer = Color(0xFFEBDDFF),
+private fun dark() = darkColorScheme(
+    primary = Brand.Violet, onPrimary = Brand.OnAccent, primaryContainer = Brand.VioletSoft, onPrimaryContainer = Brand.VioletTop,
+    secondary = Color(0xFF8AE8FF), secondaryContainer = Color(0xFF0E2A33), onSecondaryContainer = Color(0xFFD6F6FF),
     background = Brand.Mist, onBackground = Brand.Ink, surface = Brand.Surface, onSurface = Brand.Ink,
-    surfaceVariant = Brand.Raised, onSurfaceVariant = Brand.Muted, outline = Color(0xFF34343A), outlineVariant = Brand.Line,
+    surfaceVariant = Brand.Raised, onSurfaceVariant = Brand.Muted, outline = Color(0xFF3A3A3A), outlineVariant = Brand.Line,
     surfaceContainer = Brand.Surface, surfaceContainerHigh = Brand.Raised, surfaceContainerLow = Brand.Surface,
     error = Status.Missed,
 )
@@ -31,7 +31,7 @@ fun TempusTheme(content: @Composable () -> Unit) {
         large = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
         extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(26.dp),
     )
-    MaterialTheme(colorScheme = Dark, shapes = shapes, content = content)  // always the black theme
+    MaterialTheme(colorScheme = dark(), shapes = shapes, content = content)  // always the black theme
 }
 
 fun tierColor(tier: Int?) = when (tier) { 1 -> Tier1; 3 -> Tier3; null -> GoalColor; else -> Tier2 }

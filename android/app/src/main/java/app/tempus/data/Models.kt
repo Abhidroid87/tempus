@@ -79,9 +79,13 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
     val options: List<TaskOption>? = null, val change_set: ChangeSet? = null,
 )
 @Serializable data class RNudge(
-    val id: Long, val kind: String, val task_id: Long? = null, val message: String, val evidence: String = "",
+    val id: Long, val kind: String, val task_id: Long? = null, val block_id: Long? = null, val message: String, val evidence: String = "",
     val suggestions: List<Suggestion> = emptyList(), val gap_start: String? = null, val gap_end: String? = null,
 )
+/** One-tap answers to "Not ready" and "why didn't it happen?" (the PC: services/whys.py). */
+val WHY_REASONS = listOf("tired" to "Too tired", "busy" to "Something came up", "not_now" to "Not important now",
+    "blocked" to "I'm stuck", "forgot" to "I forgot")
+
 @Serializable data class RExperiment(val id: Long, val task_id: Long? = null, val label: String)
 
 /** Planning chat (mirrored from the PC). card.kind == "proposal" means: confirm to set it up. */
@@ -144,6 +148,10 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefault
 )
 
 /** listening: how the PC hears the phone right now: "realtime" | "watching" (checks every 15 s) | "off". */
+/** Chosen on the PC (accent colour, where the sky dome is seen from); the phone follows (sync_state "appearance"). */
+@Serializable data class Appearance(val accent: String = "#ededed", val on_accent: String = "#0a0a0a", val sky: SkyPoint? = null)
+@Serializable data class SkyPoint(val lat: Double, val lon: Double)
+
 @Serializable data class PcState(val state: String = "offline", val last_push: String? = null, val tz: String? = null, val listening: String = "",
     val schema_behind: List<String> = emptyList())
 

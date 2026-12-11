@@ -78,6 +78,10 @@ def _thread(s: Session, t: Task) -> list[TaskComment]:
     return rows[::-1]
 
 
+def _open_proposals(s: Session, t: Task) -> list[TaskComment]:
+    return [c for c in _thread(s, t) if c.change_set and c.change_set.get("status") == "proposed"]
+
+
 def _prompt(s: Session, t: Task, body: str) -> str:
     now = now_local()
     goal = s.get(Goal, t.goal_id) if t.goal_id else None
@@ -99,6 +103,10 @@ def _prompt(s: Session, t: Task, body: str) -> str:
         _free_slots(s, t),
         "Conversation so far:",
         *[f"{who.get(c.source, 'Them')}: {c.body}" for c in _thread(s, t)],
+        # They may be answering a proposal ("good, but Thursday instead"): show what's still waiting for Apply
+        *[("Your proposal still waiting for Apply/Discard: " + "; ".join(r.get("label", "") for r in c.change_set.get("rows", []))
+           + ". If they ask to change it, propose the revised version (it replaces this one).")
+          for c in _open_proposals(s, t)[-1:]],
         f"Them: {body}",
     ]
     return "\n".join(x for x in lines if x)
@@ -184,6 +192,9 @@ def reply(s: Session, t: Task, body: str, source: str = "pc") -> dict:
     for i, r in enumerate(rows):
         r["id"] = f"r{i + 1}"
     change_set = {"status": "proposed", "rows": rows, **_preview(s, t, rows)} if rows else None
+    if change_set:  # a revised proposal replaces the one still waiting
+        for old in _open_proposals(s, t):
+            old.change_set = {**old.change_set, "status": "revised"}
     options = [{**o, "key": f"o{i + 1}"} for i, o in enumerate(out.get("options") or [])
                if o.get("label") and o.get("kind")][:3] or None
     body = (out.get("reply") or "Noted.").strip()

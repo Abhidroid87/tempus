@@ -126,7 +126,7 @@ function TaskTile({ t, onChanged }: { t: Tile; onChanged: () => void }) {
 
 function HistoryList({ hist }: { hist: Hist }) {
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
+    <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
       <Card className="divide-y divide-line p-0">
         {hist.tasks.length === 0 && <p className="p-6 text-sm text-muted">Finished tasks will show up here.</p>}
         {hist.tasks.map((t) => (

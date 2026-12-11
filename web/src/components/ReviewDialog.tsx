@@ -60,7 +60,7 @@ export function ReviewDialog({ open, onClose, onDone }: { open: boolean; onClose
     <Dialog open={open} onOpenChange={(o) => !o && onClose()} title="End-of-day review" wide>
       <ol className="mb-4 flex gap-2 text-xs">
         {["Your day", "Journals", "Rate & plan", "Tomorrow"].map((s, i) => (
-          <li key={s} className={i === step ? "rounded-aw bg-accent px-2 py-0.5 text-white" : "px-2 py-0.5 text-muted"}>{i + 1}. {s}</li>
+          <li key={s} className={i === step ? "rounded-aw bg-accent px-2 py-0.5 text-on-accent" : "px-2 py-0.5 text-muted"}>{i + 1}. {s}</li>
         ))}
       </ol>
       {step === 0 && day && (
@@ -104,7 +104,7 @@ export function ReviewDialog({ open, onClose, onDone }: { open: boolean; onClose
           <div className="flex flex-wrap gap-1.5">
             {TAGS.map(([k, label]) => (
               <button key={k} onClick={() => setTags((t) => (t.includes(k) ? t.filter((x) => x !== k) : [...t, k]))}
-                className={cn("rounded-full border px-2.5 py-1 text-xs", tags.includes(k) ? "border-accent bg-accent text-paper" : "border-line hover:bg-hover")}>{label}</button>
+                className={cn("rounded-full border px-2.5 py-1 text-xs", tags.includes(k) ? "border-accent bg-accent text-on-accent" : "border-line hover:bg-hover")}>{label}</button>
             ))}
           </div>
           <p className="text-sm">Energy?</p><Choice value={energy} options={scale} onChange={setEnergy} />

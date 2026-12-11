@@ -536,8 +536,9 @@ def test_one_labelled_experiment_a_day_never_on_hard_deadlines(client, tmp_path,
         if c["key"] != "short_starter":
             client.patch(f"/v1/playbook/{c['key']}", json={"status": "off"})
     e = client.get("/v1/day/plan").json()["experiment"]
-    assert e and e["task_id"] == soft["id"] and e["label"].startswith("Trying: Two-minute start")
+    assert e and e["task_id"] is None and e["label"].startswith("Idea for today: Two-minute start")
     assert client.get("/v1/day/plan").json()["experiment"]["id"] == e["id"]  # still one
+    assert client.post("/v1/playbook/today", json={"answer": "ok"}).json()["today"]["task_id"] == soft["id"]  # applied on yes
     window = {"end": (NOW + timedelta(days=3)).isoformat()}  # the earlier postpones placed it from tomorrow on
     blocks = [b for b in client.get("/v1/schedule", params=window).json() if b["task_id"] == soft["id"]]
     from datetime import datetime as dt
@@ -774,3 +775,38 @@ def test_up_next_lists_distinct_work_and_a_finished_block_stops_being_current(cl
     planner.clock = lambda: NOW + timedelta(hours=8)  # started, never finished, long over
     cur = client.get("/v1/dashboard").json()["current"]
     assert cur is None or cur["id"] != b["id"]
+
+
+def test_replying_to_a_proposal_revises_it(client, tmp_path, fake_llm, monkeypatch):
+    seed(tmp_path)
+    t = client.post("/v1/tasks", json={"title": "Dentist call", "estimate_min": 15}).json()["task"]
+    fake_llm["task_chat"] = {"reply": "Move it to tomorrow?", "intent": "defer", "defer_until": "", "learned": [],
+                             "add_subtasks": [], "options": []}
+    first = client.post(f"/v1/tasks/{t['id']}/chat", json={"body": "not today"}).json()
+    seen = {}
+
+    def answer(purpose, system, user, schema, allow_cloud=False, temperature=0.0):
+        seen["prompt"] = user
+        return {"reply": "Thursday then.", "intent": "defer", "defer_until": (NOW + timedelta(days=3)).date().isoformat(),
+                "learned": [], "add_subtasks": [], "options": []}
+
+    from tempus import llm
+
+    monkeypatch.setattr(llm, "complete_json", answer)
+    second = client.post(f"/v1/tasks/{t['id']}/chat", json={"body": "I like it, but make it Thursday"}).json()
+    assert "still waiting for Apply/Discard" in seen["prompt"]  # the model sees what it proposed
+    statuses = {c["id"]: (c.get("change_set") or {}).get("status") for c in second["task"]["comments"]}
+    assert statuses[first["comment_id"]] == "revised" and statuses[second["comment_id"]] == "proposed"
+    # the old one can no longer be applied
+    assert client.post(f"/v1/tasks/{t['id']}/chat/apply", json={"comment_id": first["comment_id"]}).status_code >= 400
+
+
+def test_appearance_is_chosen_on_the_pc_and_mirrored(client):
+    a = client.get("/v1/appearance").json()
+    assert a["accent"] == "#ededed" and a["on_accent"] == "#0a0a0a" and "mint" in a["presets"]
+    a = client.put("/v1/appearance", json={"accent": "blue", "sky": {"lat": 17.39, "lon": 78.49}}).json()
+    assert a["accent"] == "#4daaff" and a["sky"] == {"lat": 17.39, "lon": 78.49}
+    a = client.put("/v1/appearance", json={"accent": "#1a1a6e"}).json()
+    assert a["on_accent"] == "#ffffff" and a["sky"]  # dark accent gets white text; sky kept
+    assert client.put("/v1/appearance", json={"accent": "nope"}).status_code == 422
+    assert client.put("/v1/appearance", json={"clear_sky": True}).json()["sky"] is None

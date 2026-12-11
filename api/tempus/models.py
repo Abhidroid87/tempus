@@ -369,6 +369,14 @@ class Checkin(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
+class AppSetting(Base):
+    """Choices made on the PC that the phone follows too (services/appearance.py)."""
+    __tablename__ = "app_settings"
+    key: Mapped[str] = mapped_column(primary_key=True)
+    value: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
 class RelayOp(Base):
     __tablename__ = "relay_ops"
     outbox_id: Mapped[str] = mapped_column(primary_key=True)

@@ -132,7 +132,7 @@ model, all in a rolled-back transaction. Add a case for every failure you fix.
 Phone: relay ops `assistant.*` (`relay._assistant`) run the same pipeline; sessions and messages are mirrored to
 `tempus_chat_sessions` / `tempus_chat` (Supabase migration `20261215000000_tempus_assistant.sql`). A chat started on
 the phone carries a `client_key` until the PC opens it. Legacy `chat.message` (old phone builds) still uses `chat.py`.
-Phone extras: running block as a now-playing media session (`live/NowPlaying.kt`), Realtime listener while the
+Phone extras: one Tempus notification for everything (`live/Hub.kt`), Realtime listener while the
 app is open (`sync/Live.kt`), "Are alarms working?" + test alarm in Settings.
 
 ## The playbook (strategies Tempus keeps trying, and researching)
@@ -145,8 +145,9 @@ phone Goals tab → Habits. One small, labelled experiment a day (the `experimen
    time) → only techniques that add no time, plus a short restorative reset; rough (low rating / "stressed")
    → gentler (ladder one step down for today); social steps lean to evenings and weekends.
 3. **pick** by Thompson sampling over Beta(wins+1, losses+1), weighted by what About me says you want.
-4. **apply**: a small fixed Tier-3 task in a free slot (09-19), or a temporary tweak; never Tier 1, meetings,
-   routines. 5. **you answer**: Sounds good / Not today (removed, no score) / Not for me (counts against it).
+4. **offer** (owner, 2026-12-11: never impose a habit): the idea is stored as a plan (`_plan`) and shown; nothing is
+   added until **Sounds good** (`playbook.accept`): then a small fixed Tier-3 task in a free slot (09-19), or a temporary
+   tweak; never Tier 1, meetings, routines. 5. **you answer**: Sounds good / Not today (removed, no score) / Not for me.
 Every card carries what/why/evidence (and a source link for research finds). **Research** (weekly n8n, needs
 `tempus up --research`): SearXNG queries from your struggles, your goals and a rotating general topic; the
 local model drafts cards; only cards whose source URL is one of the real results are kept; they wait as
@@ -251,15 +252,42 @@ guided end-of-day review (`/v1/review/shutdown` runs the nightly review early).
   violet "Now" hero, Up next, "Track your activity" bars, week schedule circles, today's to-do, Insights &
   feedback, today's timeline. Time tracker (`views/TrackerView.tsx`, from timetracker.png): gradient area tiles,
   status lanes, week grid with a now-line. Past days still use `TodayView`.
-- **Violet is reserved** for the AI and primary actions. The phone matches the PC: black, tiles, the same status colours. Life areas are hue-separated from it
-  (work cobalt, learning amber, health green, home coral, money teal, people rose) on PC and phone.
-- **Phone** (from mobile.png / dashmob.png): `Brand.kt` (lavender wash, SoftCard, one GlassCard per screen,
+- **Mint is reserved** for the AI and primary actions (TigerBeetle-style palette on PC and phone, 12-hour times). The phone matches the PC: black, tiles, the same status colours. Life areas are hue-separated from it
+  (work blue, learning orange, health green, home coral, money teal, people pink) on PC and phone.
+- **Phone** (from mobile.png / dashmob.png): `Brand.kt` (black and mint, SoftCard, one GlassCard per screen,
   Ring, PillNav with a centre +). Tabs Home / Schedule / Assistant / Stats; Add task, Settings, All tasks and
   Activity open as full pages. No Material You: the brand palette is fixed (`Theme.kt`).
-- **Phone notifications** (`live/Reminders.kt`): fixed channels (block_reminders, block_transitions, alarms,
-  daily_rituals, suggestions, up_next, active_block). Never rename a channel id: Android freezes channel sound;
-  users choose sounds via Settings → Sounds (`ACTION_CHANNEL_NOTIFICATION_SETTINGS`). Quiet hours silence
-  suggestions and up next only.
+- **Phone notifications** are ONE ongoing notification (`live/Hub.kt`, channel `tempus_hub`, id 4201) at the top of
+  the shade: the running block (Live Update on Android 16), else what's next; every alert (reminder, 5 min left,
+  time's up, free time, morning/evening, the PC's nudges, "why didn't it happen?") becomes its headline with its
+  buttons, and today's alerts are listed inside it with icons. The block-start alarm reuses the same id on the silent
+  `tempus_alarm` channel (full screen). Channels are silent: `live/Sound.kt` plays the sound you picked (Settings →
+  Sounds, ringtone picker) exactly once; the alarm screen and the notification share that one player. Moments are
+  scheduled on the phone (`live/Reminders.kt`) from synced data, including the PC's free-time gaps
+  (`tempus_free_time`), so they fire with the PC off. Quiet hours silence free time and ideas only.
+- **Why it didn't happen** (`services/whys.py`): "Not ready" (alarm, reminder, PC card) sends a reason
+  (tired | busy | not_now | blocked | forgot | other + words): relay op `block.skip` / `POST /v1/blocks/{id}/skip`.
+  The block becomes missed, a PauseLog keeps the reason for the insights, and the reason goes into the task's
+  conversation where the model answers (maybe proposing a better time). A task block that passed with nothing
+  started gets a `why` nudge (first in `detectors.current`) and the same question as an AI message in the task chat.
+- **Busy times and clashes** (`services/agent.py`): "I'm out 6:30-9:30 every evening" becomes `block_time`, a routine
+  anchor the planner routes around (listed to the model as BUSY; `unblock_time` frees it). A `create_task` for work
+  already in OPEN TASKS (same name) becomes update/move of that task, never a copy. When the time asked for is taken or
+  inside a busy time, the line says what's there and the turn waits for Apply (never moved silently). A new message
+  applies only what it asked for; other proposals keep waiting for Apply.
+- **One task, many times; one chat per piece of work** (2026-12-11): the same work (same name, open or done in the last
+  30 days, `agent.same_task`) is never created twice. A new time is `add_slot`: the task keeps exact slots in
+  `context._slots` (`planner.task_slots`), each slot a window filled exactly (`TaskSpec.sizes`); doing finished work
+  again reopens it. `merge_duplicate_chats` folds chats about the same work into one (on start-up and after a drop or
+  a new slot); `open_session` reuses that chat. A goal created from a task links it (`goal_id`), and a goal's slot is
+  skipped on days its task is pinned ("today at 4:30, daily at 3 from tomorrow"). Results are said in words (12-hour,
+  "today/tomorrow"), ids never appear in replies (`name_ids`), "moves" to where something already is are dropped, and
+  changes to tasks you didn't mention, untimed work that only fits after tomorrow, or no room at all wait for Apply.
+- **Proposals you can talk about**: Apply / Discard / **Talk more** on every change card (PC and phone). A reply while
+  a proposal waits shows it to the model; a new proposal marks the old one `revised`.
+- **Appearance** (`services/appearance.py`, table `app_settings`, `GET/PUT /v1/appearance`): always dark; accent
+  colour (preset or hex, soft white by default) and sky location chosen on the PC, mirrored as sync_state
+  `appearance`, followed by the phone (`Brand.setAccent`).
 
 ## Web UI (Milestone 1 notes)
 
@@ -286,8 +314,8 @@ Native Kotlin + Compose, no Flutter. GPL-2.0 because `blocker/` adapts Mindful (
   enforces it. Never block the Tempus app itself.
 - Life areas (`tempus/areas.py`, `areas.ts`, `Areas.kt`): one hue per area; covers are generated from title +
   area (same algorithm idea on PC and phone). Tasks/goals get an area from you, the model, or `areas.guess()`.
-- `live/LiveBlock.kt`: Android 16 Live Update (ProgressStyle segments per subtask, promoted ongoing) with
-  the classic ongoing notification as the 13-15 fallback. compile/targetSdk 36 (AGP 8.7 + suppress flag).
+- `live/Hub.kt`: the one notification; Android 16 Live Update (ProgressStyle segments per subtask, promoted
+  ongoing) while a block runs, the classic ongoing notification on 13-15. compile/targetSdk 36 (AGP 8.7 + suppress flag).
   `widgets/` = Glance widgets.
   `Repository.refreshSurfaces()` redraws blocker windows, notification and widgets after every change.
 - Build: `cd android && ./gradlew testDebugUnitTest assembleDebug` (JDK 17, SDK 36, versions pinned).

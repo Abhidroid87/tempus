@@ -33,10 +33,10 @@ from sqlalchemy.orm import Session
 from tempus import llm
 from tempus import windows as tw
 from tempus.models import Anchor, Block, ChatMessage, ChatSession, Goal, Strategy, Task, TaskComment
-from tempus.services.planner import now_local, replan
+from tempus.services.planner import now_local, replan, task_slots
 
 OPS = ["create_task", "update_task", "move_task", "add_steps", "drop_task", "defer_task", "set_reminder",
-       "create_goal", "update_goal", "drop_goal", "fill_free", "start_plan"]
+       "create_goal", "update_goal", "drop_goal", "fill_free", "start_plan", "block_time", "unblock_time", "add_slot"]
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 AREAS = ["", "work", "learning", "health", "home", "money", "people", "other"]
 
@@ -118,7 +118,10 @@ Actions (use ids from the lists; task_id 0 / goal_slug "" when not about an exis
   notes to add).
 notes (create_task / update_task): what they told you about this piece of work (what they'll do, details,
 state, links), in their words, 1-3 sentences, so the task page keeps it. "" if nothing.
-- move_task: put an existing task at start_at (it stays pinned there).
+- move_task: put an existing task at start_at (it stays pinned there; its old time is gone).
+- add_slot: the SAME work again at another time (later today, tomorrow, Saturday...): task_id, start_at,
+  minutes. It stays ONE task (one chat, one history) with several times. Use it instead of create_task
+  whenever the work is already in OPEN TASKS or DONE RECENTLY.
 - add_steps: add steps to an existing task. drop_task / defer_task (until YYYY-MM-DD): remove / postpone one.
 - set_reminder: remind_min before an existing task (alarm=true to ring like an alarm); see REMINDERS.
 - create_goal: ONLY for a habit or skill they'll keep up for months (an instrument, a language, fitness,
@@ -127,11 +130,21 @@ state, links), in their words, 1-3 sentences, so the task page keeps it. "" if n
   ("HH:MM") only if they named a fixed time that should repeat.
 - update_goal / drop_goal: change or remove an existing goal (goal_slug + per_week/minutes, or days/start).
   Use these to clean up the timeline, e.g. a goal that mixes two things becomes drop_goal + two new items.
+- block_time: a time they're busy or away that repeats ("I walk 6:30-7:30 every evening", "dinner till 9:30",
+  "gym Mon/Wed 7 am", "college 9-4 weekdays"): title, start "HH:MM", minutes, days (all days if every day).
+  Nothing gets planned there from then on. Use it whenever they tell you when they're NOT available, even if
+  they also say "no need to change today": it keeps every future plan out of that time.
+- unblock_time: they're free again at a time they blocked (title as listed in BUSY).
 - fill_free: they want the rest of their free time filled with worthwhile things.
 - start_plan: a big multi-step project to break down over weeks (title, deadline).
 
 When they share an interest or a wish without asking to schedule it ("I'm into research, I want to publish
 a paper"), remember it and ask whether to plan it; don't create tasks yet.
+Never create a task that is already in OPEN TASKS or DONE RECENTLY (same work, even if they add details):
+use update_task (notes, minutes), move_task (a new time instead of the old) or add_slot (another time as well).
+A long-term goal made from an existing task keeps that task as today's session (create_goal with the same title).
+In reply, never mention ids ("#31"); name things by title. Say the times you chose in words. Never put anything inside BUSY times or on top of a fixed item;
+if the time they want is taken, say what's there and offer the nearest FREE time (the app asks before applying).
 Only act on what they asked in this conversation. Never create work they didn't ask for, and never turn
 their profile into tasks on your own. Dates: use DATES ("tomorrow" is the date shown for tomorrow).
 A part of the day without a length ("in the morning") means a 2-3 hour block; otherwise use what they said.
@@ -159,7 +172,8 @@ CLAIM = re.compile(r"\b(i've|i have|i'll|i will|let me|i'm going to)\b[^.?!]{0,4
 HISTORY = 14
 HUMAN = {"create_task": "Add", "update_task": "Change", "move_task": "Move", "add_steps": "Add steps to",
          "drop_task": "Remove", "defer_task": "Postpone", "set_reminder": "Remind", "create_goal": "New goal", "update_goal": "Change goal",
-         "drop_goal": "Remove goal", "fill_free": "Fill free time", "start_plan": "Plan"}
+         "drop_goal": "Remove goal", "fill_free": "Fill free time", "start_plan": "Plan", "block_time": "Keep busy time",
+         "unblock_time": "Free up", "add_slot": "Add a time for"}
 
 
 # ------------------------------------------------------------------------------------------- sessions
@@ -182,10 +196,17 @@ def focus_label(s: Session, cs: ChatSession) -> str:
 
 
 def open_session(s: Session, focus_kind: str = "general", focus_id: int | None = None, title: str | None = None) -> ChatSession:
-    """A new conversation about something; tasks and goals keep one session each (reused)."""
+    """A new conversation about something; tasks and goals keep one session each (reused). The same work under
+    another task row (an old copy, the same task done before) keeps the same chat too."""
     if focus_kind in ("task", "goal", "plan") and focus_id:
         cs = s.scalar(select(ChatSession).where(ChatSession.focus_kind == focus_kind, ChatSession.focus_id == focus_id)
                       .order_by(ChatSession.id.desc()).limit(1))
+        if cs is None and focus_kind == "task" and (t := s.get(Task, focus_id)) is not None:
+            same = [x.id for x in s.scalars(select(Task).where(Task.id != t.id)) if norm_title(x.title) == norm_title(t.title)]
+            cs = s.scalar(select(ChatSession).where(ChatSession.focus_kind == "task", ChatSession.focus_id.in_(same))
+                          .order_by(ChatSession.updated_at.desc()).limit(1)) if same else None
+            if cs is not None:
+                cs.focus_id = t.id  # the chat follows the work to its current task
         if cs is not None:
             cs.status = "open"
             return cs
@@ -243,6 +264,11 @@ def block_title(s: Session, b: Block) -> str:
 
 def days_text(days: list[int]) -> str:
     return tw.format([{"days": list(days), "start": "00:00", "end": "00:00"}]).rsplit(" ", 1)[0]
+
+
+def when_days(days: list[int]) -> str:
+    t = days_text(days)
+    return "every day" if t.lower() == "daily" else f"on {t}"
 
 
 def dates(now: datetime) -> str:
@@ -348,18 +374,106 @@ def _find_goal(s: Session, a: dict, focus: Goal | None) -> Goal | None:
     return focus
 
 
+def norm_title(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
+
+
+def same_task(s: Session, title: str) -> Task | None:
+    """The task that is this same work (same name, ignoring case and punctuation): open, or finished in the last
+    30 days (doing it again reopens it). Never make it twice: one task, one chat, many times."""
+    key = norm_title(title)
+    if not key:
+        return None
+    since = now_local() - timedelta(days=30)
+    rows = s.scalars(select(Task).where(Task.practice.is_(False), Task.status != "dropped").order_by(Task.id.desc()))
+    found = [t for t in rows if norm_title(t.title) == key and (t.status != "done" or (t.completed_at or since) >= since)]
+    return next((t for t in found if t.status != "done"), None) or (found[0] if found else None)
+
+
+def when_words(dt: datetime, now: datetime | None = None) -> str:
+    """"today 4:30 PM", "tomorrow 3:00 PM", "Sat 13 Dec 3:00 PM" (12-hour, like the apps)."""
+    now = now or now_local()
+    d = (dt.date() - now.date()).days
+    day = "today" if d == 0 else "tomorrow" if d == 1 else f"{dt:%a %d %b}"
+    return f"{day} {dt:%I:%M %p}".replace(" 0", " ")
+
+
+def span_words(a: datetime, b: datetime, now: datetime | None = None) -> str:
+    end = f"{b:%I:%M %p}".lstrip("0")
+    return f"{when_words(a, now)}–{end}" if a.strftime("%p") != b.strftime("%p") else f"{when_words(a, now)[:-3]}–{end}"
+
+
+def busy_anchor(s: Session, title: str) -> Anchor | None:
+    key = title.lower().strip()
+    rows = list(s.scalars(select(Anchor).where(Anchor.kind == "routine", Anchor.active.is_(True))))
+    return next((a for a in rows if a.title.lower() == key), None) or next((a for a in rows if key and key in a.title.lower()), None)
+
+
 def validate(s: Session, cs: ChatSession, raw: list[dict]) -> tuple[list[dict], list[str]]:
     """Normalise the model's actions; returns (valid actions with labels, reasons for anything dropped)."""
     now = now_local()
     focus_t = s.get(Task, cs.focus_id or 0) if cs.focus_kind == "task" else None
     focus_g = s.get(Goal, cs.focus_id or 0) if cs.focus_kind == "goal" else None
     out, skipped = [], []
-    for a in raw or []:
+    queue = list(raw or [])
+    while queue:
+        a = queue.pop(0)
         op = a.get("op")
         title = " ".join(str(a.get("title") or "").split())[:200]
         start = _when(a.get("start_at"), now)
         minutes = int(a.get("minutes") or 0)
         x: dict = {"op": op, "id": uuid.uuid4().hex[:8]}
+        if op == "create_task" and title and (dup := same_task(s, title)) is not None:
+            # the same work (made a minute ago in this chat, or done before): never a copy. A new time is
+            # another slot of that task; the same time just adds what's new (notes, minutes).
+            nb = next_block(s, dup.id, now)
+            at_same = start is not None and any(abs((a0 - start).total_seconds()) <= 5 * 60 for a0, _ in task_slots(dup)) or \
+                (start is not None and nb is not None and abs((nb.start_at - start).total_seconds()) <= 5 * 60)
+            if start and not at_same:
+                queue.insert(0, {"op": "add_slot", "task_id": dup.id, "start_at": a.get("start_at"), "minutes": minutes or dup.estimate_min})
+            if (a.get("notes") or "").strip() or (minutes and not start):
+                queue.insert(0, {"op": "update_task", "task_id": dup.id, "notes": a.get("notes") or "",
+                                 "minutes": 0 if start else minutes, "priority": a.get("priority") or ""})
+            if not start and dup.status == "done":
+                skipped.append(f"“{dup.title}” is already done; tell me when to do it again")
+            continue
+        if op == "add_slot":
+            t = s.get(Task, int(a.get("task_id") or 0)) if a.get("task_id") else None  # a finished task may be done again
+            if t is None or t.status == "dropped":
+                t = _find_task(s, a, focus_t) or (same_task(s, title) if title else None)
+            if t is None or start is None:
+                skipped.append(f"couldn't add a time for “{title or a.get('task_id')}”")
+                continue
+            mins = max(5, min(480, minutes or t.estimate_min or 30))
+            x.update(task_id=t.id, title=t.title, start_at=start.isoformat(), minutes=mins,
+                     label=f"Also do “{t.title}” {span_words(start, start + timedelta(minutes=mins), now)}")
+            out.append(x)
+            continue
+        if op == "block_time":
+            try:
+                st = clock(a["start"]) if a.get("start") else (f"{start:%H:%M}" if start else None)
+            except ValueError:
+                st = None
+            if not st:
+                skipped.append(f"a busy time without a start (“{title or 'busy'}”)")
+                continue
+            days = sorted({DAYS.index(d) for d in a.get("days") or [] if d in DAYS}) or list(range(7))
+            mins = max(5, min(720, minutes or 60))
+            name = title or "Busy"
+            old = busy_anchor(s, name)
+            end = (datetime.combine(now.date(), time.fromisoformat(st)) + timedelta(minutes=mins)).time()
+            x.update(title=name, start=st, minutes=mins, days=days, anchor_id=old.id if old else None,
+                     label=f"Keep {st}–{end:%H:%M} free {when_days(days)} for “{name}” (nothing gets planned then)")
+            out.append(x)
+            continue
+        if op == "unblock_time":
+            an = busy_anchor(s, title)
+            if an is None:
+                skipped.append(f"couldn't find the busy time “{title}”")
+                continue
+            x.update(anchor_id=an.id, title=an.title, label=f"Free up “{an.title}” ({an.start_time:%H:%M} {when_days(an.days)})")
+            out.append(x)
+            continue
         if op == "create_task":
             if not title:
                 skipped.append("a new task without a name")
@@ -380,6 +494,9 @@ def validate(s: Session, cs: ChatSession, raw: list[dict]) -> tuple[list[dict], 
                 if start is None:
                     skipped.append(f"no time given to move “{t.title}”")
                     continue
+                nb = next_block(s, t.id, now)
+                if nb is not None and abs((nb.start_at - start).total_seconds()) <= 5 * 60 and (not minutes or minutes == t.remaining_min):
+                    continue  # it's already there: not a change (the model sometimes restates the plan)
                 x["op"], x["start_at"] = "move_task", start.isoformat()
                 x["label"] = f"Move “{t.title}” to {start:%a %H:%M}"
                 if minutes:
@@ -478,17 +595,20 @@ def clock(text: str) -> str:
     return _clock(text)
 
 
+def _key(a: dict) -> str:
+    """What an action is about: a later action on the same thing replaces the earlier one."""
+    if a.get("task_id"):
+        return f"t{a['task_id']}:{'drop' if a['op'] == 'drop_task' else 'edit'}"
+    if a.get("goal_id"):
+        return f"g{a['goal_id']}"
+    return f"{a['op']}:{(a.get('title') or '').lower()}"
+
+
 def merge(draft: list[dict], new: list[dict]) -> list[dict]:
     """A later action on the same thing replaces the pending one ("make it 3 pm instead")."""
-    def key(a: dict) -> str:
-        if a.get("task_id"):
-            return f"t{a['task_id']}:{'drop' if a['op'] == 'drop_task' else 'edit'}"
-        if a.get("goal_id"):
-            return f"g{a['goal_id']}"
-        return f"{a['op']}:{(a.get('title') or '').lower()}"
-    out = {key(a): a for a in draft}
+    out = {_key(a): a for a in draft}
     for a in new:
-        out[key(a)] = a
+        out[_key(a)] = a
     return list(out.values())
 
 
@@ -522,13 +642,50 @@ def execute(s: Session, actions: list[dict]) -> dict:
 
     now = now_local()
     zone = now.tzinfo
-    undo: dict = {"created_tasks": [], "created_goals": [], "tasks": {}, "anchors": {}, "goals": {}}
+    undo: dict = {"created_tasks": [], "created_goals": [], "created_anchors": [], "tasks": {}, "anchors": {}, "goals": {}}
 
     def keep_task(t: Task) -> None:
         undo["tasks"].setdefault(str(t.id), _snap(t, TASK_FIELDS))
 
     for a in actions:
         op = a["op"]
+        if op == "block_time":  # a routine anchor: the planner routes everything around it, every listed day
+            an = s.get(Anchor, a["anchor_id"]) if a.get("anchor_id") else None
+            if an is not None:
+                undo["anchors"].setdefault(str(an.id), _snap(an, ANCHOR_FIELDS))
+                an.start_time, an.duration_min, an.days, an.active = time.fromisoformat(a["start"]), a["minutes"], a["days"], True
+            else:
+                an = Anchor(kind="routine", title=a["title"], start_time=time.fromisoformat(a["start"]), duration_min=a["minutes"],
+                            days=a["days"], why="you said you're busy then")
+                s.add(an)
+                s.flush()
+                undo["created_anchors"].append(an.id)
+            a["anchor_id"] = an.id
+            continue
+        if op == "add_slot":  # one task, several exact times (planner.task_slots)
+            t = s.get(Task, a["task_id"])
+            if t is None:
+                continue
+            keep_task(t)
+            undo["tasks"][str(t.id)]["context"] = dict(t.context or {})
+            now_ = now_local()
+            slots = [{"start": a0.isoformat(), "minutes": int((b0 - a0).total_seconds() // 60)} for a0, b0 in task_slots(t) if b0 > now_]
+            slots.append({"start": a["start_at"], "minutes": a["minutes"]})
+            slots.sort(key=lambda z: z["start"])
+            t.context = {**(t.context or {}), "_slots": slots}
+            t.fixed = True
+            t.not_before = datetime.fromisoformat(slots[0]["start"])
+            t.remaining_min = sum(z["minutes"] for z in slots)
+            t.estimate_min = max(t.estimate_min, t.remaining_min)
+            t.max_block_min = max(z["minutes"] for z in slots)
+            if t.status == "done":  # doing it again: same task, reopened
+                t.status, t.completed_at = "pending", None
+            continue
+        if op == "unblock_time":
+            if (an := s.get(Anchor, a["anchor_id"])) is not None:
+                undo["anchors"].setdefault(str(an.id), _snap(an, ANCHOR_FIELDS))
+                an.active = False
+            continue
         if op == "create_task":
             start = datetime.fromisoformat(a["start_at"]) if a.get("start_at") else None
             deadline = datetime.combine(date.fromisoformat(a["deadline"]), time(22, 0), zone) if a.get("deadline") else None
@@ -600,6 +757,10 @@ def execute(s: Session, actions: list[dict]) -> dict:
             s.flush()
             a["goal_id"] = g.id
             undo["created_goals"].append(g.id)
+            if (t := same_task(s, a["title"])) is not None and t.goal_id is None:
+                keep_task(t)
+                undo["tasks"][str(t.id)]["goal_id"] = None
+                t.goal_id = g.id
             undo["created_tasks"] += goalsessions.ensure(s, g)
         elif op == "create_goal":
             p = {"kind": "goal", "title": a["title"], "why": a.get("why", ""), "days": a["days"], "start": a["start"],
@@ -609,6 +770,10 @@ def execute(s: Session, actions: list[dict]) -> dict:
             g = s.scalar(select(Goal).order_by(Goal.id.desc()).limit(1))
             a["goal_id"] = g.id
             undo["created_goals"].append(g.id)
+            if (t := same_task(s, a["title"])) is not None and t.goal_id is None:
+                keep_task(t)  # the task you already have is this goal's session on its day (no double)
+                undo["tasks"][str(t.id)]["goal_id"] = None
+                t.goal_id = g.id
         elif op in ("update_goal", "drop_goal"):
             g = s.get(Goal, a["goal_id"])
             if g is None:
@@ -681,18 +846,29 @@ def report(s: Session, actions: list[dict], out) -> list[dict]:
     lines = []
     for a in actions:
         op, ok, text = a["op"], True, a["label"]
-        if op in ("create_task", "move_task", "update_task", "add_steps") and a.get("task_id"):
+        if op in ("create_task", "move_task", "update_task", "add_steps", "add_slot") and a.get("task_id"):
             t = s.get(Task, a["task_id"])
             nb = next_block(s, t.id, now) if t else None
             want = datetime.fromisoformat(a["start_at"]) if a.get("start_at") else None
             if nb is None and op in ("create_task", "move_task"):
-                ok, text = False, f"“{t.title}”: no room for it in the next 7 days; open it to choose what gives way"
+                ok, op, text = False, "taken", f"“{t.title}”: no room for it in the next 7 days; tell me what should give way"
+            elif op == "add_slot":
+
+                times = [span_words(a0, b0, now) for a0, b0 in task_slots(t) if b0 > now] if t else []
+                text = f"“{t.title}” is one task at {len(times)} times: " + "; ".join(times)
             elif nb is not None and want and abs((nb.start_at - want).total_seconds()) > 5 * 60:
-                ok, text = False, (f"“{t.title}”: {want:%a %H:%M} was taken by something that can't move, "
-                                   f"so it's at {nb.start_at:%a %H:%M}–{nb.end_at:%H:%M}")
+                there = what_is_at(s, want, want + timedelta(minutes=t.remaining_min), t.id)
+                ok, op, text = False, "taken", (f"“{t.title}”: {when_words(want, now)} is taken" + (f" by {there}" if there else " by something that can't move")
+                                                + f". Nearest free: {span_words(nb.start_at, nb.end_at, now)}. Apply to put it there, or tell me what to change")
+            elif nb is not None and op == "create_task" and want is None and nb.start_at.date() > now.date() + timedelta(days=1):
+                ok, op, text = False, "taken", (f"“{t.title}”: the first time it fits is {span_words(nb.start_at, nb.end_at, now)} "
+                                                "(today and tomorrow are full). Apply to put it there, or tell me a time")
+            elif nb is not None and op in ("create_task", "move_task") and (busy := busy_overlap(s, nb.start_at, nb.end_at)):
+                ok, op, text = False, "taken", (f"“{t.title}” at {span_words(nb.start_at, nb.end_at, now)} is during “{busy}”, when you said you're busy. "
+                                                "Apply anyway, or tell me another time")
             elif nb is not None and op in ("create_task", "move_task", "update_task"):
                 verb = {"create_task": "Added", "move_task": "Moved", "update_task": "Updated"}[op]
-                text = f"{verb} “{t.title}”: {nb.start_at:%a %H:%M}–{nb.end_at:%H:%M}"
+                text = f"{verb} “{t.title}”: {span_words(nb.start_at, nb.end_at, now)}"
             elif op == "add_steps":
                 text = f"Added {len(a['steps'])} steps to “{t.title}”"
         elif op == "set_reminder":
@@ -707,16 +883,24 @@ def report(s: Session, actions: list[dict], out) -> list[dict]:
             when = sorted(b.start_at for t in goalsessions.sessions(s, g) if t.status not in ("done", "dropped")
                           if (b := next_block(s, t.id, now)) is not None)
             text = (f"{'New goal' if op == 'create_goal' else 'Goal'} “{g.title}”: {goalsessions.describe(s, g)}"
-                    + (f"; this week: {', '.join(f'{w:%a %H:%M}' for w in when)}" if when else "; no room left this week"))
+                    + (f"; this week: {', '.join(when_words(w, now) for w in when)}" if when else "; no room left this week"))
         elif op in ("create_goal", "update_goal"):
             g = s.get(Goal, a.get("goal_id") or 0)
             an = s.scalar(select(Anchor).where(Anchor.goal_id == g.id, Anchor.active.is_(True)).limit(1)) if g else None
-            text = (f"{'New goal' if op == 'create_goal' else 'Goal'} “{g.title}”: {days_text(an.days)} "
-                    f"{an.start_time:%H:%M}, {an.duration_min} min") if an else a["label"]
+            nxt = s.scalar(select(Block).where(Block.anchor_id == an.id, Block.status == "planned", Block.start_at > now)
+                           .order_by(Block.start_at).limit(1)) if an else None
+            text = (f"{'New goal' if op == 'create_goal' else 'Goal'} “{g.title}”: {days_text(an.days).lower()} at "
+                    f"{an.start_time:%I:%M %p}".replace(" at 0", " at ") + f", {an.duration_min} min"
+                    + (f"; next session {when_words(nxt.start_at, now)}" if nxt else "")
+                    + ". Any day's time can be changed: just tell me") if an else a["label"]
         elif op == "drop_goal":
             text = f"Removed goal “{a['title']}” and its future slots"
         elif op == "start_plan":
             text = f"Started a plan for “{a['title']}”: open Plans to pick how to do it"
+        elif op == "block_time":
+            text = a["label"].replace("Keep", "Kept", 1).replace(" (nothing gets planned then)", ": nothing gets planned then")
+        elif op == "unblock_time":
+            text = a["label"].replace("Free up", "Freed up", 1)
         lines.append({"text": text, "ok": ok, "op": op, "task_id": a.get("task_id"), "goal_id": a.get("goal_id")})
     touched = {a.get("task_id") for a in actions}
     moved = [m for m in (getattr(out, "moved", None) or []) if m.get("task_id") not in touched]
@@ -730,6 +914,78 @@ def report(s: Session, actions: list[dict], out) -> list[dict]:
         lines.append({"text": "To make room: " + "; ".join(f"“{m['title']}” now {datetime.fromisoformat(m['to']):%a %H:%M}"
                                                          for m in moved), "ok": True, "op": "moved"})
     return lines
+
+
+def in_words(lines: list[dict]) -> str:
+    """The result lines as one sentence for the message itself (the card lists them too)."""
+    parts = [ln["text"].rstrip(".") for ln in lines if ln.get("text")][:4]
+    return (". ".join(parts) + ".") if parts else ""
+
+
+IDS = re.compile(r"\b(?:task\s*)?#(\d+)\b", re.I)
+
+
+def name_ids(s: Session, text: str) -> str:
+    """"task #31" → "“Ecommerce platform work”": ids mean nothing to a person."""
+    def sub(m: re.Match) -> str:
+        t = s.get(Task, int(m.group(1)))
+        return f"“{t.title}”" if t else "it"
+    return IDS.sub(sub, text or "")
+
+
+def merge_duplicate_chats(s: Session, prefer: int | None = None) -> int:
+    """One chat per piece of work: chats about the same task (by name, including old copies) or the same goal are
+    merged into the newest one, messages kept in order. Returns how many chats were folded in."""
+    groups: dict[str, list[ChatSession]] = {}
+    for cs in s.scalars(select(ChatSession).where(ChatSession.focus_kind.in_(("task", "goal"))).order_by(ChatSession.id)):
+        if cs.focus_kind == "task":
+            t = s.get(Task, cs.focus_id or 0)
+            key = f"task:{norm_title(t.title)}" if t else f"task#{cs.focus_id}"
+        else:
+            key = f"goal:{cs.focus_id}"
+        groups.setdefault(key, []).append(cs)
+    folded = 0
+    for rows in groups.values():
+        if len(rows) < 2:
+            continue
+        def alive(c: ChatSession) -> bool:
+            t = s.get(Task, c.focus_id or 0) if c.focus_kind == "task" else None
+            return c.focus_kind != "task" or (t is not None and t.status != "dropped")
+        best = max(rows, key=lambda c: (alive(c), c.updated_at or c.created_at, c.id))
+        keep = next((c for c in rows if c.id == prefer), best)  # the chat you're in stays (it follows the live task)
+        if keep is not best and best.focus_kind == "task" and alive(best):
+            keep.focus_id = best.focus_id
+        for c in rows:
+            if c.id == keep.id:
+                continue
+            for m in s.scalars(select(ChatMessage).where(ChatMessage.session_id == c.id)):
+                m.session_id = keep.id
+            if c.draft and not keep.draft:
+                keep.draft = c.draft
+            s.flush()
+            s.delete(c)
+            folded += 1
+    s.flush()
+    return folded
+
+
+def what_is_at(s: Session, a: datetime, b: datetime, skip_task: int | None = None) -> str:
+    """The planned thing(s) in [a, b), by name ("“Walk & dinner”")."""
+    rows = [x for x in s.scalars(select(Block).where(Block.status.in_(("planned", "active")), Block.start_at < b, Block.end_at > a))
+            if x.task_id != skip_task]
+    names = list(dict.fromkeys(f"“{block_title(s, x)}” ({x.start_at:%H:%M}–{x.end_at:%H:%M})" for x in rows))
+    return ", ".join(names[:2])
+
+
+def busy_overlap(s: Session, a: datetime, b: datetime) -> str | None:
+    """A busy time (routine) that overlaps [a, b) on that day, even if the planner let a pinned task win."""
+    for an in s.scalars(select(Anchor).where(Anchor.kind == "routine", Anchor.active.is_(True))):
+        if a.weekday() not in (an.days or []):
+            continue
+        st = datetime.combine(a.date(), an.start_time, a.tzinfo)
+        if st < b and st + timedelta(minutes=an.duration_min) > a:
+            return an.title
+    return None
 
 
 def _run(s: Session, actions: list[dict]):
@@ -755,11 +1011,15 @@ def apply(s: Session, cs: ChatSession, actions: list[dict], read: list[str] | No
     from tempus.services.taskchat import log
 
     acts, undo, out = _run(s, actions)
+    if any(a["op"] in ("drop_task", "add_slot") for a in acts):
+        merge_duplicate_chats(s, prefer=cs.id)
     lines = report(s, acts, out)
     for ln in lines:
         log(s, "changed", ln["text"] + " (from chat)", ln.get("task_id"))
     cs.draft = None
-    head = "Done." if all(ln["ok"] for ln in lines) else "Done, with one thing to check:"
+    words = in_words(lines)
+    head = (f"Done: {words}" if words else "Done.") if all(ln["ok"] for ln in lines) else \
+        (f"Done, with one thing to check: {words}" if words else "Done, with one thing to check:")
     return _say(s, cs, head, {"kind": "changes", "status": "applied", "lines": lines, "actions": acts, "undo": undo,
                               "trace": trace(read or [], acts)})
 
@@ -773,6 +1033,9 @@ def undo(s: Session, cs: ChatSession, msg: ChatMessage) -> ChatMessage:
     for tid in u.get("created_tasks", []):
         if (t := s.get(Task, tid)) is not None:
             t.status = "dropped"
+    for aid in u.get("created_anchors", []):
+        if (an := s.get(Anchor, aid)) is not None:
+            an.active = False
     for gid in u.get("created_goals", []):
         if (g := s.get(Goal, gid)) is not None:
             g.status = "dropped"
@@ -1023,7 +1286,7 @@ def turn(s: Session, cs: ChatSession, text: str, mode: str = "auto") -> list[Cha
     learned = profile.remember(s, r.get("remember") or [], source="chat")
     if learned:
         st.add("learn", "; ".join(learned))
-    reply = (r.get("reply") or "").strip()
+    reply = name_ids(s, (r.get("reply") or "").strip())
     note = (" (I skipped " + "; ".join(skipped) + ".)") if skipped else ""
     tail = (" Noted in your profile: " + "; ".join(x.split(": ", 1)[1] for x in learned) + ".") if learned else ""
     if not actions:
@@ -1033,19 +1296,37 @@ def turn(s: Session, cs: ChatSession, text: str, mode: str = "auto") -> list[Cha
                      {"kind": "info", "trace": trace(used, []), "pipeline": st.rows})]
     if CLAIM.search(reply):
         reply = ""
-    if any(ln.get("op") == "clash" for ln in lines):  # still pushing something fixed aside: never automatic
+    # touching a task they didn't mention (the model restating or "tidying" the plan) never happens on its own
+    said_words = set(norm_title(text).split())
+    focus_ids = {cs.focus_id if cs.focus_kind == "task" else None, target.id if target else None}
+    stray = [a for a in actions if a["op"] in ("move_task", "drop_task", "defer_task", "update_task", "add_slot")
+             and a.get("task_id") not in focus_ids and not (set(norm_title(a.get("title") or "").split()) & said_words)]
+    if stray:
         mode = "ask"
-        st.add("hold", "a fixed item would move: waiting for Apply")
+        st.add("hold", "changes to tasks you didn't mention: " + "; ".join(a["title"] for a in stray)[:200])
+    if any(ln.get("op") in ("clash", "taken") for ln in lines):
+        # the time they wanted is taken (or busy, or something fixed would move): never decide that alone
+        mode = "ask"
+        st.add("hold", "the asked-for time isn't free: asking first")
+        if not reply:
+            reply = "That time isn't free."
     # 6 apply (or wait for Apply) and report from the real schedule
     if mode == "ask":
         cs.draft = {"actions": merge((cs.draft or {}).get("actions") or [], actions)}
         lines = preview(s, cs.draft["actions"])
         st.add("preview", f"{len(cs.draft['actions'])} change(s) waiting for Apply")
-        return [_say(s, cs, (reply or "Here's what I'd change.") + " Press Apply to do it." + note + tail,
+        words = in_words(lines)
+        text_out = (reply + "\n\n" if reply else "") + (f"Here's what I'd do: {words}\n" if words else "")
+        return [_say(s, cs, text_out + "Press Apply to do it, or tell me what to change." + note + tail,
                      {"kind": "changes", "status": "pending", "lines": lines, "actions": cs.draft["actions"],
                       "trace": trace(used, cs.draft["actions"]), "pipeline": st.rows})]
     out = [_say(s, cs, reply + note + tail)] if (reply or note or tail) else []
-    done = apply(s, cs, merge((cs.draft or {}).get("actions") or [], actions), read=used)
+    # only what this message asked for is applied; anything else still waiting keeps waiting for Apply
+    new_keys = {_key(a) for a in actions}
+    waiting = [a for a in (cs.draft or {}).get("actions") or [] if _key(a) not in new_keys]
+    done = apply(s, cs, actions, read=used)
+    if waiting:
+        cs.draft = {"actions": waiting}
     st.add("apply", f"{len(done.card['lines'])} result(s) read back from the schedule")
     done.card = {**done.card, "pipeline": st.rows}
     out.append(done)

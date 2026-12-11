@@ -53,7 +53,7 @@ export interface ChecklistItem { id: string; title: string; done: boolean; notes
 export interface TaskOption { key: string; label: string; detail: string; kind: string; minutes: number; until: string; chosen?: boolean }
 export interface ChangeRow { id: string; field: string; label: string; key?: string; from?: unknown; to: unknown }
 export interface ChangeSet {
-  status: "proposed" | "applied" | "discarded"; rows: ChangeRow[]; consequence?: string; applied?: string[];
+  status: "proposed" | "applied" | "discarded" | "revised"; rows: ChangeRow[]; consequence?: string; applied?: string[];
   before?: { start_at: string; end_at: string }[]; after?: { start_at: string; end_at: string }[];
 }
 export interface Comment {
@@ -143,7 +143,13 @@ export interface ActivityDay { available: boolean; reason?: string; events: { st
 export interface Journal { goal: string; date: string; exists: boolean; did_today: string; next_ideas: string }
 
 // ---------------------------------------------------------------- formatting
-export const hm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+// 12-hour clock everywhere ("2:30 PM"); hourLabel for axis ticks ("6 AM", "12 PM").
+export const clock12 = (d: Date) => d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
+export const hm = (iso: string) => clock12(new Date(iso));
+export const hourLabel = (h: number) => {
+  const hh = ((Math.floor(h) % 24) + 24) % 24;
+  return `${hh % 12 === 0 ? 12 : hh % 12} ${hh < 12 ? "AM" : "PM"}`;
+};
 export const mins = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}` : `${m}m`);
 export const pct = (x: number) => `${Math.round(x * 100)}%`;
 export const today = () => new Date().toLocaleDateString("en-CA");

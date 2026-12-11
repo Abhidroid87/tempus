@@ -35,10 +35,14 @@ import java.util.Calendar
 fun HomeScreen(repo: Repository, snap: Snapshot, act: (String, suspend () -> Unit) -> Unit, open: (Long?) -> Unit,
                onSettings: () -> Unit, onSync: () -> Unit, onAllTasks: () -> Unit, onActivity: () -> Unit) {
     val now = rememberNow()
+    Box(Modifier.fillMaxSize()) {
+    SpaceBackdrop()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Header(repo, snap, onSettings, onSync, onActivity)
+        SkyDome(snap.blocks, now, lat = snap.appearance.sky?.lat, lon = snap.appearance.sky?.lon)
         NotificationOptIn()
+        FullScreenCheck(repo)
         if (snap.pc.schema_behind.isNotEmpty() || repo.settings.missingTables.isNotBlank() || repo.settings.blockedOps.isNotBlank()) StatusCard(Status.Paused, Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Your Supabase needs an update", fontWeight = FontWeight.SemiBold, color = Status.Paused)
@@ -51,6 +55,7 @@ fun HomeScreen(repo: Repository, snap: Snapshot, act: (String, suspend () -> Uni
         snap.day?.let { YourDayCard(it, act, repeat = { items -> repo.repeatDay(items) }) { r, h, t, n -> repo.reviewDay(r, h, t, n) } }
         snap.nudge?.let { n ->
             NudgeCard(n, onOpenTask = { open(it) }, onUse = { sg -> act("Added to your free time") { repo.useFreeTime(n, sg) } },
+                onWhy = { r -> act("Thanks. Tempus will plan around it") { repo.skipBlock(n.block_id, n.task_id, r) } },
                 onChat = { act("Let's plan it in Chat") { repo.answerNudge(n.id, "accepted") }; UiRequests.chat.value = if (n.kind == "checkin") "Right now I'm " else "I'm free now. Help me plan how to use this time well." }) { a ->
                 act("Thanks, noted") { repo.answerNudge(n.id, a) }
             }
@@ -58,6 +63,7 @@ fun HomeScreen(repo: Repository, snap: Snapshot, act: (String, suspend () -> Uni
         TodayTasks(snap, now, open, onAllTasks)
         RewardCard(repo, snap, now, act)
         Spacer(Modifier.height(110.dp)) // room for the floating navigation
+    }
     }
 }
 
@@ -210,7 +216,7 @@ private fun MorningPlan(repo: Repository, snap: Snapshot, now: Long, act: (Strin
     var accepted by remember(day.date) { mutableStateOf(prefs.flag(key)) }
     val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     if (accepted || hour >= 14 || day.blocks == 0) return
-    SoftCard(Modifier.fillMaxWidth(), color = Brand.Violet) {
+    SoftCard(Modifier.fillMaxWidth(), color = Color(0xFF0F3D28)) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("✨ Tempus planned your day", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
             Text(day.summary, color = Color.White, fontSize = 15.sp)
@@ -218,7 +224,7 @@ private fun MorningPlan(repo: Repository, snap: Snapshot, now: Long, act: (Strin
             Text("Are you in?", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = { prefs.setFlag(key); accepted = true; act("Let's go") { repo.acceptDay(day.summary) } },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Brand.Violet)) { Text("I'm in") }
+                    colors = ButtonDefaults.buttonColors(containerColor = Brand.Violet, contentColor = Brand.OnAccent)) { Text("I'm in") }
                 OutlinedButton(onClick = { UiRequests.chat.value = "Let's adjust today's plan: " }, border = androidx.compose.foundation.BorderStroke(1.dp, Color.White),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)) { Text("Adjust") }
             }
@@ -228,7 +234,8 @@ private fun MorningPlan(repo: Repository, snap: Snapshot, now: Long, act: (Strin
 
 @Composable
 private fun TodayTasks(snap: Snapshot, now: Long, open: (Long?) -> Unit, onAll: () -> Unit) {
-    val today = snap.blocks.filter { it.kind != "routine" && it.task_id != null && sameDay(ms(it.start_at), now) }
+    // tasks and goal sessions (a goal's slot is part of today too)
+    val today = snap.blocks.filter { it.kind != "routine" && (it.task_id != null || it.kind == "goal") && sameDay(ms(it.start_at), now) }
     val groups = listOf(
         "To do" to today.filter { Status.of(it, now) == Status.Planned },
         "In progress" to today.filter { it.status in setOf("active", "paused") },
@@ -246,7 +253,7 @@ private fun TodayTasks(snap: Snapshot, now: Long, open: (Long?) -> Unit, onAll: 
         }
         val list = groups[sel].second
         if (list.isEmpty()) Text("Nothing here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        list.forEach { b -> TaskCard(snap, b) { open(b.task_id) } }
+        list.forEach { b -> TaskCard(snap, b) { if (b.task_id != null) open(b.task_id) else b.goal_slug?.let { UiRequests.goal.value = it } } }
     }
 }
 
@@ -291,4 +298,32 @@ fun TaskCard(snap: Snapshot, b: RBlock, onClick: () -> Unit) {
 fun sameDay(a: Long, b: Long): Boolean {
     val z = java.time.ZoneId.systemDefault()
     return java.time.Instant.ofEpochMilli(a).atZone(z).toLocalDate() == java.time.Instant.ofEpochMilli(b).atZone(z).toLocalDate()
+}
+
+
+/** Block-start alarms need "full-screen" permission (Android 14+ can switch it off): without it they're only a
+ *  banner. Shown on Home until it's allowed; re-checked when you come back from the settings screen. */
+@Composable
+private fun FullScreenCheck(repo: Repository) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var allowed by remember { mutableStateOf(app.tempus.live.Reminders.canFullScreen(ctx)) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) allowed = app.tempus.live.Reminders.canFullScreen(ctx)
+        }
+        lifecycle.lifecycle.addObserver(obs)
+        onDispose { lifecycle.lifecycle.removeObserver(obs) }
+    }
+    if (allowed || repo.settings.startAlarm == "off") return
+    StatusCard(Status.Paused, Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Alarms can't pop up on your screen", fontWeight = FontWeight.SemiBold, color = Status.Paused)
+            Text("Android has full-screen alarms off for Tempus, so a block start is only a small banner. Allow it so the alarm shows over everything with Start, Snooze and Stop.", fontSize = 13.sp)
+            androidx.compose.material3.OutlinedButton(onClick = {
+                ctx.startActivity(android.content.Intent("android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT",
+                    android.net.Uri.parse("package:" + ctx.packageName)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }) { Text("Allow full-screen alarms") }
+        }
+    }
 }

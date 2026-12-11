@@ -10,7 +10,7 @@ import { NudgeCard } from "./NudgeCard";
 import { cn } from "./ui";
 
 const KIND = {
-  advised: { icon: Lightbulb, tint: "bg-accent text-paper", label: "Feedback" },
+  advised: { icon: Lightbulb, tint: "bg-accent text-on-accent", label: "Feedback" },
   created: { icon: Plus, tint: "bg-a-health/15 text-a-health", label: "Added" },
   changed: { icon: RefreshCw, tint: "bg-a-work/15 text-a-work", label: "Changed" },
   learned: { icon: PencilLine, tint: "bg-a-learning/15 text-a-learning", label: "Learned" },
@@ -58,7 +58,7 @@ export function AiBell({ version, onChanged, onChat }: { version: number; onChan
     <div className="relative" ref={box}>
       <button aria-label="Notifications" className="relative rounded-full p-2 hover:bg-hover" onClick={() => setOpen(!open)}>
         {unseen ? <BellRing size={16} /> : <Bell size={16} />}
-        {unseen > 0 && <span className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-semibold text-paper">{unseen}</span>}
+        {unseen > 0 && <span className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-semibold text-on-accent">{unseen}</span>}
       </button>
       {open && (
         <div className="absolute right-0 z-40 mt-2 w-[24rem] max-w-[calc(100vw-2rem)] rounded-2xl border border-line bg-paper p-3 shadow-2xl">

@@ -43,7 +43,7 @@ export function AnalyticsView({ version }: { version: number }) {
           {d?.days.map((x) => (
             <div key={x.date} className="flex h-full flex-1 flex-col justify-end" title={`${x.date}\nplanned ${mins(x.planned_min)} · done ${mins(x.done_min)} · PC ${mins(x.pc_active_min)} · distracted ${mins(x.distracted_min)}`}>
               <div className="flex items-end gap-[2px]">
-                {[["bg-accent/30", x.planned_min], ["bg-accent", x.done_min], ["bg-active", x.pc_active_min], ["bg-[#EF9A9A]", x.distracted_min]].map(([c, v], i) => (
+                {[["bg-accent/30", x.planned_min], ["bg-accent", x.done_min], ["bg-s-progress", x.pc_active_min], ["bg-s-missed/80", x.distracted_min]].map(([c, v], i) => (
                   <div key={i} className={cn("flex-1 rounded-t-sm", c as string)} style={{ height: `${((v as number) / top) * 160}px` }} />
                 ))}
               </div>
@@ -53,7 +53,7 @@ export function AnalyticsView({ version }: { version: number }) {
         </div>
         <p className="mt-2 flex flex-wrap gap-3 text-[11px] text-muted">
           <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-accent/30" />Planned</span><span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-accent" />Done</span>
-          <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-active" />PC active (not AFK)</span><span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-[#EF9A9A]" />Distracting apps</span>
+          <span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-s-progress" />PC active (not AFK)</span><span><i className="mr-1 inline-block h-2 w-2 rounded-sm bg-s-missed/80" />Distracting apps</span>
         </p>
       </Card>
 
@@ -72,7 +72,7 @@ export function AnalyticsView({ version }: { version: number }) {
             {heat.map((row, di) => [
               <span key={`l${di}`} className="self-center">{DAYS[di]}</span>,
               ...row.map((n, hi) => <div key={`${di}-${hi}`} title={`${DAYS[di]} ${hi * 2}:00–${hi * 2 + 2}:00 · ${n} pause(s)`}
-                className="aspect-square rounded-[3px]" style={{ background: n ? `rgba(229,83,75,${0.15 + 0.85 * (n / hot)})` : "var(--color-hover)" }} />),
+                className="aspect-square rounded-[3px]" style={{ background: n ? `color-mix(in srgb, var(--color-s-missed) ${Math.round(20 + 80 * (n / hot))}%, transparent)` : "var(--color-hover)" }} />),
             ])}
           </div>
         </Card>
@@ -84,7 +84,7 @@ export function AnalyticsView({ version }: { version: number }) {
           <div className="flex h-36 items-end gap-1">
             {Array.from({ length: 24 }, (_, h) => p.energy_by_hour.find((e) => e.hour === h)).map((e, h) => (
               <div key={h} className="flex h-full flex-1 flex-col justify-end" title={e ? `${h}:00 · ${e.sessions} sessions · ${Math.round(e.smooth_share * 100)}% smooth · ran ${e.overrun}× planned` : `${h}:00 · no sessions`}>
-                <div className="rounded-t-sm" style={{ height: `${(e?.smooth_share ?? 0) * 110}px`, background: e ? `rgba(46,157,87,${0.35 + 0.65 * Math.min(1, e.sessions / 5)})` : "transparent" }} />
+                <div className="rounded-t-sm" style={{ height: `${(e?.smooth_share ?? 0) * 110}px`, background: e ? `color-mix(in srgb, var(--color-s-progress) ${Math.round(35 + 65 * Math.min(1, e.sessions / 5))}%, transparent)` : "transparent" }} />
                 <span className="mt-1 text-center text-[9px] text-muted">{h % 3 === 0 ? h : ""}</span>
               </div>
             ))}

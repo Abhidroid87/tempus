@@ -129,14 +129,14 @@ private fun ReviewSheet(onDismiss: () -> Unit, onSend: (Int, String?, List<Strin
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NudgeCard(n: app.tempus.data.RNudge, onOpenTask: (Long) -> Unit, onUse: (app.tempus.data.Suggestion) -> Unit = {},
-              onChat: () -> Unit = {}, onAnswer: (String) -> Unit) {
+              onChat: () -> Unit = {}, onWhy: (String) -> Unit = {}, onAnswer: (String) -> Unit) {
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val offers = n.kind in setOf("freetime", "coach", "checkin") // Tempus proposing how to use time
             Text(when (n.kind) {
                 "avoidance" -> "💡 Noticed something"; "freetime" -> "✨ Free time coming up"; "coach" -> "🧭 Tempus suggests"
-                "checkin" -> "⏱ What are you doing now?"; else -> "👣 Quick check-in"
+                "checkin" -> "⏱ What are you doing now?"; "why" -> "💬 Tempus is asking"; else -> "👣 Quick check-in"
             }, style = MaterialTheme.typography.labelLarge)
             Text(n.message, style = MaterialTheme.typography.bodyMedium)
             if (offers) n.suggestions.forEach { sg ->
@@ -149,12 +149,15 @@ fun NudgeCard(n: app.tempus.data.RNudge, onOpenTask: (Long) -> Unit, onUse: (app
             }
             if (n.evidence.isNotBlank()) Text("Noticed: ${n.evidence}", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (n.kind == "why") FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                app.tempus.data.WHY_REASONS.forEach { (k, l) -> AssistChip(onClick = { onWhy(k) }, label = { Text(l) }) }
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (offers) Button(onClick = onChat) { Text(if (n.kind == "checkin") "Tell Tempus" else "Let's plan it together") }
-                if (!offers) n.task_id?.let { id -> Button(onClick = { onAnswer("accepted"); onOpenTask(id) }) { Text("Talk it through") } }
+                if (!offers) n.task_id?.let { id -> Button(onClick = { onAnswer("accepted"); onOpenTask(id) }) { Text(if (n.kind == "why") "Explain in chat" else "Talk it through") } }
                 TextButton(onClick = { onAnswer("not_now") }) { Text(if (n.kind == "checkin") "I'm on a break" else "Not now") }
-                if (!offers) TextButton(onClick = { onAnswer("wrong") }) { Text("That's wrong") }
-                if (!offers) TextButton(onClick = { onAnswer("muted") }) { Text("Don't detect this") }
+                if (!offers && n.kind != "why") TextButton(onClick = { onAnswer("wrong") }) { Text("That's wrong") }
+                if (!offers && n.kind != "why") TextButton(onClick = { onAnswer("muted") }) { Text("Don't detect this") }
             }
         }
     }

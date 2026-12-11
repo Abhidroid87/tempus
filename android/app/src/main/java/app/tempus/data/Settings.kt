@@ -50,16 +50,19 @@ class Settings(ctx: Context) {
     var blockedOps: String get() = p.getString("blocked_ops", "") ?: ""; set(v) = p.edit().putString("blocked_ops", v).apply()
     /** Mirror tables this Supabase project doesn't have yet (skipped on the last sync). */
     var missingTables: String get() = p.getString("missing_tables", "") ?: ""; set(v) = p.edit().putString("missing_tables", v).apply()
-    /** How the running block shows: "media" (a now-playing card at the top of the shade) or "live" (Android 16 chip). */
-    var runningStyle: String get() = p.getString("running_style", "media") ?: "media"; set(v) = p.edit().putString("running_style", v).apply()
+    /** The one Tempus notification stays in the bar all the time (off: only while something is running or just happened). */
+    var hubAlways: Boolean get() = p.getBoolean("hub_always", true); set(v) = p.edit().putBoolean("hub_always", v).apply()
+    /** Sounds you picked (content:// URIs); "" = the phone's default, "silent" = no sound. */
+    var alarmTone: String get() = p.getString("alarm_tone", "") ?: ""; set(v) = p.edit().putString("alarm_tone", v).apply()
+    var chimeTone: String get() = p.getString("chime_tone", "") ?: ""; set(v) = p.edit().putString("chime_tone", v).apply()
+    /** Free-time alerts from the gaps the PC planned (they fire even when the PC is off). */
+    var notifyFree: Boolean get() = p.getBoolean("n_free", true); set(v) = p.edit().putBoolean("n_free", v).apply()
     /** "auto": the assistant changes things at once (Undo on the card); "ask": changes wait for Apply. */
     var chatMode: String get() = p.getString("chat_mode", "auto") ?: "auto"; set(v) = p.edit().putString("chat_mode", v).apply()
     /** Full-screen alarm when a block starts: "all" blocks, only "fixed" ones (meetings), or "off". */
     var startAlarm: String get() = p.getString("start_alarm", "all") ?: "all"; set(v) = p.edit().putString("start_alarm", v).apply()
     var notifyEnding: Boolean get() = p.getBoolean("n_ending", true); set(v) = p.edit().putBoolean("n_ending", v).apply()
     var notifyEnd: Boolean get() = p.getBoolean("n_end", true); set(v) = p.edit().putBoolean("n_end", v).apply()
-    /** "Up next" in the notification bar: "hour" = within an hour of the next block, "always", or "off". */
-    var upNext: String get() = p.getString("up_next", "hour") ?: "hour"; set(v) = p.edit().putString("up_next", v).apply()
     var morningAt: String get() = p.getString("morning_at", "08:00") ?: "08:00"; set(v) = p.edit().putString("morning_at", v).apply()
     var eveningAt: String get() = p.getString("evening_at", "20:30") ?: "20:30"; set(v) = p.edit().putString("evening_at", v).apply()
     var rituals: Boolean get() = p.getBoolean("n_rituals", true); set(v) = p.edit().putBoolean("n_rituals", v).apply()

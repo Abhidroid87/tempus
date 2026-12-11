@@ -46,7 +46,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private val HM = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
+private val HM = DateTimeFormatter.ofPattern("h:mm a").withZone(ZoneId.systemDefault())
 internal fun hm(iso: String) = HM.format(Instant.ofEpochMilli(ms(iso)))
 private fun label(s: String) = s.replace('_', ' ').replaceFirstChar { it.uppercase() }
 
@@ -56,6 +56,13 @@ class MainActivity : ComponentActivity() {
     // live while open: hear the PC's changes at once (sync/Live.kt); closed in the background
     override fun onStart() { super.onStart(); app.tempus.sync.Live.start(this) }
     override fun onStop() { app.tempus.sync.Live.stop(); super.onStop() }
+
+    // an alarm still ringing when you open Tempus: show its screen so you can answer (or stop) it
+    override fun onResume() {
+        super.onResume()
+        val s = app.tempus.live.Sound
+        if (s.ringing) startActivity(app.tempus.live.TaskAlarmActivity.intent(this, s.ringingBlock, s.ringingTitle))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -158,6 +165,8 @@ private enum class Page { None, Add, Settings, AllTasks, Activity, Sync }
 private fun Main(repo: Repository, openTask: MutableState<Long?>, onSignedOut: () -> Unit) {
     val keyboardOpen = WindowInsets.isImeVisible  // typing: the tab bar steps aside, the input sits on the keyboard
     val snap by repo.snapshot.collectAsStateWithLifecycle(Snapshot())
+    val appCtx = LocalContext.current.applicationContext
+    LaunchedEffect(snap.appearance) { Brand.setAccent(snap.appearance.accent, snap.appearance.on_accent, appCtx) }
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var page by remember { mutableStateOf(Page.None) }
     val ctx = LocalContext.current
@@ -223,7 +232,7 @@ private fun Main(repo: Repository, openTask: MutableState<Long?>, onSignedOut: (
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))
         if (!keyboardOpen && !(tab == Tab.Chat && UiRequests.fullScreen.value)) PillNav(
             items = listOf(NavItem("Home", "Home", Icons.Filled.Home), NavItem("Schedule", "Schedule", Icons.Filled.DateRange),
-                NavItem("Chat", "Assistant", Icons.Filled.Face), NavItem("Stats", "Goals", Icons.Filled.Star)),
+                NavItem("Chat", "Assistant", ChatBubbleIcon), NavItem("Stats", "Goals", Icons.Filled.Star)),
             selected = tab.name, onSelect = { tab = Tab.valueOf(it) }, onAdd = { page = Page.Add },
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth(),
         )
@@ -683,7 +692,7 @@ internal fun NotificationOptIn() {
     val ctx = LocalContext.current
     if (android.os.Build.VERSION.SDK_INT < 33) return
     val prefs = remember { ctx.getSharedPreferences("tempus", android.content.Context.MODE_PRIVATE) }
-    var hidden by remember { mutableStateOf(prefs.getBoolean("notif_optin_done", false) || app.tempus.live.LiveBlock.allowed(ctx)) }
+    var hidden by remember { mutableStateOf(prefs.getBoolean("notif_optin_done", false) || app.tempus.live.Hub.allowed(ctx)) }
     val ask = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {
         prefs.edit().putBoolean("notif_optin_done", true).apply(); hidden = true
@@ -736,7 +745,8 @@ private fun NotificationSettings(repo: Repository) {
     var startAlarm by remember { mutableStateOf(s.startAlarm) }
     var ending by remember { mutableStateOf(s.notifyEnding) }
     var end by remember { mutableStateOf(s.notifyEnd) }
-    var upNext by remember { mutableStateOf(s.upNext) }
+    var hubAlways by remember { mutableStateOf(s.hubAlways) }
+    var free by remember { mutableStateOf(s.notifyFree) }
     var rituals by remember { mutableStateOf(s.rituals) }
     var morning by remember { mutableStateOf(s.morningAt) }
     var evening by remember { mutableStateOf(s.eveningAt) }
@@ -747,7 +757,7 @@ private fun NotificationSettings(repo: Repository) {
     fun pickTime(cur: String, set: (String) -> Unit) {
         val (h, m) = cur.split(":").map { it.toInt() }
         android.app.TimePickerDialog(ctx, { _, hh, mm -> set("%02d:%02d".format(hh, mm)); apply() }, h, m,
-            android.text.format.DateFormat.is24HourFormat(ctx)).show()
+            false).show()
     }
     SectionTitle("Notifications")
     SoftCard(Modifier.fillMaxWidth()) {
@@ -767,10 +777,7 @@ private fun NotificationSettings(repo: Repository) {
             }
             ToggleRow("5 minutes left", "A heads-up to wrap up", ending) { ending = it; s.notifyEnding = it; apply() }
             ToggleRow("Time's up", "With Done and +10 min", end) { end = it; s.notifyEnd = it; apply() }
-            Text("Up next in the notification bar", fontWeight = FontWeight.Medium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("hour" to "Within an hour", "always" to "Always", "off" to "Off").forEach { (k, l) -> FilterChip(upNext == k, { upNext = k; s.upNext = k; apply() }, label = { Text(l) }) }
-            }
+            ToggleRow("Free time", "When a gap the PC planned starts, with its ideas (works with the PC off)", free) { free = it; s.notifyFree = it; apply() }
             ToggleRow("Morning plan & evening review", "\"Here's your day, are you in?\" and \"Wrap up today?\"", rituals) { rituals = it; s.rituals = it; apply() }
             if (rituals) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AssistChip({ pickTime(morning) { morning = it; s.morningAt = it } }, label = { Text("Morning $morning") })
@@ -784,29 +791,48 @@ private fun NotificationSettings(repo: Repository) {
         }
     }
     AlarmCheck()
-    SectionTitle("Running task")
+    SectionTitle("Notification bar")
     SoftCard(Modifier.fillMaxWidth()) {
-        var style by remember { mutableStateOf(s.runningStyle) }
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Show the block you're in as", fontWeight = FontWeight.Medium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("media" to "Now-playing card (top of the shade)", "live" to "Live Update chip (Android 16)").forEach { (k, l) ->
-                    FilterChip(style == k, { style = k; s.runningStyle = k; apply() }, label = { Text(l, fontSize = 12.sp) })
-                }
-            }
+            ToggleRow("Keep Tempus at the top", "One notification for everything: what's running, what's next, reminders, free time, with today's alerts listed inside it",
+                hubAlways) { hubAlways = it; s.hubAlways = it; apply() }
         }
     }
     SectionTitle("Sounds")
     SoftCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(vertical = 6.dp)) {
-            app.tempus.live.Reminders.CHANNELS.forEach { (id, name, desc) ->
-                Row(Modifier.fillMaxWidth().clickable { app.tempus.live.Reminders.channels(ctx); app.tempus.live.Reminders.soundSettings(ctx, id) }
-                    .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Text(name, fontWeight = FontWeight.Medium); EmptyHint(desc) }
-                    Text("Sound…", color = Brand.Violet, fontWeight = FontWeight.Medium)
-                }
-            }
+            TonePicker("Alarm sound", "Rings when a block starts, until you answer", alarm = true)
+            TonePicker("Reminder sound", "Reminders, time's up, free time (one short sound)", alarm = false)
         }
+    }
+}
+
+/** Pick a sound from the phone's ringtones (Tempus plays it itself, once). */
+@Composable
+private fun TonePicker(title: String, subtitle: String, alarm: Boolean) {
+    val ctx = LocalContext.current
+    val s = remember { app.tempus.data.Settings(ctx) }
+    var name by remember { mutableStateOf(app.tempus.live.Sound.toneName(ctx, alarm)) }
+    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode != android.app.Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        @Suppress("DEPRECATION")
+        val uri = r.data?.getParcelableExtra<android.net.Uri>(android.media.RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+        val v = uri?.toString() ?: "silent"
+        if (alarm) s.alarmTone = v else s.chimeTone = v
+        name = app.tempus.live.Sound.toneName(ctx, alarm)
+    }
+    Row(Modifier.fillMaxWidth().clickable {
+        val type = if (alarm) android.media.RingtoneManager.TYPE_ALARM or android.media.RingtoneManager.TYPE_RINGTONE else android.media.RingtoneManager.TYPE_NOTIFICATION
+        launcher.launch(Intent(android.media.RingtoneManager.ACTION_RINGTONE_PICKER)
+            .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TYPE, type)
+            .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TITLE, title)
+            .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, !alarm)
+            .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+            .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, app.tempus.live.Sound.toneUri(ctx, alarm)))
+    }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.Medium); EmptyHint(subtitle) }
+        Text(name, color = Brand.Violet, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.widthIn(max = 140.dp))
+        TextButton(onClick = { if (alarm) { app.tempus.live.Sound.startAlarm(ctx); android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ app.tempus.live.Sound.stopAlarm() }, 3000) } else app.tempus.live.Sound.chime(ctx) }) { Text("Play") }
     }
 }
 
@@ -834,7 +860,7 @@ private fun AlarmCheck() {
     val pm = ctx.getSystemService(android.os.PowerManager::class.java)
     key(tick) {
         val rows = listOf(
-            Triple("Notifications allowed", app.tempus.live.LiveBlock.allowed(ctx)) {
+            Triple("Notifications allowed", app.tempus.live.Hub.allowed(ctx)) {
                 ctx.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName))
             },
             Triple("Exact alarms allowed", android.os.Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
@@ -859,7 +885,7 @@ private fun AlarmCheck() {
                 }
                 val next = prefs.getLong("next_alarm_at", 0L)
                 Text(if (next > System.currentTimeMillis())
-                    "Next alarm: " + java.time.format.DateTimeFormatter.ofPattern("EEE HH:mm").withZone(java.time.ZoneId.systemDefault())
+                    "Next alarm: " + java.time.format.DateTimeFormatter.ofPattern("EEE h:mm a").withZone(java.time.ZoneId.systemDefault())
                         .format(java.time.Instant.ofEpochMilli(next)) + " · ${prefs.getInt("alarms_count", 0)} scheduled"
                 else "No alarms scheduled yet: they're set from your plan after each sync.", fontSize = 12.sp, color = Brand.Muted)
                 OutlinedButton(onClick = { app.tempus.live.Reminders.testAlarm(ctx) }) { Text("Test alarm in 10 seconds") }
@@ -896,7 +922,7 @@ fun SyncScreen(repo: Repository, snap: Snapshot) {
     LaunchedEffect(Unit) { run() }  // opening the page syncs once, so what you see is current
     val ok = error.isBlank()
     val ago = { at: Long -> if (at <= 0) "never" else ((now - at) / 60000).let { if (it < 1) "just now" else "$it min ago" } +
-        " (${java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(java.time.ZoneId.systemDefault()).format(java.time.Instant.ofEpochMilli(at))})" }
+        " (${java.time.format.DateTimeFormatter.ofPattern("h:mm a").withZone(java.time.ZoneId.systemDefault()).format(java.time.Instant.ofEpochMilli(at))})" }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         StatusCard(if (busy) Status.Planned else if (ok) Status.Progress else Status.Missed, Modifier.fillMaxWidth()) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

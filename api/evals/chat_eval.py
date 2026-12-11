@@ -9,6 +9,8 @@ wasn't made. Prints a table and a pass rate; exit code 1 if anything failed.
 """
 from __future__ import annotations
 
+import re
+
 import argparse
 import sys
 import time
@@ -39,6 +41,10 @@ def check(expect: dict, msgs, card_lines, s) -> list[str]:
     for op in expect.get("ops", []):
         if op not in ops:
             problems.append(f"no {op} (got {ops or 'nothing'})")
+    if expect.get("max_creates") is not None and ops.count("create_task") > expect["max_creates"]:
+        problems.append(f"{ops.count('create_task')} new tasks, wanted at most {expect['max_creates']} (a copy of existing work?)")
+    if expect.get("no_ids") and re.search(r"#\d+", " ".join(m.content or "" for m in msgs)):
+        problems.append("the reply names things by id (#31) instead of by title")
     if expect.get("min_creates") and ops.count("create_task") < expect["min_creates"]:
         problems.append(f"{ops.count('create_task')} new tasks, wanted {expect['min_creates']}+")
     def first_block(word: str):

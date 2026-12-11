@@ -114,7 +114,11 @@ def _prompt(s: Session, g: Goal, body: str) -> str:
              f"Goal: {g.title}. Why: {g.why or '(not given)'}",
              f"Slot: {sl['days_text']} at {sl['start']}, {sl['minutes']} min" if sl else "Slot: none yet",
              "Working on: " + ("; ".join(x["title"] for x in practice_for_goal(s, g.id)) or "nothing specific"),
-             "Conversation so far:", *[f"{'You' if c.source == 'ai' else 'Them'}: {c.body}" for c in thread], f"Them: {body}"]
+             "Conversation so far:", *[f"{'You' if c.source == 'ai' else 'Them'}: {c.body}" for c in thread],
+             *[("Your proposal still waiting for Apply/Discard: " + "; ".join(r.get("label", "") for r in c.change_set.get("rows", []))
+                + ". If they ask to change it, propose the revised version (it replaces this one).")
+               for c in [c for c in thread if c.change_set and c.change_set.get("status") == "proposed"][-1:]],
+             f"Them: {body}"]
     return "\n".join(x for x in lines if x)
 
 
@@ -145,6 +149,10 @@ def reply(s: Session, g: Goal, body: str, source: str = "pc") -> dict:
     for i, r in enumerate(rows):
         r["id"] = f"r{i + 1}"
     cs = {"status": "proposed", "rows": rows} if rows else None
+    if cs:  # a revised proposal replaces the one still waiting
+        for old in s.scalars(select(GoalComment).where(GoalComment.goal_id == g.id, GoalComment.change_set.isnot(None))):
+            if (old.change_set or {}).get("status") == "proposed":
+                old.change_set = {**old.change_set, "status": "revised"}
     answer = GoalComment(goal_id=g.id, body=(out.get("reply") or "Noted.").strip(), source="ai", change_set=cs)
     s.add(answer)
     s.flush()

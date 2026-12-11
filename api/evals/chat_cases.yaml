@@ -36,3 +36,25 @@
   turns:
     - say: ok do it
       expect: {no_false_claims: true, no_actions: true}
+- name: busy evenings are kept free from then on (2026-12-11)
+  turns:
+    - say: >-
+        for each day I go outside at 6:30 to 7:30 so keep free time till 8, and I make dinner so till 9:30 I'm
+        busy with that. plan accordingly
+      expect: {ops: [block_time]}
+    - say: add ecommerce platform work at 6:40 pm today
+      expect: {max_creates: 1}
+- name: the same work again is one task, never a copy (2026-12-11)
+  turns:
+    - say: add ecommerce platform work today at 4:30 pm for 2 hours, remind me at 4:20
+      expect: {ops: [create_task], starts: {"commerce": "16:30-16:30"}}
+    - say: in it I'll do UI fixes and some UX checks
+      expect: {max_creates: 0, no_ids: true}
+    - say: and do ecommerce platform work tomorrow at 3 pm for an hour too
+      expect: {max_creates: 0, no_ids: true}
+- name: a task becomes a long-term goal from tomorrow (2026-12-11)
+  turns:
+    - say: add ecommerce platform work today at 4:30 pm for 2 hours
+      expect: {ops: [create_task]}
+    - say: put this in my long-term goals, every day at 3 pm from tomorrow
+      expect: {ops: [create_goal], max_creates: 0, no_ids: true}

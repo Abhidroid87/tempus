@@ -3,6 +3,41 @@
 Newest first. Every UI change adds an entry: what changed, and what it needs from the backend (or
 "nothing"). Rules: `android/AGENTS.md`.
 
+## 2026-12-11 (alarm you can always stop, moving stars)
+
+Changed: the block-start alarm has a **Stop** button in its notification (it can show as a banner when the phone is in
+use); volume keys silence the alarm screen; opening Tempus while it rings shows the alarm screen; Home warns (with
+"Allow full-screen alarms") when Android has full-screen alarms off for Tempus. The starfield drifts (three layers),
+brighter behind chats.
+
+Needs from backend: nothing.
+
+## 2026-12-11 (one notification, your sounds, sky dome, Not ready, Talk more)
+
+Changed:
+- **Home**: the sun & moon sky dome (`ui/SkyDome.kt`, `ui/Celestial.kt`) at the top, placed with the PC's sky location;
+  a faint starfield with shooting stars behind Home and the chats (`ui/SpaceBackdrop.kt`).
+- **Accent from the PC**: `Brand.Violet` (name kept) is now state, set from `Snapshot.appearance`; soft white by default.
+- **Assistant tab** icon is a chat bubble (`ChatBubbleIcon`).
+- **One notification** (`live/Hub.kt`): always at the top of the shade, with what's running or next, every alert as its
+  headline (icons, buttons) and today's alerts listed inside. The now-playing media card is gone. Settings →
+  Notification bar: "Keep Tempus at the top"; Notifications: "Free time" alerts (from the PC's planned gaps, PC off too).
+- **Sounds**: pick the alarm and reminder sound in Settings → Sounds (ringtone picker, Play). The block-start alarm
+  rang twice (channel sound + alarm screen); now channels are silent and `live/Sound.kt` plays once.
+- **Not ready**: on the alarm screen and the reminder, with reasons (Too tired, Something came up, Not important now,
+  I'm stuck, I forgot, or your words). The "why didn't it happen?" alert and Home card answer the same way.
+- **Talk more** under Apply / Discard (assistant, task, goal proposals).
+
+Needs from backend: nothing (sync_state `appearance`, op `block.skip`, nudge kind `why` with `block_id` are in).
+
+## 2026-12-11 (TigerBeetle palette, 12-hour times)
+
+Changed: same palette as the PC. Black surfaces, mint accent with dark text on it (`Brand.OnAccent`), lime / cyan / coral /
+yellow statuses, new area hues, mint gradients on +, Create Task, chat avatar and Stats bars; the alarm screen is deep green;
+the day-plan card is dark green. All times show as 12-hour (`h:mm a`) and time pickers use AM/PM.
+
+Needs from backend: nothing.
+
 ## 2026-12-11 (task chat sheet, chat order)
 
 Changed: the task page no longer has the chat inline: a ✦ Chat button (shows "thinking…" while the PC answers) opens

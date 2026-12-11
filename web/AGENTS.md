@@ -31,9 +31,12 @@ screens), and **Needs from backend** (or "nothing"). The backend side reads that
 
 - True black by default (Notion-like: flat `.tile` cards, hairline borders, system sans); light theme
   available. Top pill navigation (`components/TopNav.tsx`).
-- **Colour means status** (`lib/status.ts`): green in progress, cyan planned, red missed/overdue, amber
+- **Look: TigerBeetle-style** (`index.css`): true black, hairline borders, Work Sans + JetBrains Mono
+  (`tb-figure` / `tb-label` for numbers), dot-matrix charts (`components/tb.tsx`), space backdrop on the dashboard.
+  Times are 12-hour everywhere (`hm`, `clock12`, `hourLabel` in `api.ts`).
+- **Colour means status** (`lib/status.ts`): lime in progress, cyan planned, coral missed/overdue, yellow
   paused, dim green done. Never use these colours decoratively.
-- **Violet (`accent`) is only for the AI and primary actions.** Life areas have their own hues
+- **Mint (`accent`, text on it `text-on-accent`) is only for the AI and primary actions.** Life areas have their own hues
   (`--color-a-work`, `-learning`, `-health`, `-home`, `-money`, `-people`, `-other`); use `lib/areas.ts`.
 - No pop-ups over the page for suggestions or reminders. Those go to the bell (`components/AiBell.tsx`) and
   to desktop notifications (`lib/notify.ts`). Dialogs are only for things the person opened themselves.

@@ -125,7 +125,7 @@ private fun Bars(days: List<app.tempus.data.DayFocus>) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.BottomCenter) {
                     Box(Modifier.fillMaxWidth().fillMaxHeight(d.planned_min.toFloat() / top).clip(RoundedCornerShape(12.dp)).background(Brand.VioletSoft))
                     Box(Modifier.fillMaxWidth().fillMaxHeight(d.done_min.toFloat() / top).clip(RoundedCornerShape(12.dp))
-                        .background(Brush.verticalGradient(if (isToday) listOf(Color(0xFF9A82FF), Brand.Violet) else listOf(Color(0xFFCFC2FF), Color(0xFFA996FF)))))
+                        .background(Brush.verticalGradient(if (isToday) listOf(Brand.VioletTop, Brand.Violet) else listOf(Color(0xFF6FBF8C), Color(0xFF4E8F68)))))
                 }
                 Text(LocalDate.parse(d.date).dayOfWeek.name.take(3).lowercase().replaceFirstChar { it.uppercase() }, Modifier.padding(top = 6.dp),
                     fontSize = 11.sp, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,

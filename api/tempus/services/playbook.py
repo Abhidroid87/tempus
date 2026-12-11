@@ -248,11 +248,13 @@ def _new_task(s: Session, key: str, title: str, minutes: int, start: datetime, a
 
 
 def apply(s: Session, p: Play, sig: dict, now: datetime) -> Experiment | None:
+    """Today's idea, as a SUGGESTION: nothing is added or changed until you say "Sounds good" (accept()).
+    (2026-12-11: a walk mentioned as an example became a task on its own; habits are offered, never imposed.)"""
     c = card(p)
     kind = c.get("apply") or "small_task"
     today = now.date()
     label = None
-    task_id, original = None, {}
+    plan: dict = {}
     if kind == "ladder":
         level = max(1, p.level - 1) if sig.get("rough") else p.level  # a hard day: one step easier, just for today
         if sig.get("light_day") is False and level >= 3 and sig.get("free_min", 999) < 120:
@@ -261,55 +263,84 @@ def apply(s: Session, p: Play, sig: dict, now: datetime) -> Experiment | None:
         start = _slot(s, step["minutes"], now, prefer_late=True)
         if start is None:
             return None
-        t = _new_task(s, p.key, step["title"], step["minutes"], start, "people" if p.level >= 4 else "health", True, c["why"])
-        task_id = t.id
+        plan = {"make": {"key": p.key, "title": step["title"], "minutes": step["minutes"], "start": start.isoformat(),
+                         "area": "people" if p.level >= 4 else "health", "outside": True, "why": c["why"], "late": True}}
         reason = (f"you haven't been out for {sig['days_indoors']} days" if 2 <= sig.get("days_indoors", 0) < 99
                   else "today's small step out")
-        label = (f"Trying: {c['name']}, step {level} of {len(c['ladder'])}: {step['title'].lower()} at {start:%H:%M} ({reason}"
+        label = (f"Idea for today: {c['name']}, step {level} of {len(c['ladder'])}: {step['title'].lower()} at {start:%I:%M %p} ({reason}"
                  + ("; an easier step after a hard day" if level < p.level else "") + ").")
     elif kind == "small_task":
         lo, hi = (9, 12) if c.get("morning") else (16, 20) if c.get("evening") else (9, 19)
         start = _slot(s, c["minutes"], now, lo, hi, prefer_late=bool(c.get("evening")))
         if start is None:
             return None
-        t = _new_task(s, p.key, c["task"], c["minutes"], start, p.area, bool(c.get("outside")), c["why"])
-        task_id = t.id
-        label = (f"Trying: {c['name']}: {c['task'].lower()} at {start:%H:%M}"
+        plan = {"make": {"key": p.key, "title": c["task"], "minutes": c["minutes"], "start": start.isoformat(), "area": p.area,
+                         "outside": bool(c.get("outside")), "why": c["why"], "late": bool(c.get("evening")), "lo": lo, "hi": hi}}
+        label = (f"Idea for today: {c['name']}: {c['task'].lower()} at {start:%I:%M %p}"
                  + (" (a busy day, so just this short reset)" if sig.get("busy") else "") + ".")
     elif kind in ("starter", "if_then", "note"):
         t = sig.get("sliding_task")
         if t is None:
             return None
-        task_id = t.id
         if kind == "starter":
-            original = {"max_block_min": t.max_block_min, "min_block_min": t.min_block_min}
-            t.max_block_min, t.min_block_min = 25, min(t.min_block_min, 15)
-            label = f"Trying: {c['name']}: a 25-minute first block for “{t.title}” today (it keeps sliding)."
+            plan = {"tweak": t.id, "set": {"max_block_min": 25, "min_block_min": min(t.min_block_min, 15)}}
+            label = f"Idea for today: {c['name']}: a 25-minute first block for “{t.title}” (it keeps sliding)."
         elif kind == "if_then":
             first = next((x["title"] for x in t.checklist or [] if not x.get("done")), f"open “{t.title}”")
             nb = s.scalar(select(Block).where(Block.task_id == t.id, Block.status == "planned", Block.start_at > now)
                           .order_by(Block.start_at).limit(1))
             when = f"{nb.start_at:%H:%M}" if nb else "the time it's planned"
-            original = {"remind_min": t.remind_min, "notes": t.notes}
-            t.remind_min = t.remind_min or 5
-            t.notes = (t.notes or "").rstrip() + f"\n\nIf it's {when}, then I {first[0].lower() + first[1:]}."
-            label = f"Trying: {c['name']} for “{t.title}”: if it's {when}, then you {first[0].lower() + first[1:]}."
+            plan = {"tweak": t.id, "set": {"remind_min": t.remind_min or 5},
+                    "notes_append": f"If it's {when}, then I {first[0].lower() + first[1:]}."}
+            label = f"Idea for today: {c['name']} for “{t.title}”: if it's {when}, then you {first[0].lower() + first[1:]}."
         else:
-            original = {"notes": t.notes}
-            t.notes = (t.notes or "").rstrip() + f"\n\n{c['note']}"
-            label = f"Trying: {c['name']} for “{t.title}”. {c['note']}"
+            plan = {"tweak": t.id, "set": {}, "notes_append": c["note"]}
+            label = f"Idea for today: {c['name']} for “{t.title}”. {c['note']}"
     elif kind == "advice":
-        label = f"Trying today: {c['name']}. {c['what']}"
+        label = f"Idea for today: {c['name']}. {c['what']}"
     if label is None:
         return None
-    e = Experiment(day=today, task_id=task_id, kind=p.key, label=label, original={**original, "_why": fit(s, p, sig, now)})
+    if plan:
+        label += " Say “Sounds good” to add it."
+    e = Experiment(day=today, task_id=None, kind=p.key, label=label, original={"_plan": plan, "_why": fit(s, p, sig, now)})
     s.add(e)
     p.last_tried = today
     from tempus.services.taskchat import log
 
-    log(s, "planned", label, task_id)
+    log(s, "advised", label)
     s.flush()
     return e
+
+
+def accept(s: Session, e: Experiment, now: datetime) -> None:
+    """"Sounds good": now the idea becomes real (a small task in a free slot, or the tweak on your task)."""
+    plan = (e.original or {}).get("_plan") or {}
+    extra = {k: v for k, v in (e.original or {}).items() if k != "_plan"}
+    if "make" in plan:
+        m = plan["make"]
+        start = datetime.fromisoformat(m["start"])
+        taken = s.scalar(select(Block).where(Block.status.in_(("planned", "active")), Block.start_at < start + timedelta(minutes=m["minutes"]),
+                                             Block.end_at > start).limit(1))
+        if start <= now + timedelta(minutes=5) or taken is not None:  # its time passed or filled up: the next free one
+            start = _slot(s, m["minutes"], now, m.get("lo", 9), m.get("hi", 19), prefer_late=bool(m.get("late")))
+            if start is None:
+                raise ValueError("no free time left today for it")
+        t = _new_task(s, m["key"], m["title"], m["minutes"], start, m["area"], bool(m.get("outside")), m["why"])
+        e.task_id, e.original = t.id, extra
+    elif "tweak" in plan and (t := s.get(Task, plan["tweak"])) is not None:
+        original = {k: getattr(t, k) for k in plan["set"]}
+        for k, v in plan["set"].items():
+            setattr(t, k, v)
+        if plan.get("notes_append"):
+            original["notes"] = t.notes
+            t.notes = (t.notes or "").rstrip() + "\n\n" + plan["notes_append"]
+        e.task_id, e.original = t.id, {**original, **extra}
+    else:
+        e.original = extra
+    from tempus.services.taskchat import log
+
+    log(s, "planned", e.label.replace("Idea for today:", "Added today's idea:").replace(" Say “Sounds good” to add it.", ""), e.task_id)
+    s.flush()
 
 
 # ---------------------------------------------------------------- evaluating and choosing
@@ -428,9 +459,13 @@ def answer_today(s: Session, answer: str) -> dict:
     if e is None or e.reverted:
         raise ValueError("no experiment today")
     if answer == "ok":
+        accept(s, e, now_local())
         e.original = {**(e.original or {}), "_answer": "ok"}
         s.flush()
-        return {"answer": "ok"}
+        from tempus.services.planner import replan
+
+        replan(s, trigger="manual", reason="today's idea accepted")
+        return {"answer": "ok", "task_id": e.task_id}
     t = s.get(Task, e.task_id) if e.task_id else None
     if t is not None:
         for k, v in (e.original or {}).items():
@@ -439,6 +474,7 @@ def answer_today(s: Session, answer: str) -> dict:
         if (t.context or {}).get("_strategy") and t.status not in ("done", "dropped"):
             t.status = "dropped"
     e.reverted = True
+    e.original = {k: v for k, v in (e.original or {}).items() if k != "_answer"}  # changed your mind after "Sounds good"
     e.outcome = "unclear" if answer == "not_today" else "did_not"
     p = s.get(Play, e.kind)
     if p is not None and answer == "not_for_me":

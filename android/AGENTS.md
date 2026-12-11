@@ -9,7 +9,7 @@ you'd normally do. Repo-wide guide: `../AGENTS.md`. PC UI rules: `../web/AGENTS.
   widget layouts only), and `app/src/main/res/**` (strings, drawables).
 - **Never edit**:
   - `data/`: models, Repository, sync, outbox, Supabase
-  - `sync/`, `live/`: notifications, alarms, now-playing, receivers
+  - `sync/`, `live/`: the one Tempus notification (Hub), alarms, sounds (Sound), receivers
   - `blocker/`, `rewards/`
   - `AndroidManifest.xml`, `build.gradle.kts`
   - anything outside `android/`
@@ -37,7 +37,8 @@ without asking in the changelog. Test on a small phone (360 dp wide) and with th
 - **Colour means status** (`Status` in `Brand.kt`, same as the PC): `Status.Progress` green = in progress,
   `Status.Planned` cyan = upcoming, `Status.Missed` red = missed/overdue, `Status.Paused` amber,
   `Status.Done` dim green. `Status.of(block)` decides; never use these colours decoratively.
-- **Violet (`Brand.Violet`) is only the AI and the primary action.** Life areas keep their hues (`Areas.kt`).
+- **Mint (`Brand.Violet`, kept its old name; text on it `Brand.OnAccent`) is only the AI and the primary action.**
+  The palette matches the PC (TigerBeetle-style). Times show as 12-hour (`h:mm a`). Life areas keep their hues (`Areas.kt`).
 - No pop-ups for suggestions: they are notifications (the phone's notification bar) and the Home nudge card.
 - An open chat is full screen (no tab bar); inputs use `imePadding()`. The activity uses
   `windowSoftInputMode="adjustResize"`, so don't add extra keyboard offsets.

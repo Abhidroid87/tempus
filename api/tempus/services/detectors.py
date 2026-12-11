@@ -126,6 +126,11 @@ def current(s: Session) -> Nudge | None:
         return n
 
     p = prefs(s)
+    from tempus.services import whys
+
+    # a task that just didn't happen: ask why while it's fresh (answers feed the plan and the insights)
+    if (n := whys.ask_missed(s, now)) is not None:
+        return keep(n)
     # drift is time-critical; free time is the moment to use; a task that keeps sliding is more specific
     # than general coaching; then the coach (the owner wants Tempus to keep the day planned on its own)
     if p["drift"].enabled and (n := _drift(s, p["drift"])) is not None and (n.task_id is None or n.task_id not in quiet):
